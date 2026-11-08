@@ -1,0 +1,6 @@
+{
+  "name": "NexusWeb Agency Platform",
+  "description": "Production-ready Cloudflare-native website agency management platform with multi-tenant client portal and D1 database foundation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
