@@ -78,7 +78,72 @@ export interface AuditEvent {
   created_at: string;
 }
 
+export interface Prospect {
+  id: string;
+  business_name: string;
+  contact_name: string;
+  contact_email: string;
+  phone: string | null;
+  location: string | null;
+  website_status: 'none' | 'outdated' | 'active' | 'redesign';
+  source: 'direct' | 'referral' | 'outbound' | 'ads';
+  qualification_status: 'lead' | 'qualified' | 'converted' | 'archived';
+  notes: string | null;
+  converted_client_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Project {
+  id: string;
+  client_id: string;
+  website_id: string | null;
+  name: string;
+  status: 'onboarding' | 'development' | 'approval' | 'launch' | 'completed';
+  setup_payment_status: 'pending' | 'paid' | 'refunded';
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Payment {
+  id: string;
+  client_id: string;
+  project_id: string | null;
+  amount_cents: number;
+  currency: string;
+  payment_type: 'setup' | 'maintenance_subscription';
+  status: 'pending' | 'succeeded' | 'failed';
+  whop_transaction_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClientRequest {
+  id: string;
+  client_id: string;
+  website_id: string | null;
+  title: string;
+  description: string;
+  status: 'submitted' | 'in_progress' | 'completed' | 'declined';
+  agency_response: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WebsiteHandover {
+  id: string;
+  client_id: string;
+  website_id: string;
+  domain_ownership_info: string;
+  handover_status: 'active' | 'transfer_requested' | 'exported';
+  export_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface AuthContext {
   user: User;
   session: Session;
 }
+
+

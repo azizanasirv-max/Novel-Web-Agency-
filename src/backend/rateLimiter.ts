@@ -80,19 +80,19 @@ export async function checkRateLimit(
   const now = Date.now();
   const isProd = options.isProduction ?? false;
 
-  // Compute HMAC-SHA-256 identifier hash.
-  // Fails safe (throws) if secret is missing in production, preventing silent rate limiting bypass.
-  const idHash = hashIdentifier(identifier, options.secret, isProd);
-  const key = `${action}:${idHash}`;
-
-  // Periodic opportunistic cleanup (~2% probability) to prevent unbounded table growth without a cron dependency
-  if (Math.random() < 0.02) {
-    cleanupExpiredRateLimits(db, now).catch((err) => {
-      console.warn('[RATE_LIMITER] Prune expired records warning:', err);
-    });
-  }
-
   try {
+    // Compute HMAC-SHA-256 identifier hash.
+    // Fails safe (throws if missing secret in production)
+    const idHash = hashIdentifier(identifier, options.secret, isProd);
+    const key = `${action}:${idHash}`;
+
+    // Periodic opportunistic cleanup (~2% probability)
+    if (Math.random() < 0.02) {
+      cleanupExpiredRateLimits(db, now).catch((err) => {
+        console.warn('[RATE_LIMITER] Prune expired records warning:', err);
+      });
+    }
+
     // 1. Fetch current counter record
     const record = await db.queryFirst<{ key: string; count: number; reset_at: number }>(
       'SELECT key, count, reset_at FROM rate_limits WHERE key = ?',
@@ -132,7 +132,7 @@ export async function checkRateLimit(
     };
   } catch (err) {
     console.error('[RATE_LIMITER] Rate limit database check error:', err);
-    // In production: Fail-closed to prevent brute-force attacks if database errors occur
+    // In production: Fail-closed to prevent brute-force attacks if errors occur
     if (isProd) {
       return {
         allowed: false,

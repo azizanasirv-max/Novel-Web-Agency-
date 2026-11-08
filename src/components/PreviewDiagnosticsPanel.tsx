@@ -46,9 +46,16 @@ export const PreviewDiagnosticsPanel: React.FC<PreviewDiagnosticsPanelProps> = (
     try {
       const res = await fetch('/api/dev/seed-test-user', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json'
+        },
         body: JSON.stringify({ email: newEmail, role: 'admin', name: 'Preview Tester' })
       });
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        const text = await res.text();
+        throw new Error(`Server response error (${res.status}): ${text.slice(0, 120)}`);
+      }
       const data = await res.json();
       if (res.ok) {
         setMessage(data.message || `User ${newEmail} is ready.`);

@@ -36,6 +36,16 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
         body: JSON.stringify({ email: targetEmail })
       });
 
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        const text = await res.text();
+        const isHtml = text.trim().startsWith('<html');
+        if (res.status === 403 && isHtml) {
+          throw new Error('Access Denied (403): The request was blocked by infrastructure security/WAF. Please check server logs or set ENVIRONMENT=preview.');
+        }
+        throw new Error(`Server response error (${res.status}): ${text.slice(0, 150)}${text.length > 150 ? '...' : ''}`);
+      }
+
       const data = await res.json();
 
       if (!res.ok) {
@@ -63,6 +73,12 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
         body: JSON.stringify({ token: tokenToVerify })
       });
 
+      const contentType = res.headers.get('content-type') || '';
+      if (!contentType.includes('application/json')) {
+        const text = await res.text();
+        throw new Error(`Server response error (${res.status}): ${text.slice(0, 120)}`);
+      }
+
       const data = await res.json();
 
       if (!res.ok) {
@@ -71,12 +87,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
 
       onLoginSuccess(data.user);
 
-      // Redirect based on role
-      if (data.user.role === 'admin') {
-        navigate('/admin');
-      } else {
-        navigate('/portal');
-      }
+      // Clean up token from browser URL address bar and redirect based on role
+      const targetPath = data.user.role === 'admin' ? '/admin' : '/portal';
+      window.history.replaceState({}, '', targetPath);
+      navigate(targetPath);
     } catch (err: any) {
       setError(err.message || 'Authentication failed');
     } finally {

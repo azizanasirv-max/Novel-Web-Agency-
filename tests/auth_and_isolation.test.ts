@@ -356,14 +356,36 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       const json = await prodRes.json();
       expect(json.error).toBe('Not Found');
 
-      // In development mode (c.env.ENVIRONMENT = 'development')
-      const devRes = await app.request(
+      // Unauthenticated request in development mode -> 403 Forbidden
+      const unauthDevRes = await app.request(
         '/api/auth/dev-magic-links',
         { method: 'GET' },
         { ENVIRONMENT: 'development' }
       );
-      expect(devRes.status).toBe(200);
-      const devJson = await devRes.json();
+      expect(unauthDevRes.status).toBe(403);
+
+      // Authenticated admin request in development mode -> 200 OK
+      const adminLoginRes = await app.request('/api/auth/request-magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
+      });
+      const adminReqJson = await adminLoginRes.json();
+      const adminVerifyRes = await app.request('/api/auth/verify-magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: adminReqJson.token })
+      });
+      const adminVerifyJson = await adminVerifyRes.json();
+      const adminBearer = adminVerifyJson.token;
+
+      const authDevRes = await app.request(
+        '/api/auth/dev-magic-links',
+        { method: 'GET', headers: { Authorization: `Bearer ${adminBearer}` } },
+        { ENVIRONMENT: 'development' }
+      );
+      expect(authDevRes.status).toBe(200);
+      const devJson = await authDevRes.json();
       expect(devJson.tokens).toBeDefined();
     });
 
@@ -733,14 +755,43 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(seedRes.status).toBe(404);
     });
 
-    it('allows registering a custom test user in preview mode and verifies magic link with configured APP_URL', async () => {
-      const customEmail = 'preview-tester@customagency.com';
-      const previewAppUrl = 'https://ais-dev-preview.example.com';
-
-      // 1. Register test user
+    it('blocks unauthorized dev-seeding requests without admin session in preview mode (403)', async () => {
       const seedRes = await app.request('/api/dev/seed-test-user', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'unauthorized-hacker@example.com', name: 'Hacker', role: 'admin' })
+      });
+      expect(seedRes.status).toBe(403);
+      const json = await seedRes.json();
+      expect(json.error).toBe('Forbidden');
+    });
+
+    it('allows registering a custom test user in preview mode with authenticated admin session and verifies magic link with configured APP_URL', async () => {
+      const customEmail = 'preview-tester@customagency.com';
+      const previewAppUrl = 'https://ais-dev-preview.example.com';
+
+      // 1. Authenticate as admin
+      const adminLoginRes = await app.request('/api/auth/request-magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
+      });
+      const adminReqJson = await adminLoginRes.json();
+      const adminVerifyRes = await app.request('/api/auth/verify-magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: adminReqJson.token })
+      });
+      const adminVerifyJson = await adminVerifyRes.json();
+      const adminBearer = adminVerifyJson.token;
+
+      // 2. Register test user with admin session bearer token
+      const seedRes = await app.request('/api/dev/seed-test-user', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${adminBearer}`
+        },
         body: JSON.stringify({ email: customEmail, name: 'Preview Tester', role: 'admin' })
       });
       expect(seedRes.status).toBe(200);

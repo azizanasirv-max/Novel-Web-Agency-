@@ -20,9 +20,15 @@ import {
   VerifyMagicLinkSchema,
   CreateClientSchema,
   CreateWebsiteSchema,
-  CreateDomainSchema
+  CreateDomainSchema,
+  CreateProspectSchema,
+  UpdateProspectSchema,
+  CreateProjectSchema,
+  CreatePaymentSchema,
+  CreateClientRequestSchema,
+  UpdateClientRequestSchema
 } from '../shared/schemas';
-import { Client, Website, Domain, AuditEvent, User } from '../shared/types';
+import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, ClientRequest, WebsiteHandover } from '../shared/types';
 import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
 
@@ -32,6 +38,30 @@ export const app = new Hono<Env>();
 app.use('*', sessionMiddleware);
 
 /**
+ * Global Error Handler: Ensure ALL exceptions return a JSON response.
+ * Prevents Hono from returning plain text or HTML on unexpected failures.
+ */
+app.onError((err, c) => {
+  console.error('[API_EXCEPTION]', err);
+  const status = (err as any).status || 500;
+  return c.json({
+    error: 'Internal Server Error',
+    message: err.message || 'An unexpected server error occurred.',
+    status
+  }, status);
+});
+
+/**
+ * Global Not Found Handler: Return JSON 404 for unknown API routes.
+ */
+app.notFound((c) => {
+  return c.json({
+    error: 'Not Found',
+    message: `API route not found: ${c.req.method} ${c.req.path}`
+  }, 404);
+});
+
+/**
  * Determine if current runtime context is production.
  * Evaluates Cloudflare Worker c.env.ENVIRONMENT first, then process.env.NODE_ENV.
  */
@@ -39,7 +69,38 @@ export function isProductionEnv(c: { env?: Env['Bindings'] }): boolean {
   if (c.env?.ENVIRONMENT) {
     return c.env.ENVIRONMENT === 'production';
   }
-  return typeof process !== 'undefined' && process.env?.NODE_ENV === 'production';
+  if (typeof process !== 'undefined' && process.env?.ENVIRONMENT) {
+    return process.env.ENVIRONMENT === 'production';
+  }
+  return false;
+}
+
+/**
+ * Verifies development authorization for preview/dev diagnostic endpoints.
+ * Requires an active Agency Admin session in development/preview mode.
+ * Returns false in production.
+ */
+export function isDevAuthorized(c: any): boolean {
+  if (isProductionEnv(c)) {
+    return false;
+  }
+  
+  // 1. Authenticated Agency Admin session (Standard Path)
+  const user = c.get('user');
+  if (user && user.role === 'admin') {
+    return true;
+  }
+
+  // 2. Server-side secret bypass (For bootstrapping initial admin in Preview/Dev)
+  // To use this, manually add the 'x-dev-secret' header in your browser/client
+  // matching the DEV_AUTH_SECRET environment variable.
+  const secret = c.req.header('x-dev-secret');
+  const expected = c.env?.DEV_AUTH_SECRET || (typeof process !== 'undefined' ? process.env?.DEV_AUTH_SECRET : undefined);
+  if (expected && secret === expected) {
+    return true;
+  }
+
+  return false;
 }
 
 // ----------------------------------------------------
@@ -57,10 +118,68 @@ app.get('/api/health', async (c) => {
   return c.json({
     status: 'ok',
     service: 'NexusWeb Agency API Engine',
-    environment: process.env.NODE_ENV || 'development',
+    environment: c.env?.ENVIRONMENT || 'development',
     database: dbStatus,
     timestamp: new Date().toISOString()
   });
+});
+
+/**
+ * Diagnostic Ping: Verify API connectivity and method support.
+ */
+app.get('/api/auth/ping', (c) => c.json({ pong: true, method: 'GET' }));
+app.post('/api/auth/ping', (c) => c.json({ pong: true, method: 'POST' }));
+
+/**
+ * Phase 5: Comprehensive Diagnostic Self-Test
+ * Tests DB, Rate Limiter, and Env state.
+ */
+app.get('/api/dev/diag-test', async (c) => {
+  if (isProductionEnv(c)) {
+    return c.json({ error: 'Forbidden', message: 'Diagnostic restricted to non-production.' }, 403);
+  }
+
+  const results: any = {
+    timestamp: new Date().toISOString(),
+    env: {
+      ENVIRONMENT: c.env?.ENVIRONMENT,
+      NODE_ENV: typeof process !== 'undefined' ? process.env?.NODE_ENV : 'unknown',
+      HAS_RATE_LIMIT_SECRET: Boolean(c.env?.RATE_LIMIT_SECRET),
+      HAS_RESEND_KEY: Boolean(c.env?.RESEND_API_KEY)
+    },
+    checks: {}
+  };
+
+  const db = getDb(c.env?.DB);
+  
+  // 1. DB Connectivity
+  try {
+    const dbTest = await db.queryFirst('SELECT 1 + 1 as val');
+    results.checks.database = { status: 'ok', val: dbTest?.val };
+  } catch (err: any) {
+    results.checks.database = { status: 'fail', error: err.message };
+  }
+
+  // 2. Rate Limiter (Write Test)
+  try {
+    const rlTest = await checkRateLimit(db, 'diag_test', '127.0.0.1', 100, 60000, {
+      secret: c.env?.RATE_LIMIT_SECRET,
+      isProduction: isProductionEnv(c)
+    });
+    results.checks.rate_limiter = { status: 'ok', allowed: rlTest.allowed };
+  } catch (err: any) {
+    results.checks.rate_limiter = { status: 'fail', error: err.message };
+  }
+
+  // 3. User Table Inspection
+  try {
+    const users = await db.query('SELECT role, COUNT(*) as count FROM users GROUP BY role');
+    results.checks.users = { status: 'ok', breakdown: users };
+  } catch (err: any) {
+    results.checks.users = { status: 'fail', error: err.message };
+  }
+
+  return c.json(results);
 });
 
 // ----------------------------------------------------
@@ -73,9 +192,14 @@ app.get('/api/health', async (c) => {
 app.post('/api/auth/request-magic-link', async (c) => {
   const db = getDb(c.env?.DB);
   const clientIp = c.req.header('x-forwarded-for') || c.req.header('cf-connecting-ip') || '127.0.0.1';
-
   const isProd = isProductionEnv(c);
+
+  console.log(`[AUTH_START] Magic link request from ${clientIp} (Prod: ${isProd})`);
   const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
+  const resendKey = c.env?.RESEND_API_KEY || (typeof process !== 'undefined' ? process.env?.RESEND_API_KEY : undefined);
+  
+  console.log(`[AUTH_CONFIG] RateLimitSecret: ${Boolean(rateLimitSecret)}, ResendKey: ${Boolean(resendKey)}, Env: ${c.env?.ENVIRONMENT}`);
+
   const rateLimitOpts = { secret: rateLimitSecret, isProduction: isProd };
 
   // Distributed rate limiting by IP (max 10 requests per minute)
@@ -99,15 +223,18 @@ app.post('/api/auth/request-magic-link', async (c) => {
 
   const appUrl = c.env?.APP_URL || (typeof process !== 'undefined' ? process.env?.APP_URL : undefined) || 'http://localhost:3000';
 
+  console.log(`[AUTH_DB_CHECK] Looking up user: ${maskEmail(parse.data.email)}`);
   const result = await requestMagicLink(db, parse.data.email, {
     isProduction: isProd,
     appUrl,
     emailConfig: {
-      resendApiKey: c.env?.RESEND_API_KEY || (typeof process !== 'undefined' ? process.env?.RESEND_API_KEY : undefined),
+      resendApiKey: resendKey,
       fromEmail: c.env?.EMAIL_FROM || (typeof process !== 'undefined' ? process.env?.EMAIL_FROM : undefined),
       appUrl
     }
   });
+
+  console.log(`[AUTH_RESULT] Success: ${result.success}, Delivery: ${result.deliveryStatus}, Error: ${result.error || 'none'}`);
 
   // Server-side audit event logging
   await logAuditEvent(
@@ -128,6 +255,14 @@ app.post('/api/auth/request-magic-link', async (c) => {
       success: true,
       message: 'If an account exists with this email address, a secure magic link has been sent.'
     }, 200);
+  }
+
+  if (!result.success) {
+    return c.json({ 
+      success: false, 
+      error: result.error || 'DELIVERY_FAILED', 
+      message: result.message 
+    }, 400);
   }
 
   // Local development mode: return token for dev sandbox drawer
@@ -269,6 +404,13 @@ app.get('/api/auth/dev-magic-links', async (c) => {
     return c.json({ error: 'Not Found', message: 'Endpoint not available in production' }, 404);
   }
 
+  if (!isDevAuthorized(c)) {
+    return c.json({
+      error: 'Forbidden',
+      message: 'Development authorization header (x-dev-secret) or active Agency Admin session required to access raw magic tokens.'
+    }, 403);
+  }
+
   const db = getDb(c.env?.DB);
   const links = await db.query<{
     id: string;
@@ -288,13 +430,14 @@ app.get('/api/auth/dev-magic-links', async (c) => {
 /**
  * Dev-Only Preview Diagnostics Status
  * Exposes environment readiness, database connectivity, and configured status WITHOUT revealing secrets.
- * Strictly 404 in production.
+ * Strictly 404 in production. Requires dev authorization to inspect test user list.
  */
 app.get('/api/dev/preview-status', async (c) => {
   if (isProductionEnv(c)) {
     return c.json({ error: 'Not Found', message: 'Endpoint not available in production' }, 404);
   }
 
+  const authorized = isDevAuthorized(c);
   const db = getDb(c.env?.DB);
   let dbStatus = 'healthy';
   let userCount = 0;
@@ -302,7 +445,9 @@ app.get('/api/dev/preview-status', async (c) => {
   try {
     const users = await db.query('SELECT id, email, name, role FROM users ORDER BY created_at ASC');
     userCount = users.length;
-    testUsers = users;
+    if (authorized) {
+      testUsers = users;
+    }
   } catch (err) {
     dbStatus = 'degraded';
   }
@@ -318,6 +463,7 @@ app.get('/api/dev/preview-status', async (c) => {
     configuredAppUrl: Boolean(appUrl),
     environment,
     isProductionMode: isProductionEnv(c),
+    isDevAuthorized: authorized,
     envStatus: {
       APP_URL: Boolean(appUrl),
       RESEND_API_KEY: Boolean(resendApiKey),
@@ -332,17 +478,24 @@ app.get('/api/dev/preview-status', async (c) => {
       status: dbStatus,
       userCount
     },
-    testUsers
+    testUsers: authorized ? testUsers : []
   });
 });
 
 /**
  * Dev-Only: Add / Register a Test User to Local SQLite DB for Real Preview Verification
- * Strictly 404 in production.
+ * Strictly 404 in production. Requires dev authorization to seed admin accounts.
  */
 app.post('/api/dev/seed-test-user', async (c) => {
   if (isProductionEnv(c)) {
     return c.json({ error: 'Not Found', message: 'Endpoint not available in production' }, 404);
+  }
+
+  if (!isDevAuthorized(c)) {
+    return c.json({
+      error: 'Forbidden',
+      message: 'Development authorization header (x-dev-secret) or active Agency Admin session required to seed test users.'
+    }, 403);
   }
 
   const body = await c.req.json().catch(() => ({}));
@@ -710,3 +863,444 @@ app.post('/api/portal/domains', requireAuth, async (c) => {
   const newDomain = await db.queryFirst<Domain>('SELECT * FROM domains WHERE id = ?', [domainId]);
   return c.json({ success: true, domain: newDomain }, 201);
 });
+
+// ----------------------------------------------------
+// 5. Stage 2 Agency Operations & Portal API Routes
+// ----------------------------------------------------
+
+/**
+ * Admin: Overview Metrics & Dashboard Analytics
+ */
+app.get('/api/admin/overview', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const clients = await db.query<Client>('SELECT * FROM clients');
+  const prospects = await db.query<Prospect>('SELECT * FROM prospects');
+  const projects = await db.query<Project>('SELECT * FROM projects');
+  const websites = await db.query<Website>('SELECT * FROM websites');
+  const payments = await db.query<Payment>('SELECT * FROM payments WHERE status = \'succeeded\'');
+
+  const totalProspects = prospects.length;
+  const qualifiedProspects = prospects.filter(p => p.qualification_status === 'qualified').length;
+  const activeClients = clients.filter(c => c.status === 'active').length;
+  const activeProjects = projects.filter(pr => pr.status !== 'completed').length;
+  const publishedWebsites = websites.filter(w => w.status === 'active').length;
+
+  // Monthly Recurring Revenue (MRR) from succeeded maintenance subscriptions (amount in cents / 100)
+  const mrrCents = payments
+    .filter(p => p.payment_type === 'maintenance_subscription')
+    .reduce((sum, p) => sum + p.amount_cents, 0);
+
+  const recentActivity = await db.query<AuditEvent>('SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 10');
+
+  return c.json({
+    metrics: {
+      total_prospects: totalProspects,
+      qualified_prospects: qualifiedProspects,
+      active_clients: activeClients,
+      active_projects: activeProjects,
+      published_websites: publishedWebsites,
+      mrr_usd: mrrCents / 100
+    },
+    recent_activity: recentActivity
+  });
+});
+
+/**
+ * Admin: Prospects CRUD & Conversion Pipeline
+ */
+app.get('/api/admin/prospects', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const statusFilter = c.req.query('status');
+  let query = 'SELECT * FROM prospects';
+  const params: any[] = [];
+  if (statusFilter) {
+    query += ' WHERE qualification_status = ?';
+    params.push(statusFilter);
+  }
+  query += ' ORDER BY created_at DESC';
+  const prospects = await db.query<Prospect>(query, params);
+  return c.json({ prospects });
+});
+
+app.post('/api/admin/prospects', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const parse = CreateProspectSchema.safeParse(body);
+  if (!parse.success) {
+    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
+  }
+
+  const db = getDb(c.env?.DB);
+  const id = 'pros-' + crypto.randomUUID().slice(0, 8);
+  const now = new Date().toISOString();
+  const d = parse.data;
+
+  await db.execute(
+    `INSERT INTO prospects (id, business_name, contact_name, contact_email, phone, location, website_status, source, qualification_status, notes, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [id, d.business_name, d.contact_name, d.contact_email.toLowerCase(), d.phone || null, d.location || null, d.website_status, d.source, d.qualification_status, d.notes || null, now, now]
+  );
+
+  const prospect = await db.queryFirst<Prospect>('SELECT * FROM prospects WHERE id = ?', [id]);
+  return c.json({ success: true, prospect }, 201);
+});
+
+app.put('/api/admin/prospects/:id', requireAdmin, async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+  const parse = UpdateProspectSchema.safeParse(body);
+  if (!parse.success) {
+    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
+  }
+
+  const db = getDb(c.env?.DB);
+  const existing = await db.queryFirst<Prospect>('SELECT * FROM prospects WHERE id = ?', [id]);
+  if (!existing) {
+    return c.json({ error: 'Not Found', message: 'Prospect not found.' }, 404);
+  }
+
+  const d = parse.data;
+  const now = new Date().toISOString();
+
+  await db.execute(
+    `UPDATE prospects SET business_name = COALESCE(?, business_name), contact_name = COALESCE(?, contact_name), contact_email = COALESCE(?, contact_email),
+     phone = COALESCE(?, phone), location = COALESCE(?, location), website_status = COALESCE(?, website_status), source = COALESCE(?, source),
+     qualification_status = COALESCE(?, qualification_status), notes = COALESCE(?, notes), updated_at = ? WHERE id = ?`,
+    [d.business_name, d.contact_name, d.contact_email?.toLowerCase(), d.phone, d.location, d.website_status, d.source, d.qualification_status, d.notes, now, id]
+  );
+
+  const updated = await db.queryFirst<Prospect>('SELECT * FROM prospects WHERE id = ?', [id]);
+  return c.json({ success: true, prospect: updated });
+});
+
+app.delete('/api/admin/prospects/:id', requireAdmin, async (c) => {
+  const id = c.req.param('id');
+  const db = getDb(c.env?.DB);
+  await db.execute('DELETE FROM prospects WHERE id = ?', [id]);
+  return c.json({ success: true, message: 'Prospect deleted successfully.' });
+});
+
+/**
+ * Admin: Convert Prospect to Active Client Tenant (No duplicates)
+ */
+app.post('/api/admin/prospects/:id/convert', requireAdmin, async (c) => {
+  const id = c.req.param('id');
+  const db = getDb(c.env?.DB);
+  const prospect = await db.queryFirst<Prospect>('SELECT * FROM prospects WHERE id = ?', [id]);
+  if (!prospect) {
+    return c.json({ error: 'Not Found', message: 'Prospect not found.' }, 404);
+  }
+
+  if (prospect.converted_client_id) {
+    return c.json({ error: 'Conflict', message: 'Prospect has already been converted to a client.' }, 409);
+  }
+
+  // Check if client with email already exists
+  let client = await db.queryFirst<Client>('SELECT * FROM clients WHERE LOWER(contact_email) = ?', [prospect.contact_email.toLowerCase()]);
+  const now = new Date().toISOString();
+  let clientId = client ? client.id : 'client-' + crypto.randomUUID().slice(0, 8);
+
+  if (!client) {
+    await db.execute(
+      'INSERT INTO clients (id, name, company, contact_email, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [clientId, prospect.contact_name, prospect.business_name, prospect.contact_email.toLowerCase(), 'active', now, now]
+    );
+  }
+
+  // Check/create user account for client
+  const existingUser = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [prospect.contact_email.toLowerCase()]);
+  if (!existingUser) {
+    const userId = 'user-client-' + crypto.randomUUID().slice(0, 8);
+    await db.execute(
+      'INSERT INTO users (id, email, name, role, client_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [userId, prospect.contact_email.toLowerCase(), prospect.contact_name, 'client', clientId, now, now]
+    );
+  } else if (!existingUser.client_id) {
+    await db.execute('UPDATE users SET client_id = ? WHERE id = ?', [clientId, existingUser.id]);
+  }
+
+  // Update prospect status
+  await db.execute('UPDATE prospects SET qualification_status = ?, converted_client_id = ?, updated_at = ? WHERE id = ?', ['converted', clientId, now, id]);
+
+  const updatedClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
+  return c.json({ success: true, client: updatedClient, message: 'Prospect successfully converted to client tenant.' });
+});
+
+/**
+ * Projects API (Admin & Client Portal)
+ */
+app.get('/api/admin/projects', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const projects = await db.query<Project & { client_company?: string; client_name?: string }>(
+    `SELECT p.*, c.company as client_company, c.name as client_name
+     FROM projects p JOIN clients c ON p.client_id = c.id ORDER BY p.created_at DESC`
+  );
+  return c.json({ projects });
+});
+
+app.post('/api/admin/projects', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const parse = CreateProjectSchema.safeParse(body);
+  if (!parse.success) {
+    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
+  }
+
+  const db = getDb(c.env?.DB);
+  const d = parse.data;
+  const id = 'proj-' + crypto.randomUUID().slice(0, 8);
+  const now = new Date().toISOString();
+
+  await db.execute(
+    'INSERT INTO projects (id, client_id, website_id, name, status, setup_payment_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, d.client_id, d.website_id || null, d.name, d.status, d.setup_payment_status, now, now]
+  );
+
+  const project = await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ?', [id]);
+  return c.json({ success: true, project }, 201);
+});
+
+app.put('/api/admin/projects/:id', requireAdmin, async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+  const db = getDb(c.env?.DB);
+  const now = new Date().toISOString();
+
+  await db.execute(
+    'UPDATE projects SET name = COALESCE(?, name), status = COALESCE(?, status), setup_payment_status = COALESCE(?, setup_payment_status), updated_at = ? WHERE id = ?',
+    [body.name, body.status, body.setup_payment_status, now, id]
+  );
+
+  const updated = await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ?', [id]);
+  return c.json({ success: true, project: updated });
+});
+
+app.get('/api/portal/projects', requireAuth, async (c) => {
+  const user = c.get('user');
+  const db = getDb(c.env?.DB);
+  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (!clientId) {
+    return c.json({ projects: [] });
+  }
+
+  const projects = await db.query<Project>('SELECT * FROM projects WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
+  return c.json({ projects });
+});
+
+/**
+ * Payments API & Whop Webhook
+ */
+app.get('/api/admin/payments', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const payments = await db.query<Payment & { client_company?: string }>(
+    `SELECT p.*, c.company as client_company FROM payments p JOIN clients c ON p.client_id = c.id ORDER BY p.created_at DESC`
+  );
+  return c.json({ payments });
+});
+
+app.post('/api/admin/payments', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const db = getDb(c.env?.DB);
+  const id = 'pay-' + crypto.randomUUID().slice(0, 8);
+  const now = new Date().toISOString();
+
+  await db.execute(
+    'INSERT INTO payments (id, client_id, project_id, amount_cents, currency, payment_type, status, whop_transaction_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, body.client_id, body.project_id || null, body.amount_cents, body.currency || 'USD', body.payment_type || 'setup', body.status || 'succeeded', body.whop_transaction_id || null, now, now]
+  );
+
+  const payment = await db.queryFirst<Payment>('SELECT * FROM payments WHERE id = ?', [id]);
+  return c.json({ success: true, payment }, 201);
+});
+
+app.get('/api/portal/payments', requireAuth, async (c) => {
+  const user = c.get('user');
+  const db = getDb(c.env?.DB);
+  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (!clientId) {
+    return c.json({ payments: [] });
+  }
+
+  const payments = await db.query<Payment>('SELECT * FROM payments WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
+  return c.json({ payments });
+});
+
+/**
+ * Whop Webhook Listener (Payment success & subscription events)
+ */
+app.post('/api/webhooks/whop', async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const db = getDb(c.env?.DB);
+  const eventType = body.action || body.type || 'payment.succeeded';
+  const data = body.data || body;
+
+  const email = data.customer_email || data.email;
+  const amountCents = data.amount_cents || data.amount || 29900;
+  const txId = data.id || data.transaction_id || 'whop_' + crypto.randomUUID().slice(0, 8);
+  const paymentType = data.payment_type || 'maintenance_subscription';
+
+  if (email) {
+    const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE LOWER(contact_email) = ?', [email.toLowerCase()]);
+    if (client) {
+      const now = new Date().toISOString();
+      const payId = 'pay-whop-' + crypto.randomUUID().slice(0, 8);
+      await db.execute(
+        'INSERT OR IGNORE INTO payments (id, client_id, amount_cents, currency, payment_type, status, whop_transaction_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [payId, client.id, amountCents, 'USD', paymentType, 'succeeded', txId, now, now]
+      );
+    }
+  }
+
+  return c.json({ received: true, event: eventType });
+});
+
+/**
+ * Client Change Requests API
+ */
+app.get('/api/admin/client-requests', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const requests = await db.query<ClientRequest & { client_company?: string }>(
+    `SELECT r.*, c.company as client_company FROM client_requests r JOIN clients c ON r.client_id = c.id ORDER BY r.created_at DESC`
+  );
+  return c.json({ requests });
+});
+
+app.put('/api/admin/client-requests/:id', requireAdmin, async (c) => {
+  const id = c.req.param('id');
+  const body = await c.req.json().catch(() => ({}));
+  const db = getDb(c.env?.DB);
+  const now = new Date().toISOString();
+
+  await db.execute(
+    'UPDATE client_requests SET status = COALESCE(?, status), agency_response = COALESCE(?, agency_response), updated_at = ? WHERE id = ?',
+    [body.status, body.agency_response, now, id]
+  );
+
+  const updated = await db.queryFirst<ClientRequest>('SELECT * FROM client_requests WHERE id = ?', [id]);
+  return c.json({ success: true, request: updated });
+});
+
+app.get('/api/portal/client-requests', requireAuth, async (c) => {
+  const user = c.get('user');
+  const db = getDb(c.env?.DB);
+  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (!clientId) {
+    return c.json({ requests: [] });
+  }
+
+  const requests = await db.query<ClientRequest>('SELECT * FROM client_requests WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
+  return c.json({ requests });
+});
+
+app.post('/api/portal/client-requests', requireAuth, async (c) => {
+  const user = c.get('user');
+  if (user.role !== 'client' && user.role !== 'admin') {
+    return c.json({ error: 'Forbidden', message: 'Unauthorized client request submission.' }, 403);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const parse = CreateClientRequestSchema.safeParse(body);
+  if (!parse.success) {
+    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
+  }
+
+  const clientId = user.client_id;
+  if (!clientId && user.role !== 'admin') {
+    return c.json({ error: 'Forbidden', message: 'No client tenant linked.' }, 403);
+  }
+
+  const db = getDb(c.env?.DB);
+  const id = 'req-' + crypto.randomUUID().slice(0, 8);
+  const now = new Date().toISOString();
+  const d = parse.data;
+
+  await db.execute(
+    'INSERT INTO client_requests (id, client_id, website_id, title, description, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, clientId || body.client_id, d.website_id || null, d.title, d.description, 'submitted', now, now]
+  );
+
+  const request = await db.queryFirst<ClientRequest>('SELECT * FROM client_requests WHERE id = ?', [id]);
+  return c.json({ success: true, request }, 201);
+});
+
+/**
+ * Website Handovers & Code Exports API
+ */
+app.get('/api/admin/website-handovers', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const handovers = await db.query<WebsiteHandover & { client_company?: string; website_name?: string }>(
+    `SELECT h.*, c.company as client_company, w.name as website_name 
+     FROM website_handovers h 
+     JOIN clients c ON h.client_id = c.id 
+     JOIN websites w ON h.website_id = w.id 
+     ORDER BY h.created_at DESC`
+  );
+  return c.json({ handovers });
+});
+
+app.post('/api/admin/website-handovers', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const db = getDb(c.env?.DB);
+  const id = 'hand-' + crypto.randomUUID().slice(0, 8);
+  const now = new Date().toISOString();
+
+  await db.execute(
+    'INSERT INTO website_handovers (id, client_id, website_id, domain_ownership_info, handover_status, export_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, body.client_id, body.website_id, body.domain_ownership_info || 'Cloudflare Registrar & DNS Handover', body.handover_status || 'active', body.export_url || null, now, now]
+  );
+
+  const handover = await db.queryFirst<WebsiteHandover>('SELECT * FROM website_handovers WHERE id = ?', [id]);
+  return c.json({ success: true, handover }, 201);
+});
+
+app.get('/api/portal/website-handovers', requireAuth, async (c) => {
+  const user = c.get('user');
+  const db = getDb(c.env?.DB);
+  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (!clientId) {
+    return c.json({ handovers: [] });
+  }
+
+  const handovers = await db.query<WebsiteHandover>('SELECT * FROM website_handovers WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
+  return c.json({ handovers });
+});
+
+app.post('/api/portal/websites/:id/export-request', requireAuth, async (c) => {
+  const websiteId = c.req.param('id');
+  const user = c.get('user');
+  const db = getDb(c.env?.DB);
+
+  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [websiteId]);
+  if (!website) {
+    return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  }
+
+  if (user.role === 'client' && website.client_id !== user.client_id) {
+    return c.json({ error: 'Forbidden', message: 'Access denied.' }, 403);
+  }
+
+  const now = new Date().toISOString();
+  let handover = await db.queryFirst<WebsiteHandover>('SELECT * FROM website_handovers WHERE website_id = ?', [websiteId]);
+  
+  if (handover) {
+    await db.execute('UPDATE website_handovers SET handover_status = ?, updated_at = ? WHERE id = ?', ['transfer_requested', now, handover.id]);
+  } else {
+    const handId = 'hand-' + crypto.randomUUID().slice(0, 8);
+    await db.execute(
+      'INSERT INTO website_handovers (id, client_id, website_id, domain_ownership_info, handover_status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [handId, website.client_id, websiteId, 'Transfer requested by client. Awaiting agency release.', 'transfer_requested', now, now]
+    );
+  }
+
+  await logAuditEvent(
+    db,
+    user.id,
+    website.client_id,
+    'WEBSITE_TRANSFER_REQUESTED',
+    'WEBSITE',
+    websiteId,
+    { website_name: website.name },
+    c.req.header('x-forwarded-for') || null
+  );
+
+  return c.json({ success: true, message: 'Website ownership transfer / code export requested successfully. Agency admin will review within 24 hours.' });
+});
+

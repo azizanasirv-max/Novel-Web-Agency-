@@ -32,72 +32,18 @@ export function resetLocalDb() {
 
 function runMigrationsLocal(db: sqlite3.Database) {
   const tableCheck = db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get();
-  if (!tableCheck) {
-    const migrationPath = path.resolve(process.cwd(), 'migrations/0001_initial_schema.sql');
-    if (fs.existsSync(migrationPath)) {
-      const sql = fs.readFileSync(migrationPath, 'utf8');
-      db.exec(sql);
-      seedInitialDataLocal(db);
+  const migrationDir = path.resolve(process.cwd(), 'migrations');
+  if (fs.existsSync(migrationDir)) {
+    const files = fs.readdirSync(migrationDir).filter((f) => f.endsWith('.sql')).sort();
+    for (const file of files) {
+      const sql = fs.readFileSync(path.join(migrationDir, file), 'utf8');
+      try {
+        db.exec(sql);
+      } catch (err) {
+        console.warn(`[MIGRATION] Migration ${file} notice / notice on re-run:`, err);
+      }
     }
   }
-}
-
-function seedInitialDataLocal(db: sqlite3.Database) {
-  const now = new Date().toISOString();
-
-  // Create Agency Admin user: admin@nexusweb.agency
-  db.prepare(`
-    INSERT OR IGNORE INTO users (id, email, name, role, client_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run('user-admin-1', 'admin@nexusweb.agency', 'Alex Vance (Agency Admin)', 'admin', null, now, now);
-
-  // Create Client A: Acme Corp
-  db.prepare(`
-    INSERT OR IGNORE INTO clients (id, name, company, contact_email, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run('client-acme-101', 'Sarah Jenkins', 'Acme Corporation', 'sarah@acme.com', 'active', now, now);
-
-  // Create Client User for Client A
-  db.prepare(`
-    INSERT OR IGNORE INTO users (id, email, name, role, client_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run('user-client-1', 'sarah@acme.com', 'Sarah Jenkins', 'client', 'client-acme-101', now, now);
-
-  // Create Client B: Zenith Tech
-  db.prepare(`
-    INSERT OR IGNORE INTO clients (id, name, company, contact_email, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run('client-zenith-102', 'Marcus Brody', 'Zenith Technologies', 'marcus@zenithtech.io', 'active', now, now);
-
-  // Create Client User for Client B
-  db.prepare(`
-    INSERT OR IGNORE INTO users (id, email, name, role, client_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run('user-client-2', 'marcus@zenithtech.io', 'Marcus Brody', 'client', 'client-zenith-102', now, now);
-
-  // Create Websites for Client A
-  db.prepare(`
-    INSERT OR IGNORE INTO websites (id, client_id, name, slug, status, config_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('web-acme-main', 'client-acme-101', 'Acme Corporate Portal', 'acme-corporate', 'active', JSON.stringify({ theme: 'modern', pages: ['home', 'services', 'contact'] }), now, now);
-
-  // Create Domain for Client A
-  db.prepare(`
-    INSERT OR IGNORE INTO domains (id, website_id, client_id, domain_name, is_primary, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('dom-acme-1', 'web-acme-main', 'client-acme-101', 'acme-corp.com', 1, 'active', now, now);
-
-  // Create Website for Client B
-  db.prepare(`
-    INSERT OR IGNORE INTO websites (id, client_id, name, slug, status, config_json, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('web-zenith-app', 'client-zenith-102', 'Zenith SaaS Marketing Hub', 'zenith-hub', 'active', JSON.stringify({ theme: 'dark-neon', pages: ['landing', 'pricing'] }), now, now);
-
-  // Create Domain for Client B
-  db.prepare(`
-    INSERT OR IGNORE INTO domains (id, website_id, client_id, domain_name, is_primary, status, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run('dom-zenith-1', 'web-zenith-app', 'client-zenith-102', 'zenithtech.io', 1, 'active', now, now);
 }
 
 export function createLocalSqliteAdapter(db: sqlite3.Database): DBAdapter {

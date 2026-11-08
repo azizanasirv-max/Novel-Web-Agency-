@@ -8,10 +8,16 @@ import {
   RefreshCw,
   AlertTriangle,
   Lock,
-  CheckCircle2,
-  FileText
+  FileText,
+  DollarSign,
+  Briefcase,
+  CheckCircle,
+  Clock,
+  Send,
+  Trash2,
+  ArrowRight
 } from 'lucide-react';
-import { Client, Website, AuditEvent } from '../shared/types';
+import { AuditEvent, Prospect, Project, Payment, ClientRequest, WebsiteHandover } from '../shared/types';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -19,49 +25,88 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'projects' | 'payments' | 'requests' | 'handovers' | 'audit'>('overview');
+  
+  const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
   const [websites, setWebsites] = useState<any[]>([]);
+  const [prospects, setProspects] = useState<Prospect[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [payments, setPayments] = useState<Payment[]>([]);
+  const [requests, setRequests] = useState<ClientRequest[]>([]);
+  const [handovers, setHandovers] = useState<WebsiteHandover[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditEvent[]>([]);
+
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Modal State
-  const [showAddClientModal, setShowAddClientModal] = useState(false);
-  const [newClientName, setNewClientName] = useState('');
-  const [newCompany, setNewCompany] = useState('');
+  // New Prospect Modal
+  const [showAddProspect, setShowAddProspect] = useState(false);
+  const [newBiz, setNewBiz] = useState('');
+  const [newContact, setNewContact] = useState('');
   const [newEmail, setNewEmail] = useState('');
-  const [submittingClient, setSubmittingClient] = useState(false);
+  const [newPhone, setNewPhone] = useState('');
+  const [newNotes, setNewNotes] = useState('');
 
-  const fetchAdminData = async () => {
+  // New Project Modal
+  const [showAddProject, setShowAddProject] = useState(false);
+  const [projClientId, setProjClientId] = useState('');
+  const [projName, setProjName] = useState('');
+
+  const fetchAllData = async () => {
     setLoading(true);
     setError(null);
     try {
-      // 1. Fetch Clients
-      const clientsRes = await fetch('/api/admin/clients');
-      if (!clientsRes.ok) {
-        if (clientsRes.status === 401 || clientsRes.status === 403) {
-          throw new Error('Access denied. You must be logged in as an Agency Admin.');
-        }
-        throw new Error('Failed to load agency clients.');
-      }
-      const clientsData = await clientsRes.json();
-      setClients(clientsData.clients || []);
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, handRes, auditRes] = await Promise.all([
+        fetch('/api/admin/overview'),
+        fetch('/api/admin/clients'),
+        fetch('/api/admin/websites'),
+        fetch('/api/admin/prospects'),
+        fetch('/api/admin/projects'),
+        fetch('/api/admin/payments'),
+        fetch('/api/admin/client-requests'),
+        fetch('/api/admin/website-handovers'),
+        fetch('/api/admin/audit-logs')
+      ]);
 
-      // 2. Fetch Websites
-      const websitesRes = await fetch('/api/admin/websites');
-      if (websitesRes.ok) {
-        const websitesData = await websitesRes.json();
-        setWebsites(websitesData.websites || []);
+      if (ovRes.ok) {
+        const d = await ovRes.json();
+        setOverview(d.metrics);
       }
-
-      // 3. Fetch Audit Logs
-      const auditRes = await fetch('/api/admin/audit-logs');
+      if (clRes.ok) {
+        const d = await clRes.json();
+        setClients(d.clients || []);
+      }
+      if (webRes.ok) {
+        const d = await webRes.json();
+        setWebsites(d.websites || []);
+      }
+      if (prosRes.ok) {
+        const d = await prosRes.json();
+        setProspects(d.prospects || []);
+      }
+      if (projRes.ok) {
+        const d = await projRes.json();
+        setProjects(d.projects || []);
+      }
+      if (payRes.ok) {
+        const d = await payRes.json();
+        setPayments(d.payments || []);
+      }
+      if (reqRes.ok) {
+        const d = await reqRes.json();
+        setRequests(d.requests || []);
+      }
+      if (handRes.ok) {
+        const d = await handRes.json();
+        setHandovers(d.handovers || []);
+      }
       if (auditRes.ok) {
-        const auditData = await auditRes.json();
-        setAuditLogs(auditData.audit_events || []);
+        const d = await auditRes.json();
+        setAuditLogs(d.audit_events || []);
       }
     } catch (err: any) {
-      setError(err.message || 'Error loading administrative dashboard.');
+      setError(err.message || 'Failed to load admin data.');
     } finally {
       setLoading(false);
     }
@@ -69,38 +114,82 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
 
   useEffect(() => {
     if (user?.role === 'admin') {
-      fetchAdminData();
+      fetchAllData();
     }
   }, [user]);
 
-  const handleCreateClient = async (e: React.FormEvent) => {
+  const handleCreateProspect = async (e: React.FormEvent) => {
     e.preventDefault();
-    setSubmittingClient(true);
     try {
-      const res = await fetch('/api/admin/clients', {
+      const res = await fetch('/api/admin/prospects', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          name: newClientName,
-          company: newCompany,
-          contact_email: newEmail
+          business_name: newBiz,
+          contact_name: newContact,
+          contact_email: newEmail,
+          phone: newPhone,
+          notes: newNotes
         })
       });
-
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.message || 'Failed to create client tenant.');
-      }
-
-      setShowAddClientModal(false);
-      setNewClientName('');
-      setNewCompany('');
+      if (!res.ok) throw new Error('Failed to create prospect');
+      setShowAddProspect(false);
+      setNewBiz('');
+      setNewContact('');
       setNewEmail('');
-      await fetchAdminData();
+      setNewPhone('');
+      setNewNotes('');
+      await fetchAllData();
     } catch (err: any) {
-      alert(err.message || 'Client creation failed');
-    } finally {
-      setSubmittingClient(false);
+      alert(err.message);
+    }
+  };
+
+  const handleConvertProspect = async (id: string) => {
+    try {
+      const res = await fetch(`/api/admin/prospects/${id}/convert`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Conversion failed');
+      alert('Prospect successfully converted to client tenant!');
+      await fetchAllData();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleCreateProject = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await fetch('/api/admin/projects', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          client_id: projClientId || clients[0]?.id,
+          name: projName,
+          status: 'development',
+          setup_payment_status: 'pending'
+        })
+      });
+      if (!res.ok) throw new Error('Failed to create project');
+      setShowAddProject(false);
+      setProjName('');
+      await fetchAllData();
+    } catch (err: any) {
+      alert(err.message);
+    }
+  };
+
+  const handleUpdateRequestStatus = async (id: string, status: string, responseText?: string) => {
+    try {
+      const res = await fetch(`/api/admin/client-requests/${id}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ status, agency_response: responseText })
+      });
+      if (!res.ok) throw new Error('Failed to update request');
+      await fetchAllData();
+    } catch (err: any) {
+      alert(err.message);
     }
   };
 
@@ -120,20 +209,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
           onClick={() => navigate('/login')}
           className="px-5 py-2.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-sm"
         >
-          Go to Sign In & Magic Links
+          Go to Sign In
         </button>
       </div>
     );
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-10">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
       
       {/* Header Bar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
         <div>
           <div className="flex items-center gap-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
-            <Shield className="w-4 h-4" /> Agency Operations Dashboard
+            <Shield className="w-4 h-4" /> Agency Operations & Delivery Engine
           </div>
           <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
             Private Admin Control Center
@@ -142,7 +231,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
 
         <div className="flex items-center gap-3">
           <button
-            onClick={fetchAdminData}
+            onClick={fetchAllData}
             disabled={loading}
             className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-colors"
             title="Refresh Data"
@@ -151,10 +240,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
           </button>
           
           <button
-            onClick={() => setShowAddClientModal(true)}
+            onClick={() => setShowAddProspect(true)}
             className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors flex items-center gap-2 shadow-sm"
           >
-            <Plus className="w-4 h-4" /> Provision Client Tenant
+            <Plus className="w-4 h-4" /> Add Prospect Lead
           </button>
         </div>
       </div>
@@ -166,256 +255,528 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
         </div>
       )}
 
-      {/* Metrics Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
-        
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between">
-            <span>Managed Tenants</span>
-            <Users className="w-4 h-4 text-indigo-500" />
-          </div>
-          <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums">
-            {clients.length}
-          </div>
-        </div>
-
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between">
-            <span>Fleet Websites</span>
-            <Globe className="w-4 h-4 text-emerald-500" />
-          </div>
-          <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums">
-            {websites.length}
-          </div>
-        </div>
-
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between">
-            <span>Database Tables</span>
-            <Database className="w-4 h-4 text-blue-500" />
-          </div>
-          <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums">
-            7 D1 Tables
-          </div>
-        </div>
-
-        <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
-          <div className="text-xs font-medium text-slate-500 dark:text-slate-400 flex items-center justify-between">
-            <span>Security Audit Logs</span>
-            <FileText className="w-4 h-4 text-amber-500" />
-          </div>
-          <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums">
-            {auditLogs.length} Events
-          </div>
-        </div>
+      {/* Navigation Tabs */}
+      <div className="flex overflow-x-auto space-x-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-medium">
+        {[
+          { id: 'overview', label: 'Overview & MRR', icon: Shield },
+          { id: 'prospects', label: `Prospects (${prospects.length})`, icon: Users },
+          { id: 'clients', label: `Clients (${clients.length})`, icon: Users },
+          { id: 'projects', label: `Projects (${projects.length})`, icon: Briefcase },
+          { id: 'payments', label: `Payments (${payments.length})`, icon: DollarSign },
+          { id: 'requests', label: `Change Requests (${requests.length})`, icon: Send },
+          { id: 'handovers', label: `Handovers (${handovers.length})`, icon: Globe },
+          { id: 'audit', label: 'Audit Logs', icon: FileText }
+        ].map(tab => {
+          const Icon = tab.icon;
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as any)}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors whitespace-nowrap ${
+                active
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Icon className="w-4 h-4" />
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
-      {/* Main Content Split */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-        
-        {/* Left 2 Cols: Client Tenants & Fleet */}
-        <div className="lg:col-span-2 space-y-8">
-          
-          {/* Client Tenants Table */}
-          <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Client Tenants & Accounts
-              </h3>
-              <span className="text-xs text-slate-500">D1 Table: `clients`</span>
+      {/* TAB 1: OVERVIEW */}
+      {activeTab === 'overview' && (
+        <div className="space-y-8">
+          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
+              <div className="text-xs font-medium text-slate-500">Total Prospects</div>
+              <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums">
+                {overview?.total_prospects ?? prospects.length}
+              </div>
             </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                    <th className="py-2.5 px-3">Company / Client</th>
-                    <th className="py-2.5 px-3">Contact Email</th>
-                    <th className="py-2.5 px-3">Websites</th>
-                    <th className="py-2.5 px-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {clients.map((cl) => (
-                    <tr key={cl.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                      <td className="py-3 px-3 font-medium text-slate-900 dark:text-white">
-                        <div>{cl.company}</div>
-                        <div className="text-[11px] text-slate-500 font-normal">{cl.name}</div>
-                      </td>
-                      <td className="py-3 px-3 text-slate-600 dark:text-slate-300 font-mono">
-                        {cl.contact_email}
-                      </td>
-                      <td className="py-3 px-3 font-mono tabular-nums text-slate-900 dark:text-white">
-                        {cl.website_count || 0} sites
-                      </td>
-                      <td className="py-3 px-3">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-100 dark:bg-emerald-950/80 text-emerald-700 dark:text-emerald-400">
-                          {cl.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
+              <div className="text-xs font-medium text-slate-500">Qualified Pipeline</div>
+              <div className="text-2xl font-bold font-mono text-indigo-600 dark:text-indigo-400 tabular-nums">
+                {overview?.qualified_prospects ?? prospects.filter(p => p.qualification_status === 'qualified').length}
+              </div>
+            </div>
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
+              <div className="text-xs font-medium text-slate-500">Active Clients</div>
+              <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                {overview?.active_clients ?? clients.length}
+              </div>
+            </div>
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
+              <div className="text-xs font-medium text-slate-500">Active Projects</div>
+              <div className="text-2xl font-bold font-mono text-blue-600 dark:text-blue-400 tabular-nums">
+                {overview?.active_projects ?? projects.length}
+              </div>
+            </div>
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
+              <div className="text-xs font-medium text-slate-500">Published Sites</div>
+              <div className="text-2xl font-bold font-mono text-purple-600 dark:text-purple-400 tabular-nums">
+                {overview?.published_websites ?? websites.length}
+              </div>
+            </div>
+            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
+              <div className="text-xs font-medium text-slate-500">Monthly Revenue</div>
+              <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                ${overview?.mrr_usd ?? 0}/mo
+              </div>
             </div>
           </div>
 
-          {/* Website Fleet Table */}
-          <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Managed Website Fleet
-              </h3>
-              <span className="text-xs text-slate-500">D1 Table: `websites`</span>
-            </div>
-
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 dark:text-slate-400 uppercase tracking-wider">
-                    <th className="py-2.5 px-3">Website Name</th>
-                    <th className="py-2.5 px-3">Owner Client</th>
-                    <th className="py-2.5 px-3">Slug</th>
-                    <th className="py-2.5 px-3">Status</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                  {websites.map((web) => (
-                    <tr key={web.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors">
-                      <td className="py-3 px-3 font-medium text-slate-900 dark:text-white">
-                        {web.name}
-                      </td>
-                      <td className="py-3 px-3 text-slate-600 dark:text-slate-300">
-                        {web.client_company || web.client_id}
-                      </td>
-                      <td className="py-3 px-3 font-mono text-slate-500">
-                        /{web.slug}
-                      </td>
-                      <td className="py-3 px-3">
-                        <span className="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-medium bg-indigo-100 dark:bg-indigo-950/80 text-indigo-700 dark:text-indigo-400 uppercase">
-                          {web.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-        </div>
-
-        {/* Right Col: Security Audit Log Stream */}
-        <div className="space-y-6">
-          <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-            <div className="flex items-center justify-between pb-2 border-b border-slate-200 dark:border-slate-800">
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white flex items-center gap-1.5">
-                <FileText className="w-4 h-4 text-amber-500" /> Security Audit Log Stream
-              </h3>
-              <span className="text-[10px] text-slate-500 font-mono">D1 Audit</span>
-            </div>
-
-            <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1 text-xs">
-              {auditLogs.length === 0 ? (
-                <div className="text-slate-500 italic text-center py-6">No audit events recorded yet.</div>
-              ) : (
-                auditLogs.map((log) => (
-                  <div
-                    key={log.id}
-                    className="p-3 rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-1"
-                  >
-                    <div className="flex items-center justify-between font-mono text-[11px]">
-                      <span className={`font-semibold ${
-                        log.action.includes('BLOCKED')
-                          ? 'text-red-500'
-                          : log.action.includes('AUTHENTICATED')
-                          ? 'text-emerald-500'
-                          : 'text-indigo-500'
-                      }`}>
-                        {log.action}
-                      </span>
-                      <span className="text-slate-400">{new Date(log.created_at).toLocaleTimeString()}</span>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
+            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Recent Security Audit Logs</h3>
+              <div className="space-y-3">
+                {auditLogs.slice(0, 5).map(log => (
+                  <div key={log.id} className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs">
+                    <div>
+                      <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{log.action}</span>
+                      <div className="text-[11px] text-slate-500">Target: {log.resource_type} ({log.resource_id || 'system'})</div>
                     </div>
-
-                    {log.details_json && (
-                      <p className="text-[11px] font-mono text-slate-600 dark:text-slate-400 break-all bg-white dark:bg-slate-900 p-1.5 rounded border border-slate-200 dark:border-slate-800">
-                        {log.details_json}
-                      </p>
-                    )}
+                    <span className="text-[11px] text-slate-400 font-mono">{new Date(log.created_at).toLocaleTimeString()}</span>
                   </div>
-                ))
-              )}
+                ))}
+              </div>
+            </div>
+
+            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Recent Client Change Requests</h3>
+              <div className="space-y-3">
+                {requests.slice(0, 5).map(req => (
+                  <div key={req.id} className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs">
+                    <div>
+                      <span className="font-semibold text-slate-900 dark:text-white">{req.title}</span>
+                      <div className="text-[11px] text-slate-500">{req.description}</div>
+                    </div>
+                    <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 uppercase">
+                      {req.status}
+                    </span>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         </div>
+      )}
 
-      </div>
+      {/* TAB 2: PROSPECTS */}
+      {activeTab === 'prospects' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-6">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Sales Pipeline & Prospects</h3>
+            <button
+              onClick={() => setShowAddProspect(true)}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" /> Add Prospect
+            </button>
+          </div>
 
-      {/* Provision Client Tenant Modal */}
-      {showAddClientModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/60 backdrop-blur-sm">
-          <div className="w-full max-w-md bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-6 shadow-2xl space-y-4">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">
-              Provision New Client Tenant
-            </h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+                  <th className="py-3 px-3">Business / Contact</th>
+                  <th className="py-3 px-3">Email & Phone</th>
+                  <th className="py-3 px-3">Website Status</th>
+                  <th className="py-3 px-3">Qualification</th>
+                  <th className="py-3 px-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {prospects.map(p => (
+                  <tr key={p.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                    <td className="py-3 px-3 font-medium text-slate-900 dark:text-white">
+                      <div>{p.business_name}</div>
+                      <div className="text-[11px] text-slate-500 font-normal">{p.contact_name}</div>
+                    </td>
+                    <td className="py-3 px-3 font-mono text-slate-600 dark:text-slate-300">
+                      <div>{p.contact_email}</div>
+                      <div className="text-[11px] text-slate-400">{p.phone || 'No phone'}</div>
+                    </td>
+                    <td className="py-3 px-3">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 uppercase">
+                        {p.website_status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                        p.qualification_status === 'converted'
+                          ? 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300'
+                          : p.qualification_status === 'qualified'
+                          ? 'bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300'
+                          : 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300'
+                      }`}>
+                        {p.qualification_status}
+                      </span>
+                    </td>
+                    <td className="py-3 px-3 text-right">
+                      {p.qualification_status !== 'converted' ? (
+                        <button
+                          onClick={() => handleConvertProspect(p.id)}
+                          className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium text-xs shadow-sm"
+                        >
+                          Convert to Client
+                        </button>
+                      ) : (
+                        <span className="text-emerald-600 dark:text-emerald-400 font-semibold text-[11px]">Converted</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
-            <form onSubmit={handleCreateClient} className="space-y-4">
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Client Contact Name
-                </label>
+      {/* TAB 3: CLIENTS */}
+      {activeTab === 'clients' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Active Client Tenants</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+                  <th className="py-3 px-3">Company</th>
+                  <th className="py-3 px-3">Contact Person</th>
+                  <th className="py-3 px-3">Contact Email</th>
+                  <th className="py-3 px-3">Websites</th>
+                  <th className="py-3 px-3">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {clients.map(c => (
+                  <tr key={c.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                    <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{c.company}</td>
+                    <td className="py-3 px-3 text-slate-700 dark:text-slate-300">{c.name}</td>
+                    <td className="py-3 px-3 font-mono text-slate-600 dark:text-slate-400">{c.contact_email}</td>
+                    <td className="py-3 px-3 font-mono">{c.website_count || 1}</td>
+                    <td className="py-3 px-3">
+                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400 uppercase">
+                        {c.status}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: PROJECTS */}
+      {activeTab === 'projects' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <div className="flex items-center justify-between">
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Delivery Projects</h3>
+            <button
+              onClick={() => setShowAddProject(true)}
+              className="px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg flex items-center gap-1.5"
+            >
+              <Plus className="w-4 h-4" /> New Project
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+                  <th className="py-3 px-3">Project Name</th>
+                  <th className="py-3 px-3">Client Company</th>
+                  <th className="py-3 px-3">Delivery Status</th>
+                  <th className="py-3 px-3">Setup Payment</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {projects.map(proj => {
+                  const client = clients.find(c => c.id === proj.client_id);
+                  return (
+                    <tr key={proj.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                      <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{proj.name}</td>
+                      <td className="py-3 px-3 text-slate-600 dark:text-slate-300">{client?.company || proj.client_id}</td>
+                      <td className="py-3 px-3">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 uppercase">
+                          {proj.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 uppercase">
+                          {proj.setup_payment_status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 5: PAYMENTS */}
+      {activeTab === 'payments' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Payments & Subscriptions (Whop / Stripe)</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+                  <th className="py-3 px-3">Payment ID</th>
+                  <th className="py-3 px-3">Client Company</th>
+                  <th className="py-3 px-3">Type</th>
+                  <th className="py-3 px-3">Amount</th>
+                  <th className="py-3 px-3">Status</th>
+                  <th className="py-3 px-3">Transaction Ref</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {payments.map(pay => {
+                  const client = clients.find(c => c.id === pay.client_id);
+                  return (
+                    <tr key={pay.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 font-mono">
+                      <td className="py-3 px-3 text-indigo-600 dark:text-indigo-400">{pay.id}</td>
+                      <td className="py-3 px-3 text-slate-900 dark:text-white">{client?.company || pay.client_id}</td>
+                      <td className="py-3 px-3 uppercase text-[11px]">{pay.payment_type}</td>
+                      <td className="py-3 px-3 font-bold text-emerald-600">${(pay.amount_cents / 100).toFixed(2)} {pay.currency}</td>
+                      <td className="py-3 px-3">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 uppercase">
+                          {pay.status}
+                        </span>
+                      </td>
+                      <td className="py-3 px-3 text-slate-400">{pay.whop_transaction_id || 'manual_record'}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 6: REQUESTS */}
+      {activeTab === 'requests' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Change Requests</h3>
+          <div className="space-y-4">
+            {requests.map(req => {
+              const client = clients.find(c => c.id === req.client_id);
+              return (
+                <div key={req.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="font-semibold text-slate-900 dark:text-white text-sm">{req.title}</span>
+                      <div className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">Client: {client?.company || req.client_id}</div>
+                    </div>
+                    <span className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 uppercase">
+                      {req.status}
+                    </span>
+                  </div>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">{req.description}</p>
+                  
+                  <div className="flex items-center gap-3 pt-2">
+                    <button
+                      onClick={() => handleUpdateRequestStatus(req.id, 'in_progress', 'Engineering team is reviewing your request.')}
+                      className="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-medium hover:bg-indigo-700"
+                    >
+                      Set In Progress
+                    </button>
+                    <button
+                      onClick={() => handleUpdateRequestStatus(req.id, 'completed', 'Completed and deployed to production.')}
+                      className="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-medium hover:bg-emerald-700"
+                    >
+                      Mark Completed
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 7: HANDOVERS */}
+      {activeTab === 'handovers' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Website Handovers & Domain Transfers</h3>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
+                  <th className="py-3 px-3">Client Company</th>
+                  <th className="py-3 px-3">Domain Ownership Info</th>
+                  <th className="py-3 px-3">Transfer Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {handovers.map(h => {
+                  const client = clients.find(c => c.id === h.client_id);
+                  return (
+                    <tr key={h.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                      <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{client?.company || h.client_id}</td>
+                      <td className="py-3 px-3 text-slate-600 dark:text-slate-300 font-mono">{h.domain_ownership_info}</td>
+                      <td className="py-3 px-3">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
+                          h.handover_status === 'transfer_requested'
+                            ? 'bg-amber-100 text-amber-800'
+                            : 'bg-emerald-100 text-emerald-800'
+                        }`}>
+                          {h.handover_status}
+                        </span>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB 8: AUDIT LOGS */}
+      {activeTab === 'audit' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Security & Audit Logs</h3>
+          <div className="space-y-2">
+            {auditLogs.map(log => (
+              <div key={log.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between text-xs font-mono">
+                <div>
+                  <span className="text-indigo-600 dark:text-indigo-400 font-semibold">{log.action}</span>
+                  <span className="text-slate-500 ml-2">({log.resource_type})</span>
+                </div>
+                <div className="text-slate-400">{new Date(log.created_at).toLocaleString()}</div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Add Prospect Modal */}
+      {showAddProspect && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-6 border border-slate-200 dark:border-slate-800 shadow-xl">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Add New Sales Prospect</h3>
+            <form onSubmit={handleCreateProspect} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Business Name</label>
                 <input
                   type="text"
-                  value={newClientName}
-                  onChange={(e) => setNewClientName(e.target.value)}
-                  placeholder="e.g. Eleanor Vance"
                   required
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                  value={newBiz}
+                  onChange={e => setNewBiz(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
+                  placeholder="Acme Logistics"
                 />
               </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Company / Tenant Name
-                </label>
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Contact Name</label>
                 <input
                   type="text"
-                  value={newCompany}
-                  onChange={(e) => setNewCompany(e.target.value)}
-                  placeholder="e.g. Vanguard Logistics"
                   required
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                  value={newContact}
+                  onChange={e => setNewContact(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
+                  placeholder="John Doe"
                 />
               </div>
-
-              <div className="space-y-1">
-                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300">
-                  Contact Email (Client User Login)
-                </label>
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Contact Email</label>
                 <input
                   type="email"
-                  value={newEmail}
-                  onChange={(e) => setNewEmail(e.target.value)}
-                  placeholder="eleanor@vanguard.com"
                   required
-                  className="w-full px-3 py-2 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white"
+                  value={newEmail}
+                  onChange={e => setNewEmail(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
+                  placeholder="john@acmelogistics.com"
                 />
               </div>
-
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-200 dark:border-slate-800">
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Phone Number</label>
+                <input
+                  type="text"
+                  value={newPhone}
+                  onChange={e => setNewPhone(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
+                  placeholder="+1-555-0199"
+                />
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Notes</label>
+                <textarea
+                  value={newNotes}
+                  onChange={e => setNewNotes(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
+                  rows={2}
+                  placeholder="Interested in full website redesign and billing portal."
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
                 <button
                   type="button"
-                  onClick={() => setShowAddClientModal(false)}
-                  className="px-4 py-2 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900"
+                  onClick={() => setShowAddProspect(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  disabled={submittingClient}
-                  className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors shadow-sm"
+                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
                 >
-                  {submittingClient ? 'Creating...' : 'Provision Tenant'}
+                  Create Prospect
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Add Project Modal */}
+      {showAddProject && (
+        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-6 border border-slate-200 dark:border-slate-800 shadow-xl">
+            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Create Client Delivery Project</h3>
+            <form onSubmit={handleCreateProject} className="space-y-4 text-xs">
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Select Client Tenant</label>
+                <select
+                  value={projClientId}
+                  onChange={e => setProjClientId(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
+                >
+                  {clients.map(c => (
+                    <option key={c.id} value={c.id}>{c.company} ({c.contact_email})</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Project Name</label>
+                <input
+                  type="text"
+                  required
+                  value={projName}
+                  onChange={e => setProjName(e.target.value)}
+                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
+                  placeholder="Enterprise Redesign & Portal Setup"
+                />
+              </div>
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddProject(false)}
+                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
+                >
+                  Create Project
                 </button>
               </div>
             </form>

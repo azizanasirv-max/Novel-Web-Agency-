@@ -21,14 +21,22 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  // Fetch initial session profile
+  // Fetch initial session profile and enforce role-based navigation
   const checkSession = async () => {
     setLoadingSession(true);
     try {
       const res = await fetch('/api/auth/session');
       if (res.ok) {
         const data = await res.json();
-        setUser(data.user || null);
+        const activeUser = data.user || null;
+        setUser(activeUser);
+
+        // Auto-redirect authenticated users visiting /login to their designated dashboard
+        if (activeUser && window.location.pathname === '/login') {
+          const target = activeUser.role === 'admin' ? '/admin' : '/portal';
+          window.history.replaceState({}, '', target);
+          setCurrentPath(target);
+        }
       } else {
         setUser(null);
       }
@@ -40,6 +48,14 @@ export default function App() {
   };
 
   useEffect(() => {
+    // If URL contains ?token=... on initial mount, route to /login so LoginPage can verify token
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('token') && window.location.pathname !== '/login') {
+      const tokenUrl = `/login${window.location.search}`;
+      window.history.replaceState({}, '', tokenUrl);
+      setCurrentPath('/login');
+    }
+
     checkSession();
   }, []);
 
