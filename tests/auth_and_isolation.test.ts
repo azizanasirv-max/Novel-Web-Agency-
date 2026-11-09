@@ -176,7 +176,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
           body: JSON.stringify({ token: reqData.token })
         });
         const verifyData = await verify.json();
-        return verifyData.token;
+        return verify.headers.get('set-cookie')!.split(';')[0];
       };
 
       adminToken = await login('admin@nexusweb.agency');
@@ -185,7 +185,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
     it('should allow admin to list clients and create new clients', async () => {
       const res = await app.request('/api/admin/clients', {
-        headers: { Authorization: `Bearer ${adminToken}` }
+        headers: { Cookie: `${adminToken}` }
       });
       expect(res.status).toBe(200);
       const json = await res.json();
@@ -194,7 +194,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       const createRes = await app.request('/api/admin/clients', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${adminToken}`,
+          Cookie: `${adminToken}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -218,7 +218,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       for (const ep of adminEndpoints) {
         const res = await app.request(ep.path, {
           method: ep.method,
-          headers: { Authorization: `Bearer ${clientAToken}` }
+          headers: { Cookie: `${clientAToken}` }
         });
         expect(res.status).toBe(403);
         const json = await res.json();
@@ -245,7 +245,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
           body: JSON.stringify({ token: reqData.token })
         });
         const verifyData = await verify.json();
-        return verifyData.token;
+        return verify.headers.get('set-cookie')!.split(';')[0];
       };
 
       clientAToken = await login('sarah@acme.com');
@@ -254,7 +254,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
     it('Client A should read Client A websites', async () => {
       const res = await app.request('/api/portal/websites', {
-        headers: { Authorization: `Bearer ${clientAToken}` }
+        headers: { Cookie: `${clientAToken}` }
       });
       expect(res.status).toBe(200);
       const json = await res.json();
@@ -265,7 +265,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
     it('Client B should read Client B websites', async () => {
       const res = await app.request('/api/portal/websites', {
-        headers: { Authorization: `Bearer ${clientBToken}` }
+        headers: { Cookie: `${clientBToken}` }
       });
       expect(res.status).toBe(200);
       const json = await res.json();
@@ -276,7 +276,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
     it('TENANT ISOLATION: Client A MUST NOT be able to access Client B website details', async () => {
       const res = await app.request('/api/portal/websites/web-zenith-app', {
-        headers: { Authorization: `Bearer ${clientAToken}` }
+        headers: { Cookie: `${clientAToken}` }
       });
 
       expect(res.status).toBe(403);
@@ -287,7 +287,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
     it('TENANT ISOLATION: Client A MUST NOT be able to request Client B organization data by passing client_id', async () => {
       const res = await app.request('/api/portal/my-client?client_id=client-zenith-102', {
-        headers: { Authorization: `Bearer ${clientAToken}` }
+        headers: { Cookie: `${clientAToken}` }
       });
 
       expect(res.status).toBe(403);
@@ -299,7 +299,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       const res = await app.request('/api/portal/domains', {
         method: 'POST',
         headers: {
-          Authorization: `Bearer ${clientAToken}`,
+          Cookie: `${clientAToken}`,
           'Content-Type': 'application/json'
         },
         body: JSON.stringify({
@@ -318,7 +318,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
     it('SERVER-SIDE AUTHORIZATION: Header spoofing attempts must be ignored and blocked', async () => {
       const res = await app.request('/api/admin/clients', {
         headers: {
-          Authorization: `Bearer ${clientAToken}`,
+          Cookie: `${clientAToken}`,
           'x-role': 'admin',
           'x-client-id': 'client-zenith-102'
         }
@@ -331,7 +331,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
     it('should verify audit log captures blocked tenant violation attempts', async () => {
       await app.request('/api/portal/websites/web-zenith-app', {
-        headers: { Authorization: `Bearer ${clientAToken}` }
+        headers: { Cookie: `${clientAToken}` }
       });
 
       const db = getLocalSqliteDb();
@@ -377,11 +377,11 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         body: JSON.stringify({ token: adminReqJson.token })
       });
       const adminVerifyJson = await adminVerifyRes.json();
-      const adminBearer = adminVerifyJson.token;
+      const adminBearer = adminVerifyRes.headers.get('set-cookie')!.split(';')[0];
 
       const authDevRes = await app.request(
         '/api/auth/dev-magic-links',
-        { method: 'GET', headers: { Authorization: `Bearer ${adminBearer}` } },
+        { method: 'GET', headers: { Cookie: `${adminBearer}` } },
         { ENVIRONMENT: 'development' }
       );
       expect(authDevRes.status).toBe(200);
@@ -783,7 +783,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         body: JSON.stringify({ token: adminReqJson.token })
       });
       const adminVerifyJson = await adminVerifyRes.json();
-      const adminBearer = adminVerifyJson.token;
+      const adminBearer = adminVerifyRes.headers.get('set-cookie')!.split(';')[0];
 
       // 2. Register test user with admin session bearer token
       const seedRes = await app.request('/api/dev/seed-test-user', {
