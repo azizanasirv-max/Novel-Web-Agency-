@@ -714,6 +714,62 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
     });
   });
 
+  describe('11. Preview Client Registration & Session Credential Hardening', () => {
+    it('creates a client-only preview account with its own tenant and refuses production registration', async () => {
+      const email = 'stage2-client-test@example.com';
+      const res = await app.request('/api/dev/register-test-client', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.77' },
+        body: JSON.stringify({ email, role: 'admin' })
+      });
+      expect(res.status).toBe(201);
+
+      const db = getLocalSqliteDb();
+      const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as any;
+      expect(user).toBeDefined();
+      expect(user.role).toBe('client');
+      expect(user.client_id).toBeTruthy();
+      const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(user.client_id) as any;
+      expect(client.contact_email).toBe(email);
+
+      const prodRes = await app.request('/api/dev/register-test-client', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'must-not-register@example.com' })
+      }, { ENVIRONMENT: 'production' });
+      expect(prodRes.status).toBe(404);
+    });
+
+    it('stores session credentials as hashes and never returns them in JSON', async () => {
+      const request = await app.request('/api/auth/request-magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
+      });
+      const requestJson = await request.json();
+      const verify = await app.request('/api/auth/verify-magic-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: requestJson.token })
+      });
+      expect(verify.status).toBe(200);
+      const verifyJson = await verify.json();
+      expect(verifyJson.token).toBeUndefined();
+
+      const cookie = verify.headers.get('set-cookie')!.split(';')[0];
+      const rawSessionToken = cookie.slice('nexus_session='.length);
+      const stored = getLocalSqliteDb().prepare('SELECT token FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').get('user-admin-1') as any;
+      expect(stored.token).toBe(hashToken(rawSessionToken));
+      expect(stored.token).not.toBe(rawSessionToken);
+
+      const session = await app.request('/api/auth/session', {
+        headers: { Cookie: cookie }
+      });
+      const sessionJson = await session.json();
+      expect(sessionJson.session.token).toBeUndefined();
+    });
+  });
+
   describe('11. Preview Environment & Configured APP_URL Verification', () => {
     it('returns preview diagnostic status in development without leaking secrets', async () => {
       const res = await app.request('/api/dev/preview-status', {
