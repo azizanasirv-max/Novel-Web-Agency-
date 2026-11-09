@@ -340,7 +340,7 @@ app.post('/api/auth/verify-magic-link', async (c) => {
   // F-05: Set HTTP-only Cookie with production flag derived from c.env.ENVIRONMENT
   setCookie(c, SESSION_COOKIE_NAME, authResult.cookieValue, {
     httpOnly: true,
-    secure: getPublicOrigin(c).startsWith('https://'),
+    secure: isProd || getPublicOrigin(c).startsWith('https://'),
     sameSite: 'Lax',
     path: '/',
     maxAge: 7 * 24 * 60 * 60 // 7 days
@@ -406,7 +406,7 @@ app.post('/api/auth/logout', requireAuth, async (c) => {
   const isProd = isProductionEnv(c);
   deleteCookie(c, SESSION_COOKIE_NAME, {
     path: '/',
-    secure: getPublicOrigin(c).startsWith('https://')
+    secure: isProd || getPublicOrigin(c).startsWith('https://')
   });
 
   if (user) {
