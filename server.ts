@@ -26,7 +26,8 @@ async function startServer() {
   expressApp.all('/api/*', async (req, res) => {
     const start = Date.now();
     const requestId = Math.random().toString(36).substring(7);
-    
+    res.setHeader('x-request-id', requestId);
+
     try {
       const host = req.headers['host'] || '';
       const isPreviewDomain = host.includes('.run.app') || host.includes('.aistudio.') || host.includes('europe-west2');
