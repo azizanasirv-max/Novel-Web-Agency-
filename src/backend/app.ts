@@ -36,10 +36,22 @@ export const app = new Hono<Env>();
 
 /** Resolve the browser-visible origin behind the Express preview proxy or Worker edge. */
 function getPublicOrigin(c: any): string {
-  const forwardedHost = c.req.header('x-forwarded-host');
-  const forwardedProto = c.req.header('x-forwarded-proto');
-  if (forwardedHost && forwardedProto) return `${forwardedProto.split(',')[0].trim()}://${forwardedHost.split(',')[0].trim()}`;
-  return new URL(c.req.url).origin;
+  const requestUrl = new URL(c.req.url);
+  // Trust forwarded origin metadata only on the loopback request created by
+  // our own Express adapter. Never let arbitrary browser headers override a
+  // Cloudflare Worker request's real origin.
+  if (requestUrl.hostname === '127.0.0.1' || requestUrl.hostname === 'localhost') {
+    const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0].trim();
+    const forwardedProto = c.req.header('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
+    if (forwardedHost && (forwardedProto === 'https' || forwardedProto === 'http')) {
+      try {
+        return new URL(`${forwardedProto}://${forwardedHost}`).origin;
+      } catch {
+        // Fall through to the internal request origin if proxy metadata is malformed.
+      }
+    }
+  }
+  return requestUrl.origin;
 }
 
 // Apply defensive response headers and prevent auth responses from being cached.
