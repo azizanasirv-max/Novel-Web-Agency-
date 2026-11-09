@@ -82,7 +82,7 @@ export const PreviewDiagnosticsPanel: React.FC<PreviewDiagnosticsPanelProps> = (
     return null;
   }
 
-  const { envStatus, emailConfig, database, appUrl, configuredAppUrl } = status;
+  const { envStatus, emailConfig, database, appUrl } = status;
 
   return (
     <div className="bg-slate-900 text-slate-100 rounded-xl p-5 border border-slate-800 shadow-xl space-y-4">
