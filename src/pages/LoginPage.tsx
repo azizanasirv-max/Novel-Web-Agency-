@@ -10,44 +10,10 @@ interface LoginPageProps {
 
 export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }) => {
   const [email, setEmail] = useState('');
-  const [clientName, setClientName] = useState('');
-  const [companyName, setCompanyName] = useState('');
   const [loading, setLoading] = useState(false);
   const [magicLinkSentMessage, setMagicLinkSentMessage] = useState<string | null>(null);
   const [manualToken, setManualToken] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const [previewMode, setPreviewMode] = useState(false);
-
-  useEffect(() => {
-    fetch('/api/dev/preview-status').then(async (res) => {
-      if (res.ok) {
-        const data = await res.json();
-        setPreviewMode(data.environment === 'preview' && data.database?.status === 'disabled for temporary no-storage test');
-      }
-    }).catch(() => undefined);
-  }, []);
-
-  const handlePreviewRegistration = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setLoading(true);
-    try {
-      const res = await fetch('/api/dev/register-test-client', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, name: clientName, company: companyName })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || data.error || 'Preview registration failed');
-      onLoginSuccess(data.user);
-      window.history.replaceState({}, '', '/portal');
-      navigate('/portal');
-    } catch (err: any) {
-      setError(err.message || 'Preview registration failed');
-    } finally {
-      setLoading(false);
-    }
-  };
 
   // Check URL query parameters for ?token=... auto-verification
   useEffect(() => {
@@ -161,31 +127,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
       </div>
 
       {/* Main Login Card */}
-      {previewMode ? (
-        <div className="max-w-md mx-auto p-6 sm:p-8 bg-white dark:bg-slate-900 rounded-2xl border border-amber-300 dark:border-amber-900 shadow-sm space-y-5">
-          <div className="rounded-lg bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-900 p-3 text-xs text-amber-900 dark:text-amber-200">
-            <strong>Temporary preview mode</strong><br />
-            This creates a browser-session test identity only. No account, email verification, or portal data is saved. The session expires after four hours.
-          </div>
-          <form onSubmit={handlePreviewRegistration} className="space-y-3">
-            <div>
-              <label className="block text-xs font-semibold mb-1">Client name</label>
-              <input value={clientName} onChange={e => setClientName(e.target.value)} required minLength={2} maxLength={100} placeholder="Your name" className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Company name</label>
-              <input value={companyName} onChange={e => setCompanyName(e.target.value)} maxLength={120} placeholder="Company (optional)" className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent" />
-            </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1">Email address</label>
-              <input type="email" value={email} onChange={e => setEmail(e.target.value)} required placeholder="client@example.com" className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent" />
-            </div>
-            <button type="submit" disabled={loading || !email} className="w-full py-2.5 px-4 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg">
-              {loading ? 'Opening test portal…' : 'Register & Open Client Portal'}
-            </button>
-          </form>
-        </div>
-      ) : (
       <div className="max-w-md mx-auto p-6 sm:p-8 bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm space-y-6">
         
         {error && (
@@ -270,23 +211,22 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
           </div>
         </div>
       </div>
-      )}
 
-      {!previewMode && (
-        <div className="max-w-2xl mx-auto space-y-4">
-          <PreviewDiagnosticsPanel
-            onSelectEmail={(selected) => {
-              setEmail(selected);
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            }}
-            onRequestMagicLink={handleRequestMagicLink}
-          />
-          <DevMagicLinkDrawer
-            onSelectToken={(tok) => handleVerifyToken(tok)}
-            onRequestLink={handleRequestMagicLink}
-          />
-        </div>
-      )}
+      {/* Preview Diagnostics & Live Email Testing Panel */}
+      <div className="max-w-2xl mx-auto space-y-4">
+        <PreviewDiagnosticsPanel
+          onSelectEmail={(selected) => {
+            setEmail(selected);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onRequestMagicLink={handleRequestMagicLink}
+        />
+
+        <DevMagicLinkDrawer
+          onSelectToken={(tok) => handleVerifyToken(tok)}
+          onRequestLink={handleRequestMagicLink}
+        />
+      </div>
 
     </div>
   );
