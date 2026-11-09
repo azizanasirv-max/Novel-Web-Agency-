@@ -44,17 +44,23 @@ export const PreviewDiagnosticsPanel: React.FC<PreviewDiagnosticsPanelProps> = (
     setCreatingUser(true);
     setMessage(null);
     try {
-      const res = await fetch('/api/dev/seed-test-user', {
+      const res = await fetch('/api/dev/register-test-client', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json'
         },
-        body: JSON.stringify({ email: newEmail, role: 'admin', name: 'Preview Tester' })
+        body: JSON.stringify({ email: newEmail, name: 'Preview Client' })
       });
       const contentType = res.headers.get('content-type') || '';
       if (!contentType.includes('application/json')) {
         const text = await res.text();
-        throw new Error(`Server response error (${res.status}): ${text.slice(0, 120)}`);
+        const requestId = res.headers.get('x-request-id');
+        const isHtml = /<html|<!doctype html/i.test(text);
+        throw new Error(
+          isHtml
+            ? `Preview platform rejected registration before the app API responded (HTTP ${res.status}). Check the preview host/WAF routing. Request ID: ${requestId || 'not supplied'}.`
+            : `Unexpected registration response (HTTP ${res.status}). Request ID: ${requestId || 'not supplied'}.`
+        );
       }
       const data = await res.json();
       if (res.ok) {
@@ -184,7 +190,7 @@ export const PreviewDiagnosticsPanel: React.FC<PreviewDiagnosticsPanelProps> = (
       <div className="pt-1">
         <form onSubmit={handleCreateTestUser} className="space-y-2">
           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center justify-between">
-            <span>Register Your Personal Email for Real Delivery Test:</span>
+            <span>Register a Client Test Account:</span>
           </div>
           <div className="flex gap-2">
             <input
@@ -200,7 +206,7 @@ export const PreviewDiagnosticsPanel: React.FC<PreviewDiagnosticsPanelProps> = (
               className="px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 rounded-lg transition-colors flex items-center gap-1.5 shrink-0"
             >
               {creatingUser ? <RefreshCw className="w-3 h-3 animate-spin" /> : <UserPlus className="w-3.5 h-3.5" />}
-              Register User
+              Register Client
             </button>
           </div>
           {message && (
