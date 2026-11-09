@@ -7,7 +7,16 @@ import { cleanupExpiredRateLimits } from './backend/rateLimiter';
  * Handles HTTP fetch requests and scheduled background maintenance tasks.
  */
 export default {
-  fetch: app.fetch,
+  async fetch(request: Request, env: any, ctx: any): Promise<Response> {
+    const pathname = new URL(request.url).pathname;
+    if (pathname.startsWith('/api/')) {
+      return app.fetch(request, env, ctx);
+    }
+    if (env?.ASSETS) {
+      return env.ASSETS.fetch(request);
+    }
+    return app.fetch(request, env, ctx);
+  },
 
   /**
    * Scheduled cron trigger handler for background database maintenance.
