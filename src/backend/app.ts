@@ -85,11 +85,11 @@ app.notFound((c) => {
  * Evaluates Cloudflare Worker c.env.ENVIRONMENT first, then process.env.NODE_ENV.
  */
 export function isProductionEnv(c: { env?: Env['Bindings'] }): boolean {
-  if (c.env?.ENVIRONMENT) {
-    return c.env.ENVIRONMENT === 'production';
-  }
-  if (typeof process !== 'undefined' && process.env?.ENVIRONMENT) {
-    return process.env.ENVIRONMENT === 'production';
+  // Production is a one-way safety override: a development/preview flag must
+  // never downgrade a runtime that is actually deployed with NODE_ENV=production.
+  if (c.env?.ENVIRONMENT === 'production') return true;
+  if (typeof process !== 'undefined') {
+    return process.env?.NODE_ENV === 'production' || process.env?.ENVIRONMENT === 'production';
   }
   return false;
 }
