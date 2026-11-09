@@ -103,7 +103,7 @@ export async function requestMagicLink(
 
   if (shouldDispatchEmail) {
     const appUrl = options.appUrl || 'https://agency.example.com';
-    const magicLinkUrl = `${appUrl}/login?token=${rawToken}`;
+    const magicLinkUrl = `${appUrl}/login#token=${rawToken}`;
 
     const emailResult = await sendTransactionalEmail(
       {
