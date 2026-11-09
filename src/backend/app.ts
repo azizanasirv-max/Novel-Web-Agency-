@@ -500,9 +500,10 @@ app.get('/api/dev/preview-status', async (c) => {
   const emailFrom = c.env?.EMAIL_FROM || (typeof process !== 'undefined' ? process.env?.EMAIL_FROM : undefined);
   const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
   const environment = c.env?.ENVIRONMENT || (typeof process !== 'undefined' ? (process.env?.ENVIRONMENT || process.env?.NODE_ENV) : undefined) || 'development';
+  const resolvedAppUrl = isProductionEnv(c) ? (appUrl || getPublicOrigin(c)) : getPublicOrigin(c);
 
   return c.json({
-    appUrl: appUrl || 'Not configured (defaulting to http://localhost:3000)',
+    appUrl: resolvedAppUrl,
     configuredAppUrl: Boolean(appUrl),
     environment,
     isProductionMode: isProductionEnv(c),
