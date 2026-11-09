@@ -34,6 +34,25 @@ import crypto from 'node:crypto';
 
 export const app = new Hono<Env>();
 
+/** Resolve the browser-visible origin behind the Express preview proxy or Worker edge. */
+function getPublicOrigin(c: any): string {
+  const forwardedHost = c.req.header('x-forwarded-host');
+  const forwardedProto = c.req.header('x-forwarded-proto');
+  if (forwardedHost && forwardedProto) return `${forwardedProto.split(',')[0].trim()}://${forwardedHost.split(',')[0].trim()}`;
+  return new URL(c.req.url).origin;
+}
+
+// Apply defensive response headers and prevent auth responses from being cached.
+app.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'no-referrer');
+  if (c.req.path.startsWith('/api/auth/')) {
+    c.header('Cache-Control', 'no-store, max-age=0');
+    c.header('Pragma', 'no-cache');
+  }
+});
+
 // Apply session middleware to all incoming requests
 app.use('*', sessionMiddleware);
 
@@ -223,9 +242,11 @@ app.post('/api/auth/request-magic-link', async (c) => {
 
   // Use an explicitly configured canonical URL when present; otherwise use the
   // current request origin so preview emails never point to localhost or a stale preview.
-  const requestOrigin = new URL(c.req.url).origin;
+  const requestOrigin = getPublicOrigin(c);
   const configuredAppUrl = c.env?.APP_URL || (typeof process !== 'undefined' ? process.env?.APP_URL : undefined);
-  const appUrl = configuredAppUrl || requestOrigin;
+  // Preview deployments change URLs frequently; bind test emails to the actual
+  // browser-visible origin. Production uses its explicitly configured canonical URL.
+  const appUrl = isProd ? (configuredAppUrl || requestOrigin) : requestOrigin;
 
   console.log(`[AUTH_DB_CHECK] Looking up user: ${maskEmail(parse.data.email)}`);
   const result = await requestMagicLink(db, parse.data.email, {
@@ -319,7 +340,7 @@ app.post('/api/auth/verify-magic-link', async (c) => {
   // F-05: Set HTTP-only Cookie with production flag derived from c.env.ENVIRONMENT
   setCookie(c, SESSION_COOKIE_NAME, authResult.cookieValue, {
     httpOnly: true,
-    secure: isProd,
+    secure: getPublicOrigin(c).startsWith('https://'),
     sameSite: 'Lax',
     path: '/',
     maxAge: 7 * 24 * 60 * 60 // 7 days
@@ -385,7 +406,7 @@ app.post('/api/auth/logout', requireAuth, async (c) => {
   const isProd = isProductionEnv(c);
   deleteCookie(c, SESSION_COOKIE_NAME, {
     path: '/',
-    secure: isProd
+    secure: getPublicOrigin(c).startsWith('https://')
   });
 
   if (user) {
