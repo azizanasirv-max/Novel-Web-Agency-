@@ -34,6 +34,37 @@ import crypto from 'node:crypto';
 
 export const app = new Hono<Env>();
 
+/** Resolve the browser-visible origin behind the Express preview proxy or Worker edge. */
+function getPublicOrigin(c: any): string {
+  const requestUrl = new URL(c.req.url);
+  // Trust forwarded origin metadata only on the loopback request created by
+  // our own Express adapter. Never let arbitrary browser headers override a
+  // Cloudflare Worker request's real origin.
+  if (requestUrl.hostname === '127.0.0.1' || requestUrl.hostname === 'localhost') {
+    const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0].trim();
+    const forwardedProto = c.req.header('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
+    if (forwardedHost && (forwardedProto === 'https' || forwardedProto === 'http')) {
+      try {
+        return new URL(`${forwardedProto}://${forwardedHost}`).origin;
+      } catch {
+        // Fall through to the internal request origin if proxy metadata is malformed.
+      }
+    }
+  }
+  return requestUrl.origin;
+}
+
+// Apply defensive response headers and prevent auth responses from being cached.
+app.use('*', async (c, next) => {
+  await next();
+  c.header('X-Content-Type-Options', 'nosniff');
+  c.header('Referrer-Policy', 'no-referrer');
+  if (c.req.path.startsWith('/api/auth/')) {
+    c.header('Cache-Control', 'no-store, max-age=0');
+    c.header('Pragma', 'no-cache');
+  }
+});
+
 // Apply session middleware to all incoming requests
 app.use('*', sessionMiddleware);
 
@@ -66,11 +97,11 @@ app.notFound((c) => {
  * Evaluates Cloudflare Worker c.env.ENVIRONMENT first, then process.env.NODE_ENV.
  */
 export function isProductionEnv(c: { env?: Env['Bindings'] }): boolean {
-  if (c.env?.ENVIRONMENT) {
-    return c.env.ENVIRONMENT === 'production';
-  }
-  if (typeof process !== 'undefined' && process.env?.ENVIRONMENT) {
-    return process.env.ENVIRONMENT === 'production';
+  // Production is a one-way safety override: a development/preview flag must
+  // never downgrade a runtime that is actually deployed with NODE_ENV=production.
+  if (c.env?.ENVIRONMENT === 'production') return true;
+  if (typeof process !== 'undefined') {
+    return process.env?.NODE_ENV === 'production' || process.env?.ENVIRONMENT === 'production';
   }
   return false;
 }
@@ -221,7 +252,13 @@ app.post('/api/auth/request-magic-link', async (c) => {
     return c.json({ error: 'Too Many Requests', message: 'Too many login attempts for this email. Please wait before retrying.' }, 429);
   }
 
-  const appUrl = c.env?.APP_URL || (typeof process !== 'undefined' ? process.env?.APP_URL : undefined) || 'http://localhost:3000';
+  // Use an explicitly configured canonical URL when present; otherwise use the
+  // current request origin so preview emails never point to localhost or a stale preview.
+  const requestOrigin = getPublicOrigin(c);
+  const configuredAppUrl = c.env?.APP_URL || (typeof process !== 'undefined' ? process.env?.APP_URL : undefined);
+  // Preview deployments change URLs frequently; bind test emails to the actual
+  // browser-visible origin. Production uses its explicitly configured canonical URL.
+  const appUrl = isProd ? (configuredAppUrl || requestOrigin) : requestOrigin;
 
   console.log(`[AUTH_DB_CHECK] Looking up user: ${maskEmail(parse.data.email)}`);
   const result = await requestMagicLink(db, parse.data.email, {
@@ -315,7 +352,7 @@ app.post('/api/auth/verify-magic-link', async (c) => {
   // F-05: Set HTTP-only Cookie with production flag derived from c.env.ENVIRONMENT
   setCookie(c, SESSION_COOKIE_NAME, authResult.cookieValue, {
     httpOnly: true,
-    secure: isProd,
+    secure: isProd || getPublicOrigin(c).startsWith('https://'),
     sameSite: 'Lax',
     path: '/',
     maxAge: 7 * 24 * 60 * 60 // 7 days
@@ -332,10 +369,11 @@ app.post('/api/auth/verify-magic-link', async (c) => {
     ipAddress
   );
 
+  // The browser receives the credential only as an HttpOnly cookie.
+  // Never duplicate a session secret in a JavaScript-readable JSON response.
   return c.json({
     success: true,
-    user: authResult.user,
-    token: authResult.cookieValue
+    user: authResult.user
   });
 });
 
@@ -355,7 +393,11 @@ app.get('/api/auth/session', requireAuth, async (c) => {
   return c.json({
     authenticated: true,
     user,
-    session,
+    session: session ? {
+      id: session.id,
+      expires_at: session.expires_at,
+      created_at: session.created_at
+    } : null,
     client
   });
 });
@@ -376,7 +418,7 @@ app.post('/api/auth/logout', requireAuth, async (c) => {
   const isProd = isProductionEnv(c);
   deleteCookie(c, SESSION_COOKIE_NAME, {
     path: '/',
-    secure: isProd
+    secure: isProd || getPublicOrigin(c).startsWith('https://')
   });
 
   if (user) {
@@ -445,6 +487,7 @@ app.get('/api/dev/preview-status', async (c) => {
   try {
     const users = await db.query('SELECT id, email, name, role FROM users ORDER BY created_at ASC');
     userCount = users.length;
+    // Never expose even a user count or email metadata to unauthenticated preview visitors.
     if (authorized) {
       testUsers = users;
     }
@@ -457,9 +500,10 @@ app.get('/api/dev/preview-status', async (c) => {
   const emailFrom = c.env?.EMAIL_FROM || (typeof process !== 'undefined' ? process.env?.EMAIL_FROM : undefined);
   const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
   const environment = c.env?.ENVIRONMENT || (typeof process !== 'undefined' ? (process.env?.ENVIRONMENT || process.env?.NODE_ENV) : undefined) || 'development';
+  const resolvedAppUrl = isProductionEnv(c) ? (appUrl || getPublicOrigin(c)) : getPublicOrigin(c);
 
   return c.json({
-    appUrl: appUrl || 'Not configured (defaulting to http://localhost:3000)',
+    appUrl: resolvedAppUrl,
     configuredAppUrl: Boolean(appUrl),
     environment,
     isProductionMode: isProductionEnv(c),
@@ -476,10 +520,76 @@ app.get('/api/dev/preview-status', async (c) => {
     },
     database: {
       status: dbStatus,
-      userCount
+      userCount: authorized ? userCount : null
     },
     testUsers: authorized ? testUsers : []
   });
+});
+
+/**
+ * Preview-only client self-registration for end-to-end email testing.
+ * This endpoint can create CLIENT accounts only; it cannot grant admin access.
+ * It is disabled in production and creates a private tenant for each new test email.
+ */
+app.post('/api/dev/register-test-client', async (c) => {
+  if (isProductionEnv(c)) {
+    return c.json({ error: 'Not Found', message: 'Endpoint not available in production' }, 404);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = RequestMagicLinkSchema.safeParse({ email: body.email });
+  if (!parsed.success) {
+    return c.json({ error: 'Validation Error', message: 'Enter a valid email address.' }, 400);
+  }
+
+  const db = getDb(c.env?.DB);
+  const email = parsed.data.email.trim().toLowerCase();
+  const clientIp = c.req.header('cf-connecting-ip') || 'preview-client';
+  const secret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
+  const limitOptions = { secret, isProduction: false };
+
+  const ipLimit = await checkRateLimit(db, 'preview_client_register_ip', clientIp, 5, 60 * 60 * 1000, limitOptions);
+  const emailLimit = await checkRateLimit(db, 'preview_client_register_email', email, 3, 60 * 60 * 1000, limitOptions);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    return c.json({ error: 'Too Many Requests', message: 'Preview registration limit reached. Try again later.' }, 429);
+  }
+
+  const existing = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
+  if (existing) {
+    if (existing.role === 'client' && existing.client_id) {
+      return c.json({ success: true, message: 'This client test account is already registered. You can request a sign-in link.' });
+    }
+    return c.json({ error: 'Account Already Exists', message: 'This email is already assigned to another account. Use a different test email or ask the agency admin to provision it.' }, 409);
+  }
+
+  const now = new Date().toISOString();
+  const clientId = 'preview-client-' + crypto.randomUUID();
+  const userId = 'preview-user-' + crypto.randomUUID();
+  const name = typeof body.name === 'string' && body.name.trim().length >= 2
+    ? body.name.trim().slice(0, 100)
+    : 'Preview Client';
+  const domain = email.split('@')[1] || 'preview.test';
+  const company = typeof body.company === 'string' && body.company.trim().length >= 2
+    ? body.company.trim().slice(0, 120)
+    : domain.split('.')[0].replace(/[^a-z0-9 -]/gi, '').trim() || 'Preview Test Client';
+
+  await db.execute(
+    'INSERT INTO clients (id, name, company, contact_email, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [clientId, name, company, email, 'active', now, now]
+  );
+
+  try {
+    await db.execute(
+      'INSERT INTO users (id, email, name, role, client_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [userId, email, name, 'client', clientId, now, now]
+    );
+  } catch (error) {
+    await db.execute('DELETE FROM clients WHERE id = ?', [clientId]).catch(() => undefined);
+    throw error;
+  }
+
+  await logAuditEvent(db, userId, clientId, 'PREVIEW_CLIENT_REGISTERED', 'AUTH', userId, null, clientIp);
+  return c.json({ success: true, message: 'Preview client account created. Request a magic link to verify the email address and sign in.' }, 201);
 });
 
 /**

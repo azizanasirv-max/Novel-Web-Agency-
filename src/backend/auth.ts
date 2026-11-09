@@ -103,7 +103,7 @@ export async function requestMagicLink(
 
   if (shouldDispatchEmail) {
     const appUrl = options.appUrl || 'https://agency.example.com';
-    const magicLinkUrl = `${appUrl}/login?token=${rawToken}`;
+    const magicLinkUrl = `${appUrl}/login#token=${rawToken}`;
 
     const emailResult = await sendTransactionalEmail(
       {
@@ -168,8 +168,7 @@ export async function requestMagicLink(
     return {
       success: true,
       deliveryStatus: 'sent',
-      message: 'Magic link email sent successfully via Resend. Please check your inbox.',
-      token: rawToken
+      message: 'Magic link email sent successfully via Resend. Please check your inbox.'
     };
   }
 
@@ -224,9 +223,11 @@ export async function verifyMagicLink(
   const sessionId = 'sess-' + crypto.randomUUID();
   const sessionExpiresAt = new Date(Date.now() + SESSION_EXPIRY_DAYS * 24 * 60 * 60 * 1000).toISOString();
 
+  // Store only a one-way hash of the bearer credential. The raw value is returned
+  // once to the caller for the HttpOnly cookie and is never persisted.
   await db.execute(
     'INSERT INTO sessions (id, user_id, token, expires_at, ip_address, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [sessionId, user.id, sessionToken, sessionExpiresAt, ipAddress, userAgent, now]
+    [sessionId, user.id, hashToken(sessionToken), sessionExpiresAt, ipAddress, userAgent, now]
   );
 
   const session: Session = {
@@ -274,11 +275,19 @@ export async function validateSession(db: DBAdapter, token: string): Promise<Aut
       u.email, u.name, u.role, u.client_id, u.created_at as user_created_at, u.updated_at as user_updated_at
      FROM sessions s
      JOIN users u ON s.user_id = u.id
-     WHERE s.token = ? AND s.expires_at > ?`,
-    [token, now]
+     WHERE s.token IN (?, ?) AND s.expires_at > ?`,
+    [hashToken(token), token, now]
   );
 
   if (!result) return null;
+
+  // Opportunistically upgrade pre-existing plaintext sessions to hashed-at-rest
+  // storage after their next successful authentication.
+  if (result.token === token) {
+    await db.execute('UPDATE sessions SET token = ? WHERE id = ? AND token = ?', [
+      hashToken(token), result.session_id, token
+    ]);
+  }
 
   const user: User = {
     id: result.user_id,
@@ -293,7 +302,9 @@ export async function validateSession(db: DBAdapter, token: string): Promise<Aut
   const session: Session = {
     id: result.session_id,
     user_id: result.user_id,
-    token: result.token,
+    // Keep the raw credential only in request-scoped memory for logout.
+    // API responses must never serialize this field.
+    token,
     expires_at: result.expires_at,
     ip_address: result.ip_address,
     user_agent: result.user_agent,
@@ -307,7 +318,7 @@ export async function validateSession(db: DBAdapter, token: string): Promise<Aut
  * Revoke session (logout)
  */
 export async function revokeSession(db: DBAdapter, token: string): Promise<boolean> {
-  const res = await db.execute('DELETE FROM sessions WHERE token = ?', [token]);
+  const res = await db.execute('DELETE FROM sessions WHERE token IN (?, ?)', [hashToken(token), token]);
   return res.changes > 0;
 }
 

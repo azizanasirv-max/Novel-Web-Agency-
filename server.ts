@@ -26,11 +26,15 @@ async function startServer() {
   expressApp.all('/api/*', async (req, res) => {
     const start = Date.now();
     const requestId = Math.random().toString(36).substring(7);
-    
+    res.setHeader('x-request-id', requestId);
+
     try {
       const host = req.headers['host'] || '';
       const isPreviewDomain = host.includes('.run.app') || host.includes('.aistudio.') || host.includes('europe-west2');
-      const runtimeEnv = process.env.ENVIRONMENT || (isPreviewDomain ? 'preview' : (process.env.NODE_ENV === 'production' ? 'production' : 'development'));
+      // Never allow ENVIRONMENT=development to downgrade a production deployment.
+      const runtimeEnv = process.env.NODE_ENV === 'production' || process.env.ENVIRONMENT === 'production'
+        ? 'production'
+        : (process.env.ENVIRONMENT || (isPreviewDomain ? 'preview' : 'development'));
 
       console.log(`[PROXY_IN][${requestId}] ${req.method} ${req.originalUrl} (Env: ${runtimeEnv})`);
       
@@ -58,7 +62,7 @@ async function startServer() {
       const forwardedHeaders = [
         'content-type', 'accept', 'user-agent', 'cookie', 
         'authorization', 'x-dev-secret', 'origin', 'referer',
-        'x-forwarded-for', 'cf-connecting-ip'
+        'x-forwarded-for', 'cf-connecting-ip', 'x-forwarded-host', 'x-forwarded-proto'
       ];
       
       for (const [key, value] of Object.entries(req.headers)) {
@@ -71,6 +75,10 @@ async function startServer() {
         }
       }
 
+      // Preserve the browser-visible origin for secure cookies and preview magic links.
+      if (req.headers.host) headers.set('x-forwarded-host', String(req.headers.host));
+      const forwardedProto = req.headers['x-forwarded-proto'];
+      headers.set('x-forwarded-proto', Array.isArray(forwardedProto) ? forwardedProto[0] : (forwardedProto || req.protocol || 'http'));
       headers.set('x-request-id', requestId);
 
       const fetchReq = new Request(url, {
