@@ -67,9 +67,9 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(verifyJson.success).toBe(true);
       expect(verifyJson.user.email).toBe('admin@nexusweb.agency');
       expect(verifyJson.user.role).toBe('admin');
-      expect(verifyJson.token).toBeDefined();
-
-      const sessionToken = verifyJson.token;
+      expect(verifyJson.token).toBeUndefined();
+      const sessionCookie = verifyRes.headers.get('set-cookie');
+      expect(sessionCookie).toContain('nexus_session=');
 
       // 3. REUSED MAGIC LINK SECURITY: Re-submitting same magic link token must fail!
       const reuseRes = await app.request('/api/auth/verify-magic-link', {
@@ -84,7 +84,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
       // 4. Validate session endpoint with bearer token
       const sessionRes = await app.request('/api/auth/session', {
-        headers: { Authorization: `Bearer ${sessionToken}` }
+        headers: { Cookie: sessionCookie!.split(';')[0] }
       });
       expect(sessionRes.status).toBe(200);
       const sessionJson = await sessionRes.json();
