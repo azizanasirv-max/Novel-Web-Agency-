@@ -24,6 +24,36 @@ export interface Env {
  * Middleware: Extract and attach authenticated session to context if present
  */
 export async function sessionMiddleware(c: Context<Env>, next: Next) {
+  // Explicit no-storage preview: the identity is carried in a short-lived cookie.
+  // This is a UI test mechanism only, not production authentication.
+  if (c.env?.ENVIRONMENT === 'preview' && !c.env?.DB) {
+    const previewToken = getCookie(c, 'nexus_preview_session');
+    if (previewToken) {
+      try {
+        const normalized = previewToken.replace(/-/g, '+').replace(/_/g, '/');
+        const binary = atob(normalized);
+        const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+        const payload = JSON.parse(new TextDecoder().decode(bytes));
+        if (payload?.exp > Date.now() && payload.user?.role === 'client' && payload.user?.client_id) {
+          c.set('user', payload.user);
+          c.set('session', {
+            id: payload.sid,
+            user_id: payload.user.id,
+            token: previewToken,
+            expires_at: new Date(payload.exp).toISOString(),
+            ip_address: null,
+            user_agent: null,
+            created_at: payload.createdAt
+          });
+        }
+      } catch {
+        // Invalid preview cookie is treated as unauthenticated.
+      }
+    }
+    await next();
+    return;
+  }
+
   const d1 = c.env?.DB;
   const db = getDb(d1);
 
