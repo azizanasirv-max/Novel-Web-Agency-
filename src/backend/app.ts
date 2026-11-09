@@ -106,18 +106,6 @@ export function isProductionEnv(c: { env?: Env['Bindings'] }): boolean {
   return false;
 }
 
-/** True only for the explicitly configured preview deployment with no D1 binding. */
-function isNoStoragePreview(c: any): boolean {
-  return c.env?.ENVIRONMENT === 'preview' && !c.env?.DB;
-}
-
-function encodePreviewSession(payload: Record<string, any>): string {
-  const bytes = new TextEncoder().encode(JSON.stringify(payload));
-  let binary = '';
-  for (const byte of bytes) binary += String.fromCharCode(byte);
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
-}
-
 /**
  * Verifies development authorization for preview/dev diagnostic endpoints.
  * Requires an active Agency Admin session in development/preview mode.
@@ -395,19 +383,6 @@ app.post('/api/auth/verify-magic-link', async (c) => {
 app.get('/api/auth/session', requireAuth, async (c) => {
   const user = c.get('user');
   const session = c.get('session');
-  if (isNoStoragePreview(c)) {
-    return c.json({
-      authenticated: true,
-      temporary: true,
-      user,
-      session: session ? { id: session.id, expires_at: session.expires_at, created_at: session.created_at } : null,
-      client: user.client_id ? {
-        id: user.client_id, name: user.name, company: user.company || user.name,
-        contact_email: user.email, status: 'preview',
-        created_at: user.created_at, updated_at: user.updated_at
-      } : null
-    });
-  }
   const db = getDb(c.env?.DB);
 
   let client: Client | null = null;
@@ -433,13 +408,6 @@ app.get('/api/auth/session', requireAuth, async (c) => {
 app.post('/api/auth/logout', requireAuth, async (c) => {
   const session = c.get('session');
   const user = c.get('user');
-  if (isNoStoragePreview(c)) {
-    deleteCookie(c, 'nexus_preview_session', {
-      path: '/',
-      secure: getPublicOrigin(c).startsWith('https://')
-    });
-    return c.json({ success: true, temporary: true, message: 'Temporary preview session ended.' });
-  }
   const db = getDb(c.env?.DB);
 
   if (session) {
@@ -507,18 +475,6 @@ app.get('/api/auth/dev-magic-links', async (c) => {
  * Strictly 404 in production. Requires dev authorization to inspect test user list.
  */
 app.get('/api/dev/preview-status', async (c) => {
-  if (isNoStoragePreview(c)) {
-    return c.json({
-      environment: 'preview',
-      isProductionMode: false,
-      appUrl: getPublicOrigin(c),
-      configuredAppUrl: false,
-      envStatus: { APP_URL: false, RESEND_API_KEY: false, EMAIL_FROM: false, RATE_LIMIT_SECRET: false },
-      emailConfig: { configured: false, sender: null },
-      database: { status: 'disabled for temporary no-storage test', userCount: null },
-      testUsers: []
-    });
-  }
   if (isProductionEnv(c)) {
     return c.json({ error: 'Not Found', message: 'Endpoint not available in production' }, 404);
   }
@@ -576,52 +532,6 @@ app.get('/api/dev/preview-status', async (c) => {
  * It is disabled in production and creates a private tenant for each new test email.
  */
 app.post('/api/dev/register-test-client', async (c) => {
-  if (isNoStoragePreview(c)) {
-    const body = await c.req.json().catch(() => ({}));
-    const parsed = RequestMagicLinkSchema.safeParse({ email: body.email });
-    if (!parsed.success) {
-      return c.json({ error: 'Validation Error', message: 'Enter a valid email address.' }, 400);
-    }
-    const email = parsed.data.email.trim().toLowerCase();
-    const name = typeof body.name === 'string' && body.name.trim().length >= 2
-      ? body.name.trim().slice(0, 100)
-      : 'Preview Client';
-    const domain = email.split('@')[1] || 'preview.test';
-    const company = typeof body.company === 'string' && body.company.trim().length >= 2
-      ? body.company.trim().slice(0, 120)
-      : domain.split('.')[0].replace(/[^a-z0-9 -]/gi, '').trim() || 'Preview Test Client';
-    const now = new Date().toISOString();
-    const user = {
-      id: 'preview-user-' + crypto.randomUUID(),
-      email,
-      name,
-      company,
-      role: 'client' as const,
-      client_id: 'preview-client-' + crypto.randomUUID(),
-      created_at: now,
-      updated_at: now
-    };
-    const previewCookie = encodePreviewSession({
-      user,
-      sid: 'preview-session-' + crypto.randomUUID(),
-      createdAt: now,
-      exp: Date.now() + 4 * 60 * 60 * 1000
-    });
-    setCookie(c, 'nexus_preview_session', previewCookie, {
-      httpOnly: true,
-      secure: getPublicOrigin(c).startsWith('https://'),
-      sameSite: 'Lax',
-      path: '/',
-      maxAge: 4 * 60 * 60
-    });
-    return c.json({
-      success: true,
-      temporary: true,
-      user,
-      message: 'Temporary preview client created. No account data is stored; this session expires after four hours.'
-    }, 201);
-  }
-
   if (isProductionEnv(c)) {
     return c.json({ error: 'Not Found', message: 'Endpoint not available in production' }, 404);
   }
@@ -873,41 +783,6 @@ app.get('/api/admin/audit-logs', requireAdmin, async (c) => {
 // ----------------------------------------------------
 // 4. Client Portal API Routes (Protected: Tenant Isolated!)
 // ----------------------------------------------------
-
-// Test the real client portal UI without persisting client records or portal data.
-app.use('/api/portal/*', async (c, next) => {
-  if (!isNoStoragePreview(c)) return next();
-  const user = c.get('user');
-  if (!user || user.role !== 'client' || !user.client_id) {
-    return c.json({ error: 'Unauthorized', message: 'Register a temporary preview client first.' }, 401);
-  }
-  const path = c.req.path;
-  if (c.req.method === 'GET') {
-    if (path === '/api/portal/my-client') {
-      return c.json({ client: {
-        id: user.client_id, name: user.name, company: user.company || user.name,
-        contact_email: user.email, status: 'preview',
-        created_at: user.created_at, updated_at: user.updated_at
-      }});
-    }
-    if (path === '/api/portal/websites') return c.json({ websites: [] });
-    if (path === '/api/portal/domains') return c.json({ domains: [] });
-    if (path === '/api/portal/projects') return c.json({ projects: [] });
-    if (path === '/api/portal/payments') return c.json({ payments: [] });
-    if (path === '/api/portal/client-requests') return c.json({ requests: [] });
-    if (path === '/api/portal/website-handovers') return c.json({ handovers: [] });
-    return c.json({});
-  }
-  if (c.req.method === 'POST') {
-    return c.json({
-      success: true,
-      temporary: true,
-      message: 'Preview action accepted for interface testing only. No data was saved.'
-    }, 202);
-  }
-  return c.json({ error: 'Method Not Allowed' }, 405);
-});
-
 
 /**
  * Client Portal: Get Current Client's Profile & Organization
