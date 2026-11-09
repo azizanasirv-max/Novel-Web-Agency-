@@ -18,7 +18,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
   // Check URL query parameters for ?token=... auto-verification
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    const token = params.get('token');
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    // Prefer URL fragments (not sent to the web server or in HTTP referrers),
+    // while retaining compatibility with previously issued query-string links.
+    const token = hashParams.get('token') || params.get('token');
     if (token) {
       // Remove the one-time credential from browser history before making any
       // network request, reducing exposure through screenshots, copied URLs and referrers.
