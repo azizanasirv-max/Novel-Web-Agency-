@@ -30,7 +30,10 @@ async function startServer() {
     try {
       const host = req.headers['host'] || '';
       const isPreviewDomain = host.includes('.run.app') || host.includes('.aistudio.') || host.includes('europe-west2');
-      const runtimeEnv = process.env.ENVIRONMENT || (isPreviewDomain ? 'preview' : (process.env.NODE_ENV === 'production' ? 'production' : 'development'));
+      // Never allow ENVIRONMENT=development to downgrade a production deployment.
+      const runtimeEnv = process.env.NODE_ENV === 'production' || process.env.ENVIRONMENT === 'production'
+        ? 'production'
+        : (process.env.ENVIRONMENT || (isPreviewDomain ? 'preview' : 'development'));
 
       console.log(`[PROXY_IN][${requestId}] ${req.method} ${req.originalUrl} (Env: ${runtimeEnv})`);
       
