@@ -493,6 +493,72 @@ app.get('/api/dev/preview-status', async (c) => {
 });
 
 /**
+ * Preview-only client self-registration for end-to-end email testing.
+ * This endpoint can create CLIENT accounts only; it cannot grant admin access.
+ * It is disabled in production and creates a private tenant for each new test email.
+ */
+app.post('/api/dev/register-test-client', async (c) => {
+  if (isProductionEnv(c)) {
+    return c.json({ error: 'Not Found', message: 'Endpoint not available in production' }, 404);
+  }
+
+  const body = await c.req.json().catch(() => ({}));
+  const parsed = RequestMagicLinkSchema.safeParse({ email: body.email });
+  if (!parsed.success) {
+    return c.json({ error: 'Validation Error', message: 'Enter a valid email address.' }, 400);
+  }
+
+  const db = getDb(c.env?.DB);
+  const email = parsed.data.email.trim().toLowerCase();
+  const clientIp = c.req.header('cf-connecting-ip') || 'preview-client';
+  const secret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
+  const limitOptions = { secret, isProduction: false };
+
+  const ipLimit = await checkRateLimit(db, 'preview_client_register_ip', clientIp, 5, 60 * 60 * 1000, limitOptions);
+  const emailLimit = await checkRateLimit(db, 'preview_client_register_email', email, 3, 60 * 60 * 1000, limitOptions);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    return c.json({ error: 'Too Many Requests', message: 'Preview registration limit reached. Try again later.' }, 429);
+  }
+
+  const existing = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
+  if (existing) {
+    if (existing.role === 'client' && existing.client_id) {
+      return c.json({ success: true, message: 'This client test account is already registered. You can request a sign-in link.' });
+    }
+    return c.json({ error: 'Account Already Exists', message: 'This email is already assigned to another account. Use a different test email or ask the agency admin to provision it.' }, 409);
+  }
+
+  const now = new Date().toISOString();
+  const clientId = 'preview-client-' + crypto.randomUUID();
+  const userId = 'preview-user-' + crypto.randomUUID();
+  const name = typeof body.name === 'string' && body.name.trim().length >= 2
+    ? body.name.trim().slice(0, 100)
+    : 'Preview Client';
+  const domain = email.split('@')[1] || 'preview.test';
+  const company = typeof body.company === 'string' && body.company.trim().length >= 2
+    ? body.company.trim().slice(0, 120)
+    : domain.split('.')[0].replace(/[^a-z0-9 -]/gi, '').trim() || 'Preview Test Client';
+
+  await db.execute(
+    'INSERT INTO clients (id, name, company, contact_email, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [clientId, name, company, email, 'active', now, now]
+  );
+
+  try {
+    await db.execute(
+      'INSERT INTO users (id, email, name, role, client_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [userId, email, name, 'client', clientId, now, now]
+    );
+  } catch (error) {
+    await db.execute('DELETE FROM clients WHERE id = ?', [clientId]).catch(() => undefined);
+    throw error;
+  }
+
+  await logAuditEvent(db, userId, clientId, 'PREVIEW_CLIENT_REGISTERED', 'AUTH', userId, null, clientIp);
+  return c.json({ success: true, message: 'Preview client account created. Request a magic link to verify the email address and sign in.' }, 201);
+});
+
+/**
  * Dev-Only: Add / Register a Test User to Local SQLite DB for Real Preview Verification
  * Strictly 404 in production. Requires dev authorization to seed admin accounts.
  */
