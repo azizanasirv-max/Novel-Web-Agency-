@@ -885,7 +885,7 @@ app.use('/api/portal/*', async (c, next) => {
   if (c.req.method === 'GET') {
     if (path === '/api/portal/my-client') {
       return c.json({ client: {
-        id: user.client_id, name: user.name, company: user.name,
+        id: user.client_id, name: user.name, company: user.company || user.name,
         contact_email: user.email, status: 'preview',
         created_at: user.created_at, updated_at: user.updated_at
       }});
