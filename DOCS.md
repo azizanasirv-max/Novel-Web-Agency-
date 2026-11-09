@@ -80,3 +80,15 @@ Tests:       16 passed (16)
 3. **Execute Remote D1 Migrations**: `npx wrangler d1 migrations apply nexus_agency_db --remote`
 4. **Provision R2 Storage Bucket**: `npx wrangler r2 bucket create nexus-agency-assets`
 5. **Deploy Worker**: `npx wrangler deploy`
+
+## Stage 2 Authentication Remediation (Preview Registration & Session Hardening)
+
+- Preview test registration now uses `POST /api/dev/register-test-client`. It is disabled whenever the runtime is production, accepts an email only, always creates a `client` role (never an admin), provisions a dedicated client tenant, and applies IP/email rate limits. Existing client accounts are idempotent; conflicting admin/unlinked accounts are rejected.
+- The legacy `/api/dev/seed-test-user` endpoint remains admin-only and must not be used for public client registration.
+- New session credentials are stored as SHA-256 hashes. Existing plaintext session rows are upgraded to hashes on successful use, preserving active sessions during migration. Logout accepts both formats during the transition.
+- Magic-link verification no longer returns the session credential in JSON. The browser receives it only through the HttpOnly cookie; the session endpoint returns metadata without the credential.
+- New emailed magic links place their one-time token in the URL fragment (`/login#token=...`), which browsers do not send to the web server in the HTTP request or referrer. The login page removes the token from browser history before verification and still accepts older query-string links.
+- Preview email links use the actual forwarded browser origin rather than a potentially stale configured preview URL. HTTPS previews receive Secure cookies; production always enforces Secure cookies.
+- API auth responses include `Cache-Control: no-store` and `Referrer-Policy: no-referrer`. Production detection treats `NODE_ENV=production` as a hard safety override.
+
+**Deployment note:** These changes cannot override a hosting-platform/WAF 403 generated before the Express/Hono application receives the request. The UI now distinguishes HTML responses from application JSON and displays an upstream request identifier when available. If the verification request still returns an HTML 403 after deploying this branch, inspect the preview host's request/security logs: an absent `x-request-id` strongly suggests the rejection occurred before `server.ts`.
