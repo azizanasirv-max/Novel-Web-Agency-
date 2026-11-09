@@ -168,8 +168,7 @@ export async function requestMagicLink(
     return {
       success: true,
       deliveryStatus: 'sent',
-      message: 'Magic link email sent successfully via Resend. Please check your inbox.',
-      token: rawToken
+      message: 'Magic link email sent successfully via Resend. Please check your inbox.'
     };
   }
 
