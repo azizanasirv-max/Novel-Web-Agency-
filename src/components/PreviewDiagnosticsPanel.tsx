@@ -106,20 +106,14 @@ export const PreviewDiagnosticsPanel: React.FC<PreviewDiagnosticsPanelProps> = (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
         <div className="p-3 bg-slate-950/70 rounded-lg border border-slate-800 space-y-1">
           <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
-            Configured Preview URL (APP_URL):
+            Resolved Magic-Link Base URL:
           </div>
           <div className="font-mono text-indigo-300 break-all text-[11px]">
             {appUrl}
           </div>
-          {!configuredAppUrl ? (
-            <span className="text-[10px] text-amber-400 block">
-              ⚠️ APP_URL is not set in .env. Links will default to localhost.
-            </span>
-          ) : (
-            <span className="text-[10px] text-emerald-400 flex items-center gap-1">
-              <CheckCircle className="w-3 h-3" /> Magic links will point directly to this preview domain.
-            </span>
-          )}
+          <span className="text-[10px] text-emerald-400 flex items-center gap-1">
+            <CheckCircle className="w-3 h-3" /> Preview emails use the current browser-visible preview origin.
+          </span>
         </div>
 
         <div className="p-3 bg-slate-950/70 rounded-lg border border-slate-800 space-y-1.5">
