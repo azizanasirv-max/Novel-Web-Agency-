@@ -402,7 +402,7 @@ app.get('/api/auth/session', requireAuth, async (c) => {
       user,
       session: session ? { id: session.id, expires_at: session.expires_at, created_at: session.created_at } : null,
       client: user.client_id ? {
-        id: user.client_id, name: user.name, company: user.name,
+        id: user.client_id, name: user.name, company: user.company || user.name,
         contact_email: user.email, status: 'preview',
         created_at: user.created_at, updated_at: user.updated_at
       } : null
@@ -595,6 +595,7 @@ app.post('/api/dev/register-test-client', async (c) => {
       id: 'preview-user-' + crypto.randomUUID(),
       email,
       name,
+      company,
       role: 'client' as const,
       client_id: 'preview-client-' + crypto.randomUUID(),
       created_at: now,
