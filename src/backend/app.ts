@@ -221,7 +221,11 @@ app.post('/api/auth/request-magic-link', async (c) => {
     return c.json({ error: 'Too Many Requests', message: 'Too many login attempts for this email. Please wait before retrying.' }, 429);
   }
 
-  const appUrl = c.env?.APP_URL || (typeof process !== 'undefined' ? process.env?.APP_URL : undefined) || 'http://localhost:3000';
+  // Use an explicitly configured canonical URL when present; otherwise use the
+  // current request origin so preview emails never point to localhost or a stale preview.
+  const requestOrigin = new URL(c.req.url).origin;
+  const configuredAppUrl = c.env?.APP_URL || (typeof process !== 'undefined' ? process.env?.APP_URL : undefined);
+  const appUrl = configuredAppUrl || requestOrigin;
 
   console.log(`[AUTH_DB_CHECK] Looking up user: ${maskEmail(parse.data.email)}`);
   const result = await requestMagicLink(db, parse.data.email, {
@@ -332,10 +336,11 @@ app.post('/api/auth/verify-magic-link', async (c) => {
     ipAddress
   );
 
+  // The browser receives the credential only as an HttpOnly cookie.
+  // Never duplicate a session secret in a JavaScript-readable JSON response.
   return c.json({
     success: true,
-    user: authResult.user,
-    token: authResult.cookieValue
+    user: authResult.user
   });
 });
 
@@ -355,7 +360,11 @@ app.get('/api/auth/session', requireAuth, async (c) => {
   return c.json({
     authenticated: true,
     user,
-    session,
+    session: session ? {
+      id: session.id,
+      expires_at: session.expires_at,
+      created_at: session.created_at
+    } : null,
     client
   });
 });
@@ -445,6 +454,7 @@ app.get('/api/dev/preview-status', async (c) => {
   try {
     const users = await db.query('SELECT id, email, name, role FROM users ORDER BY created_at ASC');
     userCount = users.length;
+    // Never expose even a user count or email metadata to unauthenticated preview visitors.
     if (authorized) {
       testUsers = users;
     }
@@ -476,7 +486,7 @@ app.get('/api/dev/preview-status', async (c) => {
     },
     database: {
       status: dbStatus,
-      userCount
+      userCount: authorized ? userCount : null
     },
     testUsers: authorized ? testUsers : []
   });
