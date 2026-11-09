@@ -58,7 +58,7 @@ async function startServer() {
       const forwardedHeaders = [
         'content-type', 'accept', 'user-agent', 'cookie', 
         'authorization', 'x-dev-secret', 'origin', 'referer',
-        'x-forwarded-for', 'cf-connecting-ip'
+        'x-forwarded-for', 'cf-connecting-ip', 'x-forwarded-host', 'x-forwarded-proto'
       ];
       
       for (const [key, value] of Object.entries(req.headers)) {
@@ -71,6 +71,10 @@ async function startServer() {
         }
       }
 
+      // Preserve the browser-visible origin for secure cookies and preview magic links.
+      if (req.headers.host) headers.set('x-forwarded-host', String(req.headers.host));
+      const forwardedProto = req.headers['x-forwarded-proto'];
+      headers.set('x-forwarded-proto', Array.isArray(forwardedProto) ? forwardedProto[0] : (forwardedProto || req.protocol || 'http'));
       headers.set('x-request-id', requestId);
 
       const fetchReq = new Request(url, {
