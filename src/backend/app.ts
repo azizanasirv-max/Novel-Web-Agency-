@@ -143,7 +143,7 @@ app.post('/api/auth/ping', (c) => c.json({ pong: true, method: 'POST' }));
  */
 app.post('/api/auth/request-magic-link', async (c) => {
   const db = getDb(c.env?.DB);
-  const clientIp = c.req.header('x-forwarded-for') || c.req.header('cf-connecting-ip') || '127.0.0.1';
+  const clientIp = c.req.header('cf-connecting-ip') || '127.0.0.1';
   const isProd = isProductionEnv(c);
 
   console.log(`[AUTH_START] Magic link request from ${clientIp} (Prod: ${isProd})`);
@@ -839,43 +839,44 @@ app.post('/api/admin/prospects/:id/convert', requireAdmin, async (c) => {
   const id = c.req.param('id');
   const db = getDb(c.env?.DB);
   const prospect = await db.queryFirst<Prospect>('SELECT * FROM prospects WHERE id = ?', [id]);
-  if (!prospect) {
-    return c.json({ error: 'Not Found', message: 'Prospect not found.' }, 404);
+  if (!prospect) return c.json({ error: 'Not Found', message: 'Prospect not found.' }, 404);
+  if (prospect.converted_client_id) return c.json({ error: 'Conflict', message: 'Prospect has already been converted to a client.' }, 409);
+
+  const email = prospect.contact_email.trim().toLowerCase();
+  const existingUser = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
+  const existingClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE LOWER(contact_email) = ?', [email]);
+
+  // Resolve all identity conflicts before creating or changing any records.
+  if (existingUser && existingUser.role !== 'client') {
+    return c.json({ error: 'Conflict', message: 'This email belongs to an agency admin account and cannot be converted into a client.' }, 409);
+  }
+  if (existingUser?.client_id && (!existingClient || existingUser.client_id !== existingClient.id)) {
+    return c.json({ error: 'Conflict', message: 'This email is already assigned to another client tenant.' }, 409);
   }
 
-  if (prospect.converted_client_id) {
-    return c.json({ error: 'Conflict', message: 'Prospect has already been converted to a client.' }, 409);
-  }
-
-  // Check if client with email already exists
-  let client = await db.queryFirst<Client>('SELECT * FROM clients WHERE LOWER(contact_email) = ?', [prospect.contact_email.toLowerCase()]);
   const now = new Date().toISOString();
-  let clientId = client ? client.id : 'client-' + crypto.randomUUID().slice(0, 8);
-
-  if (!client) {
+  const clientId = existingClient?.id || 'client-' + crypto.randomUUID();
+  if (!existingClient) {
     await db.execute(
       'INSERT INTO clients (id, name, company, contact_email, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [clientId, prospect.contact_name, prospect.business_name, prospect.contact_email.toLowerCase(), 'active', now, now]
+      [clientId, prospect.contact_name, prospect.business_name, email, 'active', now, now]
     );
   }
 
-  // Check/create user account for client
-  const existingUser = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [prospect.contact_email.toLowerCase()]);
   if (!existingUser) {
-    const userId = 'user-client-' + crypto.randomUUID().slice(0, 8);
     await db.execute(
       'INSERT INTO users (id, email, name, role, client_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [userId, prospect.contact_email.toLowerCase(), prospect.contact_name, 'client', clientId, now, now]
+      ['user-client-' + crypto.randomUUID(), email, prospect.contact_name, 'client', clientId, now, now]
     );
-  } else if (existingUser.role !== 'client' || (existingUser.client_id && existingUser.client_id !== clientId)) {
-    return c.json({ error: 'Conflict', message: 'The prospect email is already assigned to a different account or tenant and cannot be reassigned.' }, 409);
   } else if (!existingUser.client_id) {
-    await db.execute('UPDATE users SET client_id = ?, updated_at = ? WHERE id = ?', [clientId, now, existingUser.id]);
+    await db.execute('UPDATE users SET client_id = ?, updated_at = ? WHERE id = ? AND role = ?', [clientId, now, existingUser.id, 'client']);
   }
 
-  // Update prospect status
-  await db.execute('UPDATE prospects SET qualification_status = ?, converted_client_id = ?, updated_at = ? WHERE id = ?', ['converted', clientId, now, id]);
-
+  await db.execute(
+    'UPDATE prospects SET qualification_status = ?, converted_client_id = ?, updated_at = ? WHERE id = ?',
+    ['converted', clientId, now, id]
+  );
+  await logAuditEvent(db, c.get('user').id, clientId, 'PROSPECT_CONVERTED', 'PROSPECT', id, { email }, c.req.header('cf-connecting-ip') || null);
   const updatedClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   return c.json({ success: true, client: updatedClient, message: 'Prospect successfully converted to client tenant.' });
 });
