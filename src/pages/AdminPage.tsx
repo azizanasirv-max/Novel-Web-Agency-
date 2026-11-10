@@ -565,7 +565,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
                     <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{c.company}</td>
                     <td className="py-3 px-3 text-slate-700 dark:text-slate-300">{c.name}</td>
                     <td className="py-3 px-3 font-mono text-slate-600 dark:text-slate-400">{c.contact_email}</td>
-                    <td className="py-3 px-3 font-mono">{c.website_count || 1}</td>
+                    <td className="py-3 px-3 font-mono">{c.website_count ?? 0}</td>
                     <td className="py-3 px-3">
                       <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400 uppercase">
                         {c.status}
