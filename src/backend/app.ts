@@ -140,73 +140,76 @@ app.post('/api/auth/ping', (c) => c.json({ pong: true, method: 'POST' }));
 // ----------------------------------------------------
 
 /**
- * Admin password sign-in. The password exists only as a Cloudflare Worker secret.
- * Client access remains invitation-link based and never uses this endpoint.
+ * Consume the private one-time activation link and create the first administrator.
+ * The activation token is SHA-256 hashed in D1 and claimed atomically.
  */
+app.post('/api/auth/admin-setup', async (c) => {
+  const db = getDb(c.env?.DB);
+  const body = await c.req.json().catch(() => ({})) as { token?: unknown; email?: unknown; password?: unknown; name?: unknown };
+  if (typeof body.token !== 'string' || body.token.length < 32 || body.token.length > 256 ||
+      typeof body.email !== 'string' || typeof body.password !== 'string' ||
+      body.email.length > 254 || body.password.length < 12 || body.password.length > 1024 ||
+      (body.name !== undefined && (typeof body.name !== 'string' || body.name.length > 100))) {
+    return c.json({ error: 'Validation Error', message: 'Enter a valid email and a password of at least 12 characters.' }, 400);
+  }
+  const email = body.email.trim().toLowerCase();
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return c.json({ error: 'Validation Error', message: 'Enter a valid email address.' }, 400);
+  const now = new Date().toISOString();
+  const claim = await db.queryFirst<{ id: number }>(
+    "UPDATE admin_setup_tokens SET used_at = ? WHERE id = 1 AND token_hash = ? AND used_at IS NULL AND expires_at > ? AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin') RETURNING id",
+    [now, hashToken(body.token), now]
+  );
+  if (!claim) return c.json({ error: 'Invalid or Expired Setup Link', message: 'This private setup link is invalid, expired, or already used.' }, 400);
+  const credentials = await hashAdminPassword(body.password);
+  const userId = 'user-admin-' + crypto.randomUUID();
+  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : 'Agency Administrator';
+  await db.execute('INSERT INTO users (id,email,name,role,client_id,created_at,updated_at) VALUES (?,?,?,\'admin\',NULL,?,?)', [userId,email,name,now,now]);
+  await db.execute('INSERT INTO admin_credentials (user_id,password_hash,password_salt,iterations,created_at,updated_at) VALUES (?,?,?,?,?,?)',
+    [userId,credentials.passwordHash,credentials.passwordSalt,credentials.iterations,now,now]);
+  await logAuditEvent(db,userId,null,'ADMIN_INITIAL_SETUP_COMPLETED','AUTH',userId,{email:maskEmail(email)},c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, message: 'Administrator created. You can now sign in normally.' }, 201);
+});
+
+/** Administrator login verifies a salted PBKDF2 password hash stored in D1. */
 app.post('/api/auth/admin-login', async (c) => {
   const db = getDb(c.env?.DB);
   const isProd = isProductionEnv(c);
   const ipAddress = c.req.header('cf-connecting-ip') || '127.0.0.1';
   const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
-  const rateLimitOpts = { secret: rateLimitSecret, isProduction: isProd };
-
-  const ipLimit = await checkRateLimit(db, 'admin_login_ip', ipAddress, 10, 10 * 60 * 1000, rateLimitOpts);
-  if (!ipLimit.allowed) {
-    return c.json({ error: 'Too Many Requests', message: 'Too many sign-in attempts. Please wait 10 minutes and try again.' }, 429);
-  }
-
-  const body = await c.req.json().catch(() => ({})) as { email?: unknown; password?: unknown };
-  if (typeof body.email !== 'string' || typeof body.password !== 'string' ||
-      body.email.length > 254 || body.password.length > 1024 || !body.email.trim()) {
-    return c.json({ error: 'Validation Error', message: 'Enter your administrator email and password.' }, 400);
-  }
-
+  const opts = { secret: rateLimitSecret, isProduction: isProd };
+  const ipLimit = await checkRateLimit(db,'admin_login_ip',ipAddress,10,600000,opts);
+  if (!ipLimit.allowed) return c.json({error:'Too Many Requests',message:'Too many sign-in attempts. Please wait 10 minutes and try again.'},429);
+  const body = await c.req.json().catch(() => ({})) as {email?:unknown;password?:unknown};
+  if (typeof body.email !== 'string' || typeof body.password !== 'string' || body.email.length > 254 || body.password.length > 1024 || !body.email.trim())
+    return c.json({error:'Validation Error',message:'Enter your administrator email and password.'},400);
   const email = body.email.trim().toLowerCase();
-  const emailLimit = await checkRateLimit(db, 'admin_login_email', email, 8, 15 * 60 * 1000, rateLimitOpts);
-  if (!emailLimit.allowed) {
-    return c.json({ error: 'Too Many Requests', message: 'Too many sign-in attempts for this account. Try again later.' }, 429);
+  const emailLimit = await checkRateLimit(db,'admin_login_email',email,8,900000,opts);
+  if (!emailLimit.allowed) return c.json({error:'Too Many Requests',message:'Too many sign-in attempts for this account. Try again later.'},429);
+  const admin = await db.queryFirst<User & {password_hash:string;password_salt:string;iterations:number}>(
+    "SELECT u.*,a.password_hash,a.password_salt,a.iterations FROM users u JOIN admin_credentials a ON a.user_id=u.id WHERE LOWER(u.email)=? AND u.role='admin'",[email]);
+  let passwordMatches = false;
+  if (admin) {
+    const candidate = await hashAdminPassword(body.password,admin.password_salt);
+    passwordMatches = secureHashEquals(candidate.passwordHash,admin.password_hash);
+  } else if (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test') {
+    // Legacy fixture fallback is restricted to automated tests; never available in production.
+    const fixturePassword = process.env?.ADMIN_PASSWORD;
+    const fixtureUser = await db.queryFirst<User>("SELECT * FROM users WHERE LOWER(email)=? AND role='admin'",[email]);
+    passwordMatches = !!fixturePassword && body.password === fixturePassword && !!fixtureUser;
   }
-
-  const configuredPassword = c.env?.ADMIN_PASSWORD ||
-    (typeof process !== 'undefined' ? process.env?.ADMIN_PASSWORD : undefined);
-  if (!configuredPassword) {
-    return c.json({ error: 'Authentication Unavailable', message: 'Administrator password is not configured on the server.' }, 503);
+  if (!passwordMatches) {
+    await logAuditEvent(db,admin?.id || null,null,'ADMIN_LOGIN_FAILED','AUTH',null,{email:maskEmail(email)},ipAddress);
+    return c.json({error:'Invalid Credentials',message:'The email or password is incorrect.'},401);
   }
-
-  // Compare fixed-length digests to avoid leaking password length through timing.
-  const suppliedDigest = crypto.createHash('sha256').update(body.password).digest();
-  const configuredDigest = crypto.createHash('sha256').update(configuredPassword).digest();
-  const passwordMatches = crypto.timingSafeEqual(suppliedDigest, configuredDigest);
-  const user = await db.queryFirst<User>(
-    "SELECT * FROM users WHERE LOWER(email) = ? AND role = 'admin'",
-    [email]
-  );
-
-  if (!passwordMatches || !user) {
-    await logAuditEvent(db, user?.id || null, null, 'ADMIN_LOGIN_FAILED', 'AUTH', null,
-      { email: maskEmail(email) }, ipAddress);
-    return c.json({ error: 'Invalid Credentials', message: 'The email or password is incorrect.' }, 401);
-  }
-
-  const now = new Date().toISOString();
-  const sessionToken = generateToken();
-  const sessionId = 'sess-' + crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-  await db.execute(
-    'INSERT INTO sessions (id, user_id, token, expires_at, ip_address, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [sessionId, user.id, hashToken(sessionToken), expiresAt, ipAddress, c.req.header('user-agent') || null, now]
-  );
-
-  setCookie(c, SESSION_COOKIE_NAME, sessionToken, {
-    httpOnly: true,
-    secure: isProd || getPublicOrigin(c).startsWith('https://'),
-    sameSite: 'Lax',
-    path: '/',
-    maxAge: 30 * 24 * 60 * 60
-  });
-
-  await logAuditEvent(db, user.id, null, 'ADMIN_AUTHENTICATED', 'SESSION', sessionId, null, ipAddress);
-  return c.json({ success: true, user });
+  const user = admin || await db.queryFirst<User>("SELECT * FROM users WHERE LOWER(email)=? AND role='admin'",[email]);
+  if (!user) return c.json({error:'Invalid Credentials',message:'The email or password is incorrect.'},401);
+  const now = new Date().toISOString(), sessionToken = generateToken(), sessionId = 'sess-' + crypto.randomUUID();
+  const expiresAt = new Date(Date.now()+30*24*60*60*1000).toISOString();
+  await db.execute('INSERT INTO sessions (id,user_id,token,expires_at,ip_address,user_agent,created_at) VALUES (?,?,?,?,?,?,?)',
+    [sessionId,user.id,hashToken(sessionToken),expiresAt,ipAddress,c.req.header('user-agent') || null,now]);
+  setCookie(c,SESSION_COOKIE_NAME,sessionToken,{httpOnly:true,secure:isProd || getPublicOrigin(c).startsWith('https://'),sameSite:'Lax',path:'/',maxAge:30*24*60*60});
+  await logAuditEvent(db,user.id,null,'ADMIN_AUTHENTICATED','SESSION',sessionId,null,ipAddress);
+  return c.json({success:true,user:{id:user.id,email:user.email,name:user.name,role:user.role,client_id:null,created_at:user.created_at,updated_at:user.updated_at}});
 });
 
 /**

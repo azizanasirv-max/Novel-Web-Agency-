@@ -195,3 +195,18 @@ export async function logAuditEvent(
     [eventId, userId, clientId, action, resourceType, resourceId, detailsJson, ipAddress, now]
   );
 }
+
+export const ADMIN_PASSWORD_ITERATIONS = 310000;
+const toHex = (bytes: Uint8Array) => Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+const fromHex = (hex: string) => new Uint8Array(hex.match(/.{2}/g)?.map(x => parseInt(x, 16)) || []);
+export async function hashAdminPassword(password: string, saltHex?: string) {
+  const salt = saltHex ? fromHex(saltHex) : crypto.getRandomValues(new Uint8Array(16));
+  const key = await globalThis.crypto.subtle.importKey('raw', new TextEncoder().encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await globalThis.crypto.subtle.deriveBits({ name: 'PBKDF2', salt, iterations: ADMIN_PASSWORD_ITERATIONS, hash: 'SHA-256' }, key, 256);
+  return { passwordHash: toHex(new Uint8Array(bits)), passwordSalt: toHex(salt), iterations: ADMIN_PASSWORD_ITERATIONS };
+}
+export function secureHashEquals(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0; for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
