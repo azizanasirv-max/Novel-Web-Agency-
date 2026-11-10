@@ -77,3 +77,34 @@ export const UpdateClientRequestSchema = z.object({
   agency_response: z.string().optional().nullable(),
 });
 
+
+export const CreateServiceSchema = z.object({
+  name: z.string().trim().min(2).max(100),
+  description: z.string().trim().max(1000).optional().nullable(),
+  category: z.enum(['website', 'maintenance', 'design', 'other']).default('other'),
+  pricing_model: z.enum(['one_time', 'monthly', 'custom']).default('one_time'),
+  base_price_cents: z.number().int().min(0).default(0),
+  currency: z.string().trim().length(3).default('USD').transform(v => v.toUpperCase()),
+  is_active: z.boolean().default(true)
+});
+
+export const UpdateServiceSchema = CreateServiceSchema.partial();
+
+export const AssignClientServiceSchema = z.object({
+  service_id: z.string().min(1),
+  agreed_price_cents: z.number().int().min(0),
+  billing_frequency: z.enum(['one_time', 'monthly']).default('one_time'),
+  start_date: z.string().date().optional(),
+  notes: z.string().trim().max(1000).optional().nullable()
+});
+
+export const UpdateClientServiceSchema = z.object({
+  status: z.enum(['active', 'paused', 'cancelled']).optional(),
+  agreed_price_cents: z.number().int().min(0).optional(),
+  billing_frequency: z.enum(['one_time', 'monthly']).optional(),
+  notes: z.string().trim().max(1000).optional().nullable()
+});
+
+export const UpdateClientStatusSchema = z.object({
+  status: z.enum(['active', 'suspended', 'archived'])
+});
