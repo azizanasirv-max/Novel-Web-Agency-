@@ -39,7 +39,7 @@ export interface RequestMagicLinkResult {
 
 /**
  * Redacts email for safe logging without exposing full recipient PII.
- * e.g., 'admin@novelagency.com' -> 'a***n@nexusweb.agency'
+ * e.g., 'admin@example.com' -> 'a***n@example.com'
  */
 export function maskEmail(email: string): string {
   const parts = email.trim().toLowerCase().split('@');
