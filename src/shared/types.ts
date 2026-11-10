@@ -31,6 +31,9 @@ export interface Website {
   slug: string;
   status: 'draft' | 'active' | 'suspended' | 'archived';
   config_json: string;
+  preview_url?: string | null;
+  approval_status?: 'not_ready' | 'review' | 'approved';
+  approved_at?: string | null;
   created_at: string;
   updated_at: string;
 }
