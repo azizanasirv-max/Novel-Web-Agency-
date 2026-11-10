@@ -185,6 +185,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
             )}
           </button>
         </form>
+      </div>
     </div>
   );
 };
