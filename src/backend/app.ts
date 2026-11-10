@@ -35,9 +35,11 @@ import {
   UpdateServiceSchema,
   AssignClientServiceSchema,
   UpdateClientServiceSchema,
-  UpdateClientStatusSchema
+  UpdateClientStatusSchema,
+  UpdateProjectOperationsSchema,
+  CreateProjectUpdateSchema
 } from '../shared/schemas';
-import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService } from '../shared/types';
+import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
 
@@ -962,6 +964,64 @@ app.put('/api/admin/projects/:id', requireAdmin, async (c) => {
   return c.json({ success: true, project: updated });
 });
 
+
+/** Stage 4: secure project scheduling, private notes and visibility-controlled updates. */
+app.put('/api/admin/projects/:id/operations', requireAdmin, async (c) => {
+  const id = c.req.param('id');
+  const parse = UpdateProjectOperationsSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
+  const db = getDb(c.env?.DB);
+  const existing = await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ?', [id]);
+  if (!existing) return c.json({ error: 'Not Found', message: 'Project not found.' }, 404);
+  const d = parse.data;
+  const websiteId = d.website_id === undefined ? existing.website_id : d.website_id;
+  if (websiteId && !await db.queryFirst<Website>('SELECT id FROM websites WHERE id = ? AND client_id = ?', [websiteId, existing.client_id])) {
+    return c.json({ error: 'Validation Error', message: 'Website does not belong to this project client.' }, 400);
+  }
+  const now = new Date().toISOString();
+  await db.execute(`UPDATE projects SET name=?, website_id=?, status=?, setup_payment_status=?, due_date=?, priority=?, assigned_to=?, internal_notes=?, updated_at=? WHERE id=?`,
+    [d.name ?? existing.name, websiteId, d.status ?? existing.status, d.setup_payment_status ?? existing.setup_payment_status,
+     d.due_date === undefined ? (existing as any).due_date ?? null : d.due_date,
+     d.priority ?? (existing as any).priority ?? 'normal',
+     d.assigned_to === undefined ? (existing as any).assigned_to ?? null : d.assigned_to,
+     d.internal_notes === undefined ? (existing as any).internal_notes ?? null : d.internal_notes, now, id]);
+  await logAuditEvent(db, c.get('user').id, existing.client_id, 'PROJECT_OPERATIONS_UPDATED', 'PROJECT', id, { changed_fields: Object.keys(d) }, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, project: await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ?', [id]) });
+});
+
+app.get('/api/admin/projects/:id/updates', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const project = await db.queryFirst<Project>('SELECT id FROM projects WHERE id = ?', [c.req.param('id')]);
+  if (!project) return c.json({ error: 'Not Found', message: 'Project not found.' }, 404);
+  const updates = await db.query<ProjectUpdate>('SELECT * FROM project_updates WHERE project_id = ? ORDER BY created_at DESC LIMIT 100', [project.id]);
+  return c.json({ updates });
+});
+
+app.post('/api/admin/projects/:id/updates', requireAdmin, async (c) => {
+  const parse = CreateProjectUpdateSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
+  const db = getDb(c.env?.DB);
+  const project = await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ?', [c.req.param('id')]);
+  if (!project) return c.json({ error: 'Not Found', message: 'Project not found.' }, 404);
+  const id = 'pupd-' + crypto.randomUUID();
+  const now = new Date().toISOString();
+  await db.execute('INSERT INTO project_updates (id, project_id, client_id, author_user_id, message, visibility, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [id, project.id, project.client_id, c.get('user').id, parse.data.message, parse.data.visibility, now]);
+  await logAuditEvent(db, c.get('user').id, project.client_id, 'PROJECT_UPDATE_POSTED', 'PROJECT', project.id, { update_id: id, visibility: parse.data.visibility }, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, update: await db.queryFirst<ProjectUpdate>('SELECT * FROM project_updates WHERE id = ?', [id]) }, 201);
+});
+
+app.get('/api/portal/project-updates', requireAuth, async (c) => {
+  const user = c.get('user');
+  if (user.role !== 'client' || !user.client_id) return c.json({ updates: [] });
+  const db = getDb(c.env?.DB);
+  const updates = await db.query<ProjectUpdate & { project_name: string }>(
+    `SELECT u.id,u.project_id,u.client_id,u.author_user_id,u.message,u.visibility,u.created_at,p.name AS project_name
+     FROM project_updates u JOIN projects p ON p.id=u.project_id
+     WHERE u.client_id=? AND u.visibility='client' ORDER BY u.created_at DESC LIMIT 100`, [user.client_id]);
+  return c.json({ updates });
+});
+
 app.get('/api/portal/projects', requireAuth, async (c) => {
   const user = c.get('user');
   const db = getDb(c.env?.DB);
@@ -971,7 +1031,7 @@ app.get('/api/portal/projects', requireAuth, async (c) => {
     return c.json({ projects: [] });
   }
 
-  const projects = await db.query<Project>('SELECT * FROM projects WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
+  const projects = await db.query<Project>('SELECT id, client_id, website_id, name, status, setup_payment_status, due_date, priority, created_at, updated_at FROM projects WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
   return c.json({ projects });
 });
 

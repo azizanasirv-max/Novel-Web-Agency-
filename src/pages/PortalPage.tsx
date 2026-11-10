@@ -15,7 +15,7 @@ import {
   Briefcase,
   FileText
 } from 'lucide-react';
-import { Client, Website, Domain, Project, Payment, ClientRequest, WebsiteHandover, ClientService } from '../shared/types';
+import { Client, Website, Domain, Project, Payment, ClientRequest, WebsiteHandover, ClientService, ProjectUpdate } from '../shared/types';
 
 interface PortalPageProps {
   navigate: (path: string) => void;
@@ -29,6 +29,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
   const [websites, setWebsites] = useState<Website[]>([]);
   const [domains, setDomains] = useState<Domain[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [projectUpdates, setProjectUpdates] = useState<(ProjectUpdate & { project_name?: string })[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<ClientRequest[]>([]);
   const [handovers, setHandovers] = useState<WebsiteHandover[]>([]);
@@ -51,7 +52,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
     setLoading(true);
     setError(null);
     try {
-      const [clientRes, webRes, domRes, projRes, payRes, reqRes, handRes, servicesRes] = await Promise.all([
+      const [clientRes, webRes, domRes, projRes, payRes, reqRes, handRes, servicesRes, updatesRes] = await Promise.all([
         fetch('/api/portal/my-client'),
         fetch('/api/portal/websites'),
         fetch('/api/portal/domains'),
@@ -59,7 +60,8 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
         fetch('/api/portal/payments'),
         fetch('/api/portal/client-requests'),
         fetch('/api/portal/website-handovers'),
-        fetch('/api/portal/my-services')
+        fetch('/api/portal/my-services'),
+        fetch('/api/portal/project-updates')
       ]);
 
       if (clientRes.ok) {
@@ -90,6 +92,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
         setRequests(d.requests || []);
       }
       if (servicesRes.ok) { const d = await servicesRes.json(); setClientServices(d.client_services || []); }
+      if (updatesRes.ok) { const d = await updatesRes.json(); setProjectUpdates(d.updates || []); }
       if (handRes.ok) {
         const d = await handRes.json();
         setHandovers(d.handovers || []);
@@ -281,16 +284,15 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Active Delivery Projects</h3>
             <div className="space-y-3">
               {projects.map(proj => (
-                <div key={proj.id} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between text-xs">
-                  <div>
-                    <span className="font-semibold text-slate-900 dark:text-white">{proj.name}</span>
-                    <div className="text-slate-500">Setup status: {proj.setup_payment_status}</div>
-                  </div>
-                  <span className="px-2.5 py-1 rounded font-semibold bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 uppercase">
-                    {proj.status}
-                  </span>
+                <div key={proj.id} className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between gap-3 text-xs">
+                  <div><span className="font-semibold text-slate-900 dark:text-white">{proj.name}</span><div className="text-slate-500">Setup status: {proj.setup_payment_status}{proj.due_date ? ` · Due ${proj.due_date}` : ''} · Priority: {proj.priority || 'normal'}</div></div>
+                  <span className="px-2.5 py-1 rounded font-semibold bg-indigo-100 text-indigo-800 dark:bg-indigo-950 dark:text-indigo-300 uppercase">{proj.status}</span>
                 </div>
               ))}
+              <div className="pt-3 border-t border-slate-200 dark:border-slate-800 space-y-3"><h4 className="text-sm font-semibold">Agency project updates</h4>
+                {projectUpdates.map(u=><div key={u.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 text-xs"><div className="flex justify-between gap-2 text-slate-500"><strong>{u.project_name || 'Project update'}</strong><span>{new Date(u.created_at).toLocaleDateString()}</span></div><p className="mt-2 whitespace-pre-wrap">{u.message}</p></div>)}
+                {projectUpdates.length===0&&<p className="text-xs text-slate-500">No updates have been shared yet.</p>}
+              </div>
             </div>
           </div>
         </div>

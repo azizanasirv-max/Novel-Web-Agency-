@@ -108,3 +108,20 @@ export const UpdateClientServiceSchema = z.object({
 export const UpdateClientStatusSchema = z.object({
   status: z.enum(['active', 'suspended', 'archived'])
 });
+
+
+export const UpdateProjectOperationsSchema = z.object({
+  name: z.string().trim().min(2).max(160).optional(),
+  website_id: z.string().nullable().optional(),
+  status: z.enum(['onboarding', 'development', 'approval', 'launch', 'completed']).optional(),
+  setup_payment_status: z.enum(['pending', 'paid', 'refunded']).optional(),
+  due_date: z.string().date().nullable().optional(),
+  priority: z.enum(['low', 'normal', 'high', 'urgent']).optional(),
+  assigned_to: z.string().trim().max(120).nullable().optional(),
+  internal_notes: z.string().trim().max(5000).nullable().optional()
+}).refine(value => Object.keys(value).length > 0, 'At least one project field is required');
+
+export const CreateProjectUpdateSchema = z.object({
+  message: z.string().trim().min(2).max(5000),
+  visibility: z.enum(['client', 'internal']).default('client')
+});

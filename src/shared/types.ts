@@ -101,6 +101,10 @@ export interface Project {
   name: string;
   status: 'onboarding' | 'development' | 'approval' | 'launch' | 'completed';
   setup_payment_status: 'pending' | 'paid' | 'refunded';
+  due_date?: string | null;
+  priority?: 'low' | 'normal' | 'high' | 'urgent';
+  assigned_to?: string | null;
+  internal_notes?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -175,3 +179,6 @@ export interface ClientService {
   service_name?: string;
   service_category?: Service['category'];
 }
+
+
+export interface ProjectUpdate { id: string; project_id: string; client_id: string; author_user_id: string | null; message: string; visibility: 'client' | 'internal'; created_at: string; }

@@ -17,7 +17,7 @@ import {
   Trash2,
   ArrowRight
 } from 'lucide-react';
-import { AuditEvent, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService } from '../shared/types';
+import { AuditEvent, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService, ProjectUpdate } from '../shared/types';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -32,6 +32,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [websites, setWebsites] = useState<any[]>([]);
   const [prospects, setProspects] = useState<Prospect[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [selectedProjectId, setSelectedProjectId] = useState('');
+  const [projectUpdates, setProjectUpdates] = useState<ProjectUpdate[]>([]);
+  const [projectDueDate, setProjectDueDate] = useState('');
+  const [projectPriority, setProjectPriority] = useState<'low' | 'normal' | 'high' | 'urgent'>('normal');
+  const [projectAssignee, setProjectAssignee] = useState('');
+  const [projectInternalNotes, setProjectInternalNotes] = useState('');
+  const [projectUpdateMessage, setProjectUpdateMessage] = useState('');
+  const [projectUpdateVisibility, setProjectUpdateVisibility] = useState<'client' | 'internal'>('client');
+  const [projectOperationsMessage, setProjectOperationsMessage] = useState<string | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<ClientRequest[]>([]);
   const [handovers, setHandovers] = useState<WebsiteHandover[]>([]);
@@ -372,6 +381,33 @@ Novel Web Agency`;
     } catch (err: any) {
       alert(err.message);
     }
+  };
+
+
+  const loadProjectOperations = async (projectId: string) => {
+    setSelectedProjectId(projectId); setProjectOperationsMessage(null);
+    const project = projects.find(p => p.id === projectId); if (!project) return;
+    setProjectDueDate(project.due_date || ''); setProjectPriority(project.priority || 'normal');
+    setProjectAssignee(project.assigned_to || ''); setProjectInternalNotes(project.internal_notes || '');
+    try { const res = await fetch(`/api/admin/projects/${projectId}/updates`); const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Unable to load project history.'); setProjectUpdates(data.updates || []); }
+    catch (err: any) { setProjectOperationsMessage(err.message || 'Unable to load project history.'); }
+  };
+  const saveProjectOperations = async () => {
+    if (!selectedProjectId) return; setProjectOperationsMessage(null);
+    try {
+      const res = await fetch(`/api/admin/projects/${selectedProjectId}/operations`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({due_date:projectDueDate || null, priority:projectPriority, assigned_to:projectAssignee.trim() || null, internal_notes:projectInternalNotes.trim() || null}) });
+      const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Unable to save project details.');
+      setProjectOperationsMessage('Project operations saved.'); await fetchAllData();
+    } catch (err: any) { setProjectOperationsMessage(err.message || 'Unable to save project details.'); }
+  };
+  const postProjectUpdate = async () => {
+    if (!selectedProjectId || projectUpdateMessage.trim().length < 2) return; setProjectOperationsMessage(null);
+    try {
+      const res = await fetch(`/api/admin/projects/${selectedProjectId}/updates`, {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:projectUpdateMessage,visibility:projectUpdateVisibility})});
+      const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Unable to publish update.');
+      setProjectUpdateMessage(''); setProjectOperationsMessage(projectUpdateVisibility === 'client' ? 'Client update published.' : 'Internal update saved.');
+      await loadProjectOperations(selectedProjectId);
+    } catch (err: any) { setProjectOperationsMessage(err.message || 'Unable to publish update.'); }
   };
 
   const handleUpdateRequestStatus = async (id: string, status: string, responseText?: string) => {
@@ -755,7 +791,7 @@ Novel Web Agency`;
                   <th className="py-3 px-3">Project Name</th>
                   <th className="py-3 px-3">Client Company</th>
                   <th className="py-3 px-3">Delivery Status</th>
-                  <th className="py-3 px-3">Setup Payment</th>
+                  <th className="py-3 px-3">Due Date</th><th className="py-3 px-3">Priority</th><th className="py-3 px-3">Setup Payment</th><th className="py-3 px-3">Manage</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -770,17 +806,26 @@ Novel Web Agency`;
                           {proj.status}
                         </span>
                       </td>
-                      <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 dark:bg-emerald-950 dark:text-emerald-300 uppercase">
-                          {proj.setup_payment_status}
-                        </span>
-                      </td>
+                      <td className="py-3 px-3">{proj.due_date || 'Not scheduled'}</td><td className="py-3 px-3 capitalize">{proj.priority || 'normal'}</td><td className="py-3 px-3"><span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 uppercase">{proj.setup_payment_status}</span></td><td className="py-3 px-3"><button onClick={() => loadProjectOperations(proj.id)} className="px-3 py-1.5 rounded bg-indigo-600 text-white text-[11px] font-semibold">Manage</button></td>
                     </tr>
                   );
                 })}
               </tbody>
             </table>
           </div>
+          {selectedProjectId && (() => { const selected = projects.find(p => p.id === selectedProjectId); return <section className="mt-6 p-5 rounded-xl border border-indigo-200 dark:border-indigo-900 space-y-4">
+            <div className="flex justify-between"><div><h4 className="font-semibold text-sm">Project operations</h4><p className="text-xs text-slate-500">{selected?.name}</p></div><button onClick={() => setSelectedProjectId('')} className="text-xs text-slate-500">Close</button></div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <label className="text-xs space-y-1 block">Due date<input type="date" value={projectDueDate} onChange={e=>setProjectDueDate(e.target.value)} className="w-full p-2 rounded border bg-transparent" /></label>
+              <label className="text-xs space-y-1 block">Priority<select value={projectPriority} onChange={e=>setProjectPriority(e.target.value as any)} className="w-full p-2 rounded border bg-transparent"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
+              <label className="text-xs space-y-1 block">Assigned team / owner<input maxLength={120} value={projectAssignee} onChange={e=>setProjectAssignee(e.target.value)} placeholder="Delivery team" className="w-full p-2 rounded border bg-transparent" /></label>
+            </div>
+            <label className="text-xs block space-y-1">Internal notes (agency only)<textarea rows={3} maxLength={5000} value={projectInternalNotes} onChange={e=>setProjectInternalNotes(e.target.value)} className="w-full p-3 rounded border bg-transparent" /></label>
+            <div className="flex justify-end"><button onClick={saveProjectOperations} className="px-4 py-2 rounded bg-indigo-600 text-white text-xs font-semibold">Save details</button></div>
+            <div className="border-t pt-4 space-y-3"><h5 className="font-semibold text-sm">Project update</h5><textarea rows={3} maxLength={5000} value={projectUpdateMessage} onChange={e=>setProjectUpdateMessage(e.target.value)} placeholder="Progress update or internal note..." className="w-full p-3 rounded border bg-transparent text-xs" /><div className="flex justify-between gap-2"><select value={projectUpdateVisibility} onChange={e=>setProjectUpdateVisibility(e.target.value as any)} className="p-2 rounded border bg-transparent text-xs"><option value="client">Visible to client</option><option value="internal">Internal only</option></select><button disabled={projectUpdateMessage.trim().length<2} onClick={postProjectUpdate} className="px-4 py-2 rounded bg-indigo-600 text-white text-xs disabled:opacity-50">Post update</button></div></div>
+            {projectOperationsMessage && <p role="status" className="p-3 rounded bg-slate-100 dark:bg-slate-800 text-xs">{projectOperationsMessage}</p>}
+            <div className="space-y-2"><h5 className="font-semibold text-sm">Project history</h5>{projectUpdates.map(u=><div key={u.id} className="p-3 rounded border text-xs"><div className="flex justify-between text-[10px] text-slate-500"><span>{u.visibility === 'client' ? 'Client visible' : 'Internal only'}</span><span>{new Date(u.created_at).toLocaleString()}</span></div><p className="mt-2 whitespace-pre-wrap">{u.message}</p></div>)}{projectUpdates.length===0&&<p className="text-xs text-slate-500">No updates recorded.</p>}</div>
+          </section>; })()}
         </div>
       )}
 
