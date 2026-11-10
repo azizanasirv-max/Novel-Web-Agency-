@@ -116,10 +116,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
           <Lock className="w-6 h-6" />
         </div>
         <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-          Passwordless Magic Link Sign In
+          Sign in to Novel Web Agency
         </h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          NexusWeb enforces secure, passwordless authentication. Enter your email address to receive an expiring single-use access link.
+          Novel Web Agency uses secure, passwordless sign-in. Enter your email address to receive an expiring single-use access link.
         </p>
       </div>
 
@@ -180,7 +180,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
               <RefreshCw className="w-4 h-4 animate-spin" />
             ) : (
               <>
-                Send Magic Link <ArrowRight className="w-4 h-4" />
+                Request sign-in link <ArrowRight className="w-4 h-4" />
               </>
             )}
           </button>
