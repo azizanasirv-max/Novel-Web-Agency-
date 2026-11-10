@@ -198,10 +198,10 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
           <ShieldCheck className="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" />
           <div className="text-xs">
             <span className="font-semibold text-slate-900 dark:text-white block sm:inline">
-              Multi-Tenant Boundary Active:
+              Secure client workspace:
             </span>{' '}
             <span className="text-slate-600 dark:text-slate-300">
-              Authenticated as <strong className="text-indigo-600 dark:text-indigo-400">{user.email}</strong>. Data is strictly isolated to tenant <code className="font-mono">{user.client_id || 'ADMIN'}</code>.
+              Authenticated as <strong className="text-indigo-600 dark:text-indigo-400">{user.email}</strong>. Your workspace is private to your organization.
             </span>
           </div>
         </div>
@@ -263,13 +263,13 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
             <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
               <div className="text-xs text-slate-500 font-medium">Active Websites</div>
               <div className="text-2xl font-bold font-mono text-indigo-600 dark:text-indigo-400">{websites.length}</div>
-              <div className="text-xs text-slate-400">Deployed on NexusWeb Edge</div>
+              <div className="text-xs text-slate-400">Website delivery managed by Novel Web Agency</div>
             </div>
 
             <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-2">
               <div className="text-xs text-slate-500 font-medium">Active Maintenance Plan</div>
-              <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400">$0/mo</div>
-              <div className="text-xs text-slate-400">No active maintenance plan</div>
+              <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400">{payments.filter(p => p.payment_type === 'maintenance_subscription' && p.status === 'succeeded').length > 0 ? `${(payments.filter(p => p.payment_type === 'maintenance_subscription' && p.status === 'succeeded').reduce((sum, p) => sum + p.amount_cents, 0) / 100).toFixed(2)}` : 'Not set'}</div>
+              <div className="text-xs text-slate-400">{payments.some(p => p.payment_type === 'maintenance_subscription' && p.status === 'succeeded') ? 'Recorded successful maintenance payments' : 'No active maintenance payment recorded'}</div>
             </div>
           </div>
 
