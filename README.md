@@ -1,22 +1,26 @@
 # Novel Web Agency
 
-A website-agency operations platform with three connected interfaces:
+A focused website-agency platform with three connected interfaces:
 
-1. **Public website** — agency services and client sign-in entry point.
-2. **Admin dashboard** — manage prospects, clients, websites, projects, payments, requests, handovers and audit events.
-3. **Client portal** — each authenticated client sees only their own organization, websites, projects, payment records, requests and handover information.
+1. **Public website** — explain the agency's website services and provide client sign-in.
+2. **Admin dashboard** — manage prospects, clients, services, website projects, payments, preview links and client website-change requests.
+3. **Client portal** — see website progress, open a preview, approve it, review assigned services and submit website changes.
 
-## Stack
+## Client delivery workflow
 
-- React, TypeScript, Vite and Tailwind CSS
-- Hono API on Cloudflare Workers
-- Cloudflare D1 for production relational data
-- Single-use magic-link authentication with HTTP-only session cookies
-- Manual client invitation delivery: admins generate a secure link and prepare a Gmail message
+1. Create a client and prepare a secure invitation.
+2. Record the agreed website service and payment.
+3. Create the website and delivery project.
+4. Share a preview link from the admin dashboard.
+5. The client reviews and approves the preview or submits a website change request.
+6. Update the existing project status through delivery and completion.
+7. Keep ongoing maintenance as an assigned service. There is no separate maintenance or ownership-handover module.
 
-R2 is not required by the current application and is not configured.
+Payment entries are records only; the platform does not currently charge cards or process subscriptions. Preview URLs are supplied by the agency; website building, hosting, domain registration and DNS configuration are not automated by this platform.
 
-## Local development
+## Stack and development
+
+React, TypeScript, Vite, Hono, Cloudflare Workers and D1.
 
 ```bash
 bun install
@@ -26,42 +30,10 @@ bun run build
 bun run dev
 ```
 
-Local development and tests use the isolated SQLite adapter. Production requests use the Cloudflare D1 binding only.
+## Deployment
 
-## Production deployment
+Pushes to `main` run GitHub Actions verification and Cloudflare deployment. Required GitHub Actions secrets: `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The Worker requires `RATE_LIMIT_SECRET`; automatic email delivery is optional.
 
-The GitHub Actions workflow `.github/workflows/stage2-ci.yml` runs TypeScript checks, tests and a production build. On pushes to `main`, it then builds the deploy artifact, applies pending D1 migrations, and deploys the Worker and static assets.
+## Security
 
-Required GitHub repository Actions secrets:
-
-- `CLOUDFLARE_API_TOKEN`
-- `CLOUDFLARE_ACCOUNT_ID`
-
-The Worker also requires the Cloudflare runtime secrets `RATE_LIMIT_SECRET` and (only if automatic transactional email is enabled) `RESEND_API_KEY`. Set `EMAIL_FROM` to a sender address permitted by the email provider.
-
-## Client invitation workflow
-
-1. An admin creates a client record in the Admin Dashboard.
-2. The admin selects **Prepare invitation** for that client.
-3. The API issues a cryptographically random, single-use token; only its SHA-256 hash is stored.
-4. The invitation is valid for 12 hours. Issuing a replacement invalidates previous unused links for that email.
-5. The admin copies a formatted email or opens a pre-addressed Gmail draft and sends it manually.
-6. The client opens the sign-in link and is routed to the Client Portal.
-
-The invitation URL is a bearer credential. Share it only with its intended recipient. Session lifetime remains 7 days.
-
-## Data and security boundaries
-
-- Public admin registration is not provided.
-- Admin API routes require an authenticated admin session.
-- Client API access derives tenant identity from the authenticated server-side session, not caller-supplied role headers.
-- Client website, domain, request, payment, project and handover queries are scoped to the authenticated client's tenant.
-- Magic-link tokens and session tokens are stored as hashes.
-- The Whop webhook remains deliberately disabled until signature verification is implemented.
-- The current product records payment data; it does not process payments.
-
-## Operational limitations
-
-- Client website hosting, domain purchases, domain DNS changes, code export delivery and payment-provider processing are not automated by this platform yet.
-- A recorded website/domain/handover entry is an operational record, not proof that DNS is configured or ownership has transferred.
-- Automatic email sending requires a supported sender configuration. Manual invitations do not require Resend.
+Admin routes require an administrator session. Client API access is tenant-scoped using the authenticated session. Preview approval verifies website ownership. Magic-link and session tokens are stored as hashes. Internal project notes and internal-only updates are excluded from client-facing responses.
