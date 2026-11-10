@@ -133,10 +133,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       }
       const serviceRes = await fetch('/api/admin/services');
       if (serviceRes.ok) { const d = await serviceRes.json(); setServices(d.services || []); }
-      if (auditRes.ok) {
-        const d = await auditRes.json();
-        setAuditLogs(d.audit_events || []);
-      }
     } catch (err: any) {
       setError(err.message || 'Failed to load admin data.');
     } finally {
