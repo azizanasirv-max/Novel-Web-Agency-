@@ -7,7 +7,10 @@ import {
   revokeSession,
   logAuditEvent,
   maskEmail,
-  SESSION_COOKIE_NAME
+  SESSION_COOKIE_NAME,
+  generateToken,
+  hashToken,
+  MAGIC_LINK_EXPIRY_MINUTES
 } from './auth';
 import {
   sessionMiddleware,
@@ -422,35 +425,56 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   return c.json({ success: true, client, login_link_available: true }, 201);
 });
 
-// Send a one-time login link to a client. Only an admin can trigger this action.
-app.post('/api/admin/clients/:id/send-login-link', requireAdmin, async (c) => {
+// Admin-only manual invitation: create a single-use link for the admin to copy and send.
+app.post('/api/admin/clients/:id/manual-login-link', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [c.req.param('id')]);
   if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+
   const user = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [client.contact_email.toLowerCase()]);
   if (!user || user.role !== 'client' || user.client_id !== client.id) {
     return c.json({ error: 'Conflict', message: 'No correctly linked client login account exists for this tenant.' }, 409);
   }
 
-  const isProd = isProductionEnv(c);
-  const appUrl = c.env?.APP_URL || getPublicOrigin(c);
-  const result = await requestMagicLink(db, user.email, {
-    isProduction: true,
-    appUrl,
-    emailConfig: {
-      resendApiKey: c.env?.RESEND_API_KEY,
-      fromEmail: c.env?.EMAIL_FROM,
-      appUrl
-    }
+  // Invalidate previous unused links before issuing a fresh invitation.
+  await db.execute(
+    "UPDATE access_tokens SET used = 1 WHERE email = ? AND type = 'magic_link' AND used = 0",
+    [user.email.toLowerCase()]
+  );
+
+  const rawToken = generateToken();
+  const tokenHash = hashToken(rawToken);
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + MAGIC_LINK_EXPIRY_MINUTES * 60 * 1000).toISOString();
+  const tokenId = 'tok-' + crypto.randomUUID();
+
+  await db.execute(
+    'INSERT INTO access_tokens (id, email, token_hash, type, expires_at, used, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
+    [tokenId, user.email.toLowerCase(), tokenHash, 'magic_link', expiresAt, now.toISOString()]
+  );
+
+  const configuredAppUrl = c.env?.APP_URL || getPublicOrigin(c);
+  const appUrl = configuredAppUrl.replace(/\\/+$/, '');
+  const loginUrl = `${appUrl}/login#token=${rawToken}`;
+
+  await logAuditEvent(
+    db,
+    c.get('user').id,
+    client.id,
+    'CLIENT_MANUAL_LOGIN_LINK_CREATED',
+    'AUTH',
+    user.id,
+    { recipient: maskEmail(user.email), expires_at: expiresAt },
+    c.req.header('cf-connecting-ip') || null
+  );
+
+  // The raw bearer token is disclosed only to the authenticated admin, once, for manual delivery.
+  return c.json({
+    success: true,
+    login_url: loginUrl,
+    expires_at: expiresAt,
+    message: 'Login link created. Copy it and send it to the client. It expires in 12 hours and works only once.'
   });
-  await logAuditEvent(db, c.get('user').id, client.id,
-    result.deliveryStatus === 'sent' ? 'CLIENT_LOGIN_LINK_SENT' : 'CLIENT_LOGIN_LINK_DELIVERY_FAILED',
-    'AUTH', user.id, { recipient: maskEmail(user.email), deliveryStatus: result.deliveryStatus || 'failed' },
-    c.req.header('cf-connecting-ip') || null);
-  if (result.deliveryStatus !== 'sent') {
-    return c.json({ error: 'Email Delivery Not Configured', message: 'The account exists, but email delivery is not configured or the provider rejected the message. Configure Resend before sending invitations.' }, 503);
-  }
-  return c.json({ success: true, message: 'A secure, single-use login link was sent to the client email address.' });
 });
 
 /**
