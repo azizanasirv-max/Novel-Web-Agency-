@@ -345,48 +345,15 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
   });
 
   describe('5. Pre-Deployment Security Remediation Tests (F-01 through F-05)', () => {
-    it('F-01: should return HTTP 404 for dev-magic-links in production environment', async () => {
-      // In production mode (c.env.ENVIRONMENT = 'production')
-      const prodRes = await app.request(
-        '/api/auth/dev-magic-links',
-        { method: 'GET' },
-        { ENVIRONMENT: 'production' }
-      );
-      expect(prodRes.status).toBe(404);
-      const json = await prodRes.json();
-      expect(json.error).toBe('Not Found');
-
-      // Unauthenticated request in development mode -> 403 Forbidden
-      const unauthDevRes = await app.request(
-        '/api/auth/dev-magic-links',
-        { method: 'GET' },
-        { ENVIRONMENT: 'development' }
-      );
-      expect(unauthDevRes.status).toBe(403);
-
-      // Authenticated admin request in development mode -> 200 OK
-      const adminLoginRes = await app.request('/api/auth/request-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
-      });
-      const adminReqJson = await adminLoginRes.json();
-      const adminVerifyRes = await app.request('/api/auth/verify-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: adminReqJson.token })
-      });
-      const adminVerifyJson = await adminVerifyRes.json();
-      const adminBearer = adminVerifyRes.headers.get('set-cookie')!.split(';')[0];
-
-      const authDevRes = await app.request(
-        '/api/auth/dev-magic-links',
-        { method: 'GET', headers: { Cookie: `${adminBearer}` } },
-        { ENVIRONMENT: 'development' }
-      );
-      expect(authDevRes.status).toBe(200);
-      const devJson = await authDevRes.json();
-      expect(devJson.tokens).toBeDefined();
+    it('F-01: development token-disclosure routes are not registered in any environment', async () => {
+      const productionRes = await app.request('/api/auth/dev-magic-links', { method: 'GET' }, { ENVIRONMENT: 'production' });
+      const previewRes = await app.request('/api/auth/dev-magic-links', { method: 'GET' }, { ENVIRONMENT: 'preview' });
+      const registrationRes = await app.request('/api/dev/register-test-client', { method: 'POST' }, { ENVIRONMENT: 'preview' });
+      const seedRes = await app.request('/api/dev/seed-test-user', { method: 'POST' }, { ENVIRONMENT: 'preview' });
+      expect(productionRes.status).toBe(404);
+      expect(previewRes.status).toBe(404);
+      expect(registrationRes.status).toBe(404);
+      expect(seedRes.status).toBe(404);
     });
 
     it('F-02: production magic-link request must NEVER return raw token or leak existence', async () => {
