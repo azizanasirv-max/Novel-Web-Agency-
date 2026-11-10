@@ -28,7 +28,7 @@ export const Header: React.FC<HeaderProps> = ({
             N
           </div>
           <span className="text-xl font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0">
-            NexusWeb <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 ml-1">Agency</span>
+            Novel Web <span className="text-xs font-semibold uppercase tracking-wider text-indigo-600 dark:text-indigo-400 ml-1">Agency</span>
           </span>
         </div>
 
@@ -40,7 +40,7 @@ export const Header: React.FC<HeaderProps> = ({
               currentPath === '/' ? 'text-indigo-600 dark:text-indigo-400 font-semibold' : ''
             }`}
           >
-            Agency Public
+            Home
           </button>
           
           {(!user || user.role === 'admin') && (
@@ -75,7 +75,7 @@ export const Header: React.FC<HeaderProps> = ({
             }`}
           >
             <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-            Auth & Magic Links
+            Client & Admin Sign In
           </button>
           )}
         </nav>
