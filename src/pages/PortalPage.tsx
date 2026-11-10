@@ -23,7 +23,7 @@ interface PortalPageProps {
 }
 
 export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'services' | 'websites' | 'requests' | 'billing' | 'handover'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'services' | 'websites' | 'requests' | 'billing'>('dashboard');
 
   const [clientInfo, setClientInfo] = useState<Client | null>(null);
   const [websites, setWebsites] = useState<Website[]>([]);
@@ -32,7 +32,6 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
   const [projectUpdates, setProjectUpdates] = useState<(ProjectUpdate & { project_name?: string })[]>([]);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<ClientRequest[]>([]);
-  const [handovers, setHandovers] = useState<WebsiteHandover[]>([]);
   const [clientServices, setClientServices] = useState<ClientService[]>([]);
 
   const [loading, setLoading] = useState(true);
@@ -52,14 +51,13 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
     setLoading(true);
     setError(null);
     try {
-      const [clientRes, webRes, domRes, projRes, payRes, reqRes, handRes, servicesRes, updatesRes] = await Promise.all([
+      const [clientRes, webRes, domRes, projRes, payRes, reqRes, servicesRes, updatesRes] = await Promise.all([
         fetch('/api/portal/my-client'),
         fetch('/api/portal/websites'),
         fetch('/api/portal/domains'),
         fetch('/api/portal/projects'),
         fetch('/api/portal/payments'),
         fetch('/api/portal/client-requests'),
-        fetch('/api/portal/website-handovers'),
         fetch('/api/portal/my-services'),
         fetch('/api/portal/project-updates')
       ]);
@@ -93,10 +91,6 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
       }
       if (servicesRes.ok) { const d = await servicesRes.json(); setClientServices(d.client_services || []); }
       if (updatesRes.ok) { const d = await updatesRes.json(); setProjectUpdates(d.updates || []); }
-      if (handRes.ok) {
-        const d = await handRes.json();
-        setHandovers(d.handovers || []);
-      }
     } catch (err: any) {
       setError(err.message || 'Error loading client portal.');
     } finally {
@@ -161,16 +155,9 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
     }
   };
 
-  const handleRequestExport = async (websiteId: string) => {
-    try {
-      const res = await fetch(`/api/portal/websites/${websiteId}/export-request`, { method: 'POST' });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Export request failed');
-      alert(data.message);
-      await fetchPortalData();
-    } catch (err: any) {
-      alert(err.message);
-    }
+  const handleApprovePreview = async (websiteId: string) => {
+    try { const res = await fetch('/api/portal/websites/' + websiteId + '/approve', {method:'POST'}); const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Approval could not be saved.'); await fetchPortalData(); }
+    catch (err: any) { alert(err.message); }
   };
 
   if (!user) {
@@ -234,9 +221,8 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
           { id: 'dashboard', label: 'Overview & Organization', icon: Building },
           { id: 'services', label: `My Services (${clientServices.length})`, icon: Briefcase },
           { id: 'websites', label: `My Websites (${websites.length})`, icon: Globe },
-          { id: 'requests', label: `Change Requests (${requests.length})`, icon: Send },
+          { id: 'requests', label: `Website Changes (${requests.length})`, icon: Send },
           { id: 'billing', label: `Billing & Subscriptions (${payments.length})`, icon: DollarSign },
-          { id: 'handover', label: 'Website Ownership & Handovers', icon: ShieldCheck }
         ].map(tab => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -356,13 +342,9 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
                     )}
                   </div>
 
-                  <div className="pt-2 flex justify-end">
-                    <button
-                      onClick={() => handleRequestExport(web.id)}
-                      className="px-3 py-1.5 text-xs font-semibold rounded border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
-                    >
-                      Request Ownership Transfer / Code Export
-                    </button>
+                  <div className="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+                    {web.preview_url ? <div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-xs font-semibold">Website preview</p><p className="text-[11px] text-slate-500">Review the latest version before delivery.</p></div><a href={web.preview_url} target="_blank" rel="noopener noreferrer" className="text-xs font-semibold text-indigo-600 underline">Open preview</a></div> : <p className="text-xs text-slate-500">A website preview will appear here when it is ready.</p>}
+                    <div className="flex flex-wrap items-center justify-between gap-3"><span className="text-xs text-slate-500">Review status: <strong className="capitalize">{(web.approval_status || 'not_ready').replace('_',' ')}</strong></span>{web.approval_status === 'review' && <button onClick={() => handleApprovePreview(web.id)} className="px-3 py-2 rounded-lg bg-emerald-600 text-white text-xs font-semibold">Approve website</button>}</div>
                   </div>
                 </div>
               );
@@ -469,29 +451,6 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
                 ))}
               </tbody>
             </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: HANDOVER */}
-      {activeTab === 'handover' && (
-        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Website Ownership & Domain Handovers</h3>
-          <div className="space-y-4">
-            {handovers.length === 0 ? (
-              <div className="text-xs text-slate-400 italic">No handover records initialized yet.</div>
-            ) : (
-              handovers.map(h => (
-                <div key={h.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-2 text-xs">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-900 dark:text-white font-mono">{h.domain_ownership_info}</span>
-                    <span className="px-2.5 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 uppercase">
-                      {h.handover_status}
-                    </span>
-                  </div>
-                </div>
-              ))
-            )}
           </div>
         </div>
       )}
