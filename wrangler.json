@@ -24,7 +24,7 @@
     }
   ],
   "vars": {
-    "ENVIRONMENT": "preview",
+    "ENVIRONMENT": "production",
     "APP_NAME": "NexusWeb Agency Platform"
   },
   "triggers": {
