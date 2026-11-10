@@ -1,7 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import { Mail, ArrowRight, CheckCircle2, AlertCircle, RefreshCw, KeyRound, Lock } from 'lucide-react';
-import { DevMagicLinkDrawer } from '../components/DevMagicLinkDrawer';
-import { PreviewDiagnosticsPanel } from '../components/PreviewDiagnosticsPanel';
 
 interface LoginPageProps {
   navigate: (path: string) => void;
@@ -12,7 +10,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
   const [email, setEmail] = useState('');
   const [loading, setLoading] = useState(false);
   const [magicLinkSentMessage, setMagicLinkSentMessage] = useState<string | null>(null);
-  const [manualToken, setManualToken] = useState('');
   const [error, setError] = useState<string | null>(null);
 
   // Check URL query parameters for ?token=... auto-verification
@@ -59,7 +56,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
       }
 
       setMagicLinkSentMessage(
-        data.message || 'Magic link generated! Check your email or use the Dev Sandbox below.'
+        data.message || 'Check your email for a secure sign-in link.'
       );
     } catch (err: any) {
       setError(err.message || 'Error generating magic link');
@@ -189,44 +186,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
           </button>
         </form>
 
-        <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-3">
-          <div className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">
-            Have a Raw Magic Token?
-          </div>
-          <div className="flex gap-2">
-            <input
-              type="text"
-              value={manualToken}
-              onChange={(e) => setManualToken(e.target.value)}
-              placeholder="Paste token here..."
-              className="flex-1 px-3 py-1.5 text-xs rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-950 text-slate-900 dark:text-white font-mono"
-            />
-            <button
-              onClick={() => manualToken && handleVerifyToken(manualToken)}
-              disabled={loading || !manualToken}
-              className="px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors"
-            >
-              Verify Token
-            </button>
-          </div>
-        </div>
-      </div>
 
-      {/* Preview Diagnostics & Live Email Testing Panel */}
-      <div className="max-w-2xl mx-auto space-y-4">
-        <PreviewDiagnosticsPanel
-          onSelectEmail={(selected) => {
-            setEmail(selected);
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-          onRequestMagicLink={handleRequestMagicLink}
-        />
 
-        <DevMagicLinkDrawer
-          onSelectToken={(tok) => handleVerifyToken(tok)}
-          onRequestLink={handleRequestMagicLink}
-        />
-      </div>
 
     </div>
   );
