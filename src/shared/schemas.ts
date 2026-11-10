@@ -1,11 +1,5 @@
 import { z } from 'zod';
 
-export const RequestMagicLinkSchema = z.object({
-  email: z.string().email('Please enter a valid email address'),
-});
-
-export type RequestMagicLinkInput = z.infer<typeof RequestMagicLinkSchema>;
-
 export const VerifyMagicLinkSchema = z.object({
   token: z.string().min(8, 'Invalid authentication token'),
 });
