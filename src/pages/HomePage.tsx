@@ -1,5 +1,5 @@
 import React from 'react';
-import { ArrowRight, CheckCircle2, Globe2, LayoutDashboard, ShieldCheck, Sparkles, Workflow } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Globe2, ShieldCheck, Sparkles, Workflow } from 'lucide-react';
 
 interface HomePageProps {
   navigate: (path: string) => void;
@@ -24,7 +24,7 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
             </div>
             <div className="flex flex-wrap gap-3">
               <button onClick={() => navigate('/login')} className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:bg-indigo-400">Client sign in <ArrowRight className="h-4 w-4" /></button>
-              <a href="mailto:hello@novelwebagency.com" className="rounded-xl border border-white/20 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10">Discuss a website</a>
+              <a href="#services" className="rounded-xl border border-white/20 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10">Explore services</a>
             </div>
             <div className="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-xs text-slate-400">
               <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> Clear project communication</span>
@@ -55,7 +55,7 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
         </div>
       </section>
 
-      <section className="mx-auto max-w-7xl px-5 py-20 sm:px-8">
+      <section id="services" className="mx-auto max-w-7xl px-5 py-20 sm:px-8">
         <div className="mx-auto max-w-2xl text-center"><p className="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-600">How we help</p><h2 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Everything stays clear, from first brief to launch.</h2><p className="mt-4 text-sm leading-7 text-slate-600 dark:text-slate-400">A practical website service with a straightforward place to follow progress and communicate with the agency.</p></div>
         <div className="mt-12 grid gap-5 md:grid-cols-3">
           {[{icon:Globe2,title:'Professional websites',body:'A clear, mobile-friendly website that explains your services and makes it easy for customers to contact you.'},{icon:Workflow,title:'Managed delivery',body:'Project milestones, website information and next steps are organized in one place.'},{icon:ShieldCheck,title:'Ongoing support',body:'Submit updates, review responses and keep important project communication together.'}].map((item) => {
@@ -71,7 +71,6 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
           <button onClick={() => navigate(dashboardPath)} className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50">{user ? 'Open my workspace' : 'Client sign in'} <ArrowRight className="h-4 w-4" /></button>
         </div>
       </section>
-      <div className="sr-only"><LayoutDashboard /></div>
     </div>
   );
 };
