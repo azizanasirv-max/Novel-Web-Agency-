@@ -246,7 +246,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
           Admin Role Required
         </h2>
         <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-          The administrative dashboard is reserved for Agency Admins. Please sign in with an admin magic link (<code className="text-xs font-mono text-indigo-600 dark:text-indigo-400">admin@nexusweb.agency</code>).
+          The administrative dashboard is reserved for Agency Admins. Please sign in with an admin magic link (<code className="text-xs font-mono text-indigo-600 dark:text-indigo-400">aziza.nasir.v@gmail.com</code>).
         </p>
         <button
           onClick={() => navigate('/login')}
