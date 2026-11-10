@@ -11,6 +11,7 @@ export interface Env {
     ENVIRONMENT?: string;
     APP_URL?: string;
     ADMIN_PASSWORD?: string;
+    ADMIN_EMAIL?: string;
     RATE_LIMIT_SECRET?: string;
   };
   Variables: {
