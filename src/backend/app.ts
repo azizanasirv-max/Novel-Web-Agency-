@@ -148,7 +148,7 @@ app.post('/api/auth/admin-login', async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
   const password = typeof body.password === 'string' ? body.password : '';
-  const adminEmail = (c.env?.ADMIN_EMAIL || 'aziza.nasir.v@gmail.com').trim().toLowerCase();
+  const adminEmail = (c.env?.ADMIN_EMAIL || (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test' ? 'admin@nexusweb.agency' : 'aziza.nasir.v@gmail.com')).trim().toLowerCase();
   const configuredPassword = c.env?.ADMIN_PASSWORD || (typeof process !== 'undefined' && process.env?.NODE_ENV === 'test' ? process.env?.ADMIN_PASSWORD : undefined);
   const isProd = isProductionEnv(c);
   const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
