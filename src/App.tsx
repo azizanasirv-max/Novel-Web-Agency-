@@ -23,6 +23,16 @@ export default function App() {
 
   // Fetch initial session profile and enforce role-based navigation
   const checkSession = async () => {
+    // Do not restore an existing admin session while a one-time invitation
+    // is being redeemed. The invitation must establish the new client session.
+    const pendingQuery = new URLSearchParams(window.location.search);
+    const pendingHash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    if (pendingQuery.get('token') || pendingHash.get('token')) {
+      setUser(null);
+      setLoadingSession(false);
+      return;
+    }
+
     setLoadingSession(true);
     try {
       const res = await fetch('/api/auth/session');
