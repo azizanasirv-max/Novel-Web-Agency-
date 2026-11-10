@@ -25,7 +25,8 @@
   ],
   "vars": {
     "ENVIRONMENT": "production",
-    "APP_NAME": "NexusWeb Agency Platform"
+    "APP_NAME": "NexusWeb Agency Platform",
+    "APP_URL": "https://novel-web-agency.aziza-naser-et.workers.dev"
   },
   "triggers": {
     "crons": [
