@@ -738,10 +738,16 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
   const activeProjects = projects.filter(pr => pr.status !== 'completed').length;
   const publishedWebsites = websites.filter(w => w.status === 'active').length;
 
-  // Monthly Recurring Revenue (MRR) from succeeded maintenance subscriptions (amount in cents / 100)
-  const mrrCents = payments
+  // Estimated MRR: use the latest successful maintenance payment per client.
+  // This is an estimate until a payment provider supplies authoritative active/canceled subscription state.
+  const latestMaintenanceByClient = new Map<string, Payment>();
+  for (const payment of payments
     .filter(p => p.payment_type === 'maintenance_subscription')
-    .reduce((sum, p) => sum + p.amount_cents, 0);
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))) {
+    latestMaintenanceByClient.set(payment.client_id, payment);
+  }
+  const mrrCents = Array.from(latestMaintenanceByClient.values())
+    .reduce((sum, payment) => sum + payment.amount_cents, 0);
 
   const recentActivity = await db.query<AuditEvent>('SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 10');
 
