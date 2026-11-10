@@ -47,6 +47,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [newEmail, setNewEmail] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newNotes, setNewNotes] = useState('');
+  // Client onboarding form
+  const [clientName, setClientName] = useState('');
+  const [clientCompany, setClientCompany] = useState('');
+  const [clientEmail, setClientEmail] = useState('');
+  const [creatingClient, setCreatingClient] = useState(false);
+  const [clientActionMessage, setClientActionMessage] = useState<string | null>(null);
+
 
   // New Project Modal
   const [showAddProject, setShowAddProject] = useState(false);
@@ -142,6 +149,42 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       await fetchAllData();
     } catch (err: any) {
       alert(err.message);
+    }
+  };
+
+  const handleCreateClient = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingClient(true);
+    setClientActionMessage(null);
+    try {
+      const res = await fetch('/api/admin/clients', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Failed to create client');
+      setClientActionMessage(`Client account created for ${clientEmail}. You can now send their login link.`);
+      setClientName('');
+      setClientCompany('');
+      setClientEmail('');
+      await fetchAllData();
+    } catch (err: any) {
+      setClientActionMessage(err.message || 'Client creation failed.');
+    } finally {
+      setCreatingClient(false);
+    }
+  };
+
+  const handleSendClientLogin = async (clientId: string) => {
+    setClientActionMessage(null);
+    try {
+      const res = await fetch(`/api/admin/clients/${clientId}/send-login-link`, { method: 'POST' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Unable to send login link');
+      setClientActionMessage(data.message || 'Login link sent.');
+    } catch (err: any) {
+      setClientActionMessage(err.message || 'Login link could not be sent.');
     }
   };
 
@@ -438,7 +481,17 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       {/* TAB 3: CLIENTS */}
       {activeTab === 'clients' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Active Client Tenants</h3>
+          <div className="flex items-center justify-between gap-3 flex-wrap">
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Accounts & Invitations</h3>
+            <span className="text-xs text-slate-500">{clients.length} client accounts</span>
+          </div>
+          <form onSubmit={handleCreateClient} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+            <input required minLength={2} value={clientName} onChange={e => setClientName(e.target.value)} placeholder="Contact person" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+            <input required minLength={2} value={clientCompany} onChange={e => setClientCompany(e.target.value)} placeholder="Company name" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+            <input required type="email" value={clientEmail} onChange={e => setClientEmail(e.target.value)} placeholder="Client email address" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+            <button disabled={creatingClient} type="submit" className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50">{creatingClient ? 'Creating…' : 'Create Client Account'}</button>
+          </form>
+          {clientActionMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">{clientActionMessage}</div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -448,6 +501,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
                   <th className="py-3 px-3">Contact Email</th>
                   <th className="py-3 px-3">Websites</th>
                   <th className="py-3 px-3">Status</th>
+                  <th className="py-3 px-3">Login</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -461,6 +515,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
                       <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400 uppercase">
                         {c.status}
                       </span>
+                    </td>
+                    <td className="py-3 px-3">
+                      <button onClick={() => handleSendClientLogin(c.id)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Send login link</button>
                     </td>
                   </tr>
                 ))}
