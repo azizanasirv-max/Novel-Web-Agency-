@@ -46,8 +46,18 @@ export default function App() {
           setCurrentPath('/admin');
         }
 
-        // Auto-redirect authenticated users visiting /login to their designated dashboard
-        if (activeUser && window.location.pathname === '/login') {
+        // A one-time invitation takes precedence over any existing browser session.
+        // This matters when an administrator opens a client's invitation link in
+        // the same browser: do not redirect to /admin before the token is redeemed.
+        const invitationParams = new URLSearchParams(window.location.search);
+        const invitationHash = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+        const hasPendingInvitation = Boolean(
+          invitationParams.get('token') || invitationHash.get('token')
+        );
+
+        // Auto-redirect authenticated users visiting /login only when this is
+        // an ordinary login visit, not a client invitation redemption.
+        if (activeUser && window.location.pathname === '/login' && !hasPendingInvitation) {
           const target = activeUser.role === 'admin' ? '/admin' : '/portal';
           window.history.replaceState({}, '', target);
           setCurrentPath(target);
