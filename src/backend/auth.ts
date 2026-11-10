@@ -6,7 +6,7 @@ import { sendTransactionalEmail, EmailSenderConfig } from './email';
 import crypto from 'node:crypto';
 
 export const SESSION_COOKIE_NAME = 'nexus_session';
-export const MAGIC_LINK_EXPIRY_MINUTES = 15;
+export const MAGIC_LINK_EXPIRY_MINUTES = 12 * 60;
 export const SESSION_EXPIRY_DAYS = 7;
 
 /**
@@ -108,12 +108,12 @@ export async function requestMagicLink(
     const emailResult = await sendTransactionalEmail(
       {
         to: normalizedEmail,
-        subject: 'Your Novel Web Agency Admin Login Link',
-        text: `Click the link below to sign in to Novel Web Agency (valid for 15 minutes):\n\n${magicLinkUrl}\n\nIf you did not request this link, please ignore this email.`,
+        subject: 'Your Novel Web Agency Login Link',
+        text: `Click the link below to sign in to Novel Web Agency (valid for 12 hours):\n\n${magicLinkUrl}\n\nIf you did not request this link, please ignore this email.`,
         html: `
           <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
             <h2>Your Novel Web Agency Sign-In Link</h2>
-            <p>Click the button below to sign in to your Novel Web Agency account. This link expires in 15 minutes and can only be used once.</p>
+            <p>Click the button below to sign in to your Novel Web Agency account. This link expires in 12 hours and can only be used once.</p>
             <p style="margin: 24px 0;">
               <a href="${magicLinkUrl}" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
                 Sign In to Novel Web Agency
