@@ -39,7 +39,7 @@ export interface RequestMagicLinkResult {
 
 /**
  * Redacts email for safe logging without exposing full recipient PII.
- * e.g., 'admin@nexusweb.agency' -> 'a***n@nexusweb.agency'
+ * e.g., 'admin@novelagency.com' -> 'a***n@nexusweb.agency'
  */
 export function maskEmail(email: string): string {
   const parts = email.trim().toLowerCase().split('@');
@@ -108,15 +108,15 @@ export async function requestMagicLink(
     const emailResult = await sendTransactionalEmail(
       {
         to: normalizedEmail,
-        subject: 'Your NexusWeb Secure Login Link',
-        text: `Click the link below to sign in to NexusWeb (valid for 15 minutes):\n\n${magicLinkUrl}\n\nIf you did not request this link, please ignore this email.`,
+        subject: 'Your Novel Web Agency Admin Login Link',
+        text: `Click the link below to sign in to Novel Web Agency (valid for 15 minutes):\n\n${magicLinkUrl}\n\nIf you did not request this link, please ignore this email.`,
         html: `
           <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px;">
-            <h2>Your NexusWeb Sign In Link</h2>
-            <p>Click the button below to sign in to your NexusWeb account. This link expires in 15 minutes and can only be used once.</p>
+            <h2>Your Novel Web Agency Sign-In Link</h2>
+            <p>Click the button below to sign in to your Novel Web Agency account. This link expires in 15 minutes and can only be used once.</p>
             <p style="margin: 24px 0;">
               <a href="${magicLinkUrl}" style="background-color: #4f46e5; color: #ffffff; padding: 12px 24px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block;">
-                Sign In to NexusWeb
+                Sign In to Novel Web Agency
               </a>
             </p>
             <p style="color: #64748b; font-size: 13px;">Or copy and paste this URL into your browser:<br/><code>${magicLinkUrl}</code></p>
