@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Mail, ArrowRight, CheckCircle2, AlertCircle, RefreshCw, KeyRound, Lock } from 'lucide-react';
+import { Mail, ArrowRight, CheckCircle2, AlertCircle, RefreshCw, Lock } from 'lucide-react';
 
 interface LoginPageProps {
   navigate: (path: string) => void;
@@ -185,10 +185,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
             )}
           </button>
         </form>
-
-
-
-
     </div>
   );
 };
