@@ -419,10 +419,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
               </div>
             </div>
             <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
-              <div className="text-xs font-medium text-slate-500">Monthly Revenue</div>
+              <div className="text-xs font-medium text-slate-500">Estimated Monthly Recurring Revenue</div>
               <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
                 ${overview?.mrr_usd ?? 0}/mo
               </div>
+              <div className="text-[10px] text-slate-500">Based on each client's latest successful maintenance payment; cancellations are not yet synchronized from a payment provider.</div>
             </div>
           </div>
 
