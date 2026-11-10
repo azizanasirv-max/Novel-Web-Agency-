@@ -1,5 +1,5 @@
 import React from 'react';
-import { Shield, Layout, Database, Server, Lock, ArrowRight, CheckCircle2, Zap, Layers } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Globe2, LayoutDashboard, ShieldCheck, Sparkles, Workflow } from 'lucide-react';
 
 interface HomePageProps {
   navigate: (path: string) => void;
@@ -7,179 +7,71 @@ interface HomePageProps {
 }
 
 export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
+  const dashboardPath = user?.role === 'admin' ? '/admin' : user?.role === 'client' ? '/portal' : '/login';
+
   return (
-    <div className="space-y-16 pb-20">
-      
-      {/* Hero Section */}
-      <section className="pt-12 md:pt-20 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="max-w-3xl space-y-6">
-          
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-500 dark:text-slate-400">
-            <span>Cloudflare Workers</span>
-            <span aria-hidden="true">·</span>
-            <span>D1 Relational Storage</span>
-            <span aria-hidden="true">·</span>
-            <span>R2 Object Store</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-indigo-600 dark:text-indigo-400 font-semibold">Stage 1 Ready</span>
-          </div>
-
-          <h1 className="text-4xl sm:text-5xl font-bold tracking-tight text-slate-900 dark:text-white leading-tight">
-            High-Performance Web Architecture & Multi-Tenant Platform
-          </h1>
-
-          <p className="text-lg text-slate-600 dark:text-slate-300 leading-relaxed">
-            NexusWeb operates agency client websites on shared, globally distributed edge infrastructure. Engineered for strict multi-tenant data isolation, passwordless authentication, and zero-latency client portal access.
-          </p>
-
-          <div className="flex flex-wrap items-center gap-4 pt-2">
-            {user ? (
-              user.role === 'admin' ? (
-                <button
-                  onClick={() => navigate('/admin')}
-                  className="px-6 py-3 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors flex items-center gap-2 shadow-sm"
-                >
-                  <Shield className="w-4 h-4" /> Open Agency Admin Dashboard
-                </button>
-              ) : (
-                <button
-                  onClick={() => navigate('/portal')}
-                  className="px-6 py-3 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors flex items-center gap-2 shadow-sm"
-                >
-                  <Layout className="w-4 h-4" /> Open Client Portal
-                </button>
-              )
-            ) : (
-              <button
-                onClick={() => navigate('/login')}
-                className="px-6 py-3 text-sm font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors flex items-center gap-2 shadow-sm"
-              >
-                Sign In with Magic Link <ArrowRight className="w-4 h-4" />
-              </button>
-            )}
-
-            <button
-              onClick={() => navigate('/login')}
-              className="px-6 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 rounded-lg transition-colors"
-            >
-              Explore Auth & Tenant Sandbox
-            </button>
-          </div>
-        </div>
-      </section>
-
-      {/* Core Architecture Capabilities Grid */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="border-t border-slate-200 dark:border-slate-800 pt-12 space-y-8">
-          
-          <div className="space-y-2">
-            <h2 className="text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-              System Architecture & Core Foundations
-            </h2>
-            <p className="text-sm text-slate-500 dark:text-slate-400">
-              Stage 1 establishes the production backbone for multi-site hosting, security controls, and D1 database migrations.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            
-            {/* Card 1 */}
-            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-              <div className="w-10 h-10 rounded-lg bg-indigo-100 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                <Shield className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Strict Multi-Tenant Isolation
-              </h3>
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Backend server-side authorization validates tenant boundaries on every request. Client A can never access, query, or modify Client B's websites or records.
-              </p>
-              <div className="text-xs text-slate-500 dark:text-slate-500 pt-2 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> Automated Vitest Isolated
-              </div>
+    <div className="overflow-hidden">
+      <section className="relative isolate bg-slate-950 text-white">
+        <div className="absolute inset-0 -z-10 opacity-30" style={{ backgroundImage: 'radial-gradient(circle at 75% 20%, #4f46e5 0, transparent 32%), radial-gradient(circle at 15% 80%, #0f766e 0, transparent 30%)' }} />
+        <div className="mx-auto grid max-w-7xl gap-14 px-5 py-24 sm:px-8 md:grid-cols-2 md:items-center md:py-32">
+          <div className="space-y-8">
+            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-indigo-200">
+              <Sparkles className="h-3.5 w-3.5" /> Websites built for local businesses
             </div>
-
-            {/* Card 2 */}
-            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-              <div className="w-10 h-10 rounded-lg bg-indigo-100 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                <Lock className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Passwordless Email Auth
-              </h3>
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Expiring, single-use magic links with secure HTTP-only session cookies (`nexus_session`). Dev-mode email sandbox capture allows 1-click local testing.
-              </p>
-              <div className="text-xs text-slate-500 dark:text-slate-500 pt-2 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> Single-Use Token Enforcement
-              </div>
+            <div className="space-y-5">
+              <h1 className="max-w-2xl text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl">A stronger website. A more credible business.</h1>
+              <p className="max-w-xl text-base leading-8 text-slate-300 sm:text-lg">Novel Web Agency creates professional websites and provides ongoing digital support for businesses that want to earn trust and turn more visitors into customers.</p>
             </div>
-
-            {/* Card 3 */}
-            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-              <div className="w-10 h-10 rounded-lg bg-indigo-100 dark:bg-indigo-950/80 text-indigo-600 dark:text-indigo-400 flex items-center justify-center">
-                <Database className="w-5 h-5" />
-              </div>
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">
-                Cloudflare D1 & R2 Bindings
-              </h3>
-              <p className="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-                Structured SQL database schema (`migrations/0001_initial_schema.sql`) covering clients, users, websites, domains, sessions, tokens, and audit events.
-              </p>
-              <div className="text-xs text-slate-500 dark:text-slate-500 pt-2 flex items-center gap-1.5">
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500" /> Foreign Keys & Indexes
+            <div className="flex flex-wrap gap-3">
+              <button onClick={() => navigate('/login')} className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:bg-indigo-400">Client sign in <ArrowRight className="h-4 w-4" /></button>
+              <a href="mailto:hello@novelwebagency.com" className="rounded-xl border border-white/20 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10">Discuss a website</a>
+            </div>
+            <div className="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> Clear project communication</span>
+              <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> Ongoing support options</span>
+            </div>
+          </div>
+          <div className="mx-auto w-full max-w-lg">
+            <div className="rounded-3xl border border-white/10 bg-white/[0.06] p-3 shadow-2xl shadow-black/30 backdrop-blur">
+              <div className="rounded-2xl bg-white p-5 text-slate-900">
+                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+                  <div className="flex items-center gap-2"><div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white">N</div><span className="text-sm font-semibold">Your business online</span></div>
+                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">Professional presence</span>
+                </div>
+                <div className="space-y-4 py-8">
+                  <div className="h-2 w-20 rounded bg-indigo-100" />
+                  <div className="space-y-2"><div className="h-5 w-11/12 rounded bg-slate-200" /><div className="h-5 w-8/12 rounded bg-slate-200" /></div>
+                  <div className="h-3 w-full rounded bg-slate-100" /><div className="h-3 w-10/12 rounded bg-slate-100" />
+                  <div className="flex gap-3 pt-2"><div className="h-10 w-28 rounded-lg bg-indigo-600" /><div className="h-10 w-24 rounded-lg bg-slate-100" /></div>
+                </div>
+                <div className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-4 text-center">
+                  <div><Globe2 className="mx-auto h-4 w-4 text-indigo-600" /><span className="mt-1 block text-[10px] text-slate-500">Website</span></div>
+                  <div><Workflow className="mx-auto h-4 w-4 text-indigo-600" /><span className="mt-1 block text-[10px] text-slate-500">Delivery</span></div>
+                  <div><ShieldCheck className="mx-auto h-4 w-4 text-indigo-600" /><span className="mt-1 block text-[10px] text-slate-500">Support</span></div>
+                </div>
               </div>
             </div>
           </div>
         </div>
       </section>
 
-      {/* Interface Shell Overview */}
-      <section className="px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto">
-        <div className="rounded-2xl bg-slate-900 text-white p-8 md:p-10 space-y-6">
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div className="space-y-1">
-              <h3 className="text-xl font-bold">Three Modular Interface Shells</h3>
-              <p className="text-sm text-slate-400">
-                NexusWeb isolates public marketing, administrative ops, and client management.
-              </p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-            <div
-              onClick={() => navigate('/')}
-              className="p-4 rounded-xl bg-slate-800 hover:bg-slate-750 border border-slate-700 cursor-pointer transition-colors space-y-2"
-            >
-              <span className="text-xs font-semibold text-indigo-400">1. Agency Public Website</span>
-              <p className="text-xs text-slate-300">
-                Marketing surface showcasing agency capabilities, case studies, and magic link auth portal.
-              </p>
-            </div>
-
-            <div
-              onClick={() => navigate('/admin')}
-              className="p-4 rounded-xl bg-slate-800 hover:bg-slate-750 border border-slate-700 cursor-pointer transition-colors space-y-2"
-            >
-              <span className="text-xs font-semibold text-emerald-400">2. Private Admin Dashboard</span>
-              <p className="text-xs text-slate-300">
-                Protected agency dashboard for managing client tenants, site fleets, domains, and audit logs.
-              </p>
-            </div>
-
-            <div
-              onClick={() => navigate('/portal')}
-              className="p-4 rounded-xl bg-slate-800 hover:bg-slate-750 border border-slate-700 cursor-pointer transition-colors space-y-2"
-            >
-              <span className="text-xs font-semibold text-blue-400">3. Passwordless Client Portal</span>
-              <p className="text-xs text-slate-300">
-                Dedicated client portal where customers manage their specific websites, assets, and custom domains.
-              </p>
-            </div>
-          </div>
+      <section className="mx-auto max-w-7xl px-5 py-20 sm:px-8">
+        <div className="mx-auto max-w-2xl text-center"><p className="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-600">How we help</p><h2 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Everything stays clear, from first brief to launch.</h2><p className="mt-4 text-sm leading-7 text-slate-600 dark:text-slate-400">A practical website service with a straightforward place to follow progress and communicate with the agency.</p></div>
+        <div className="mt-12 grid gap-5 md:grid-cols-3">
+          {[{icon:Globe2,title:'Professional websites',body:'A clear, mobile-friendly website that explains your services and makes it easy for customers to contact you.'},{icon:Workflow,title:'Managed delivery',body:'Project milestones, website information and next steps are organized in one place.'},{icon:ShieldCheck,title:'Ongoing support',body:'Submit updates, review responses and keep important project communication together.'}].map((item) => {
+            const Icon = item.icon;
+            return <article key={item.title} className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm dark:border-slate-800 dark:bg-slate-900"><div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300"><Icon className="h-5 w-5" /></div><h3 className="mt-5 text-lg font-semibold text-slate-900 dark:text-white">{item.title}</h3><p className="mt-2 text-sm leading-7 text-slate-600 dark:text-slate-400">{item.body}</p></article>;
+          })}
         </div>
       </section>
 
+      <section className="mx-auto max-w-7xl px-5 pb-20 sm:px-8">
+        <div className="flex flex-col items-start justify-between gap-6 rounded-3xl bg-indigo-600 p-8 text-white md:flex-row md:items-center md:p-12">
+          <div><h2 className="text-2xl font-semibold">Already working with Novel Web Agency?</h2><p className="mt-2 max-w-xl text-sm leading-6 text-indigo-100">Open your private workspace to review your website, follow project progress and send a request to the agency.</p></div>
+          <button onClick={() => navigate(dashboardPath)} className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50">{user ? 'Open my workspace' : 'Client sign in'} <ArrowRight className="h-4 w-4" /></button>
+        </div>
+      </section>
+      <div className="sr-only"><LayoutDashboard /></div>
     </div>
   );
 };
