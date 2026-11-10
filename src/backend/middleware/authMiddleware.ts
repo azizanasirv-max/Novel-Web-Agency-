@@ -10,8 +10,7 @@ export interface Env {
     STORAGE?: any;
     ENVIRONMENT?: string;
     APP_URL?: string;
-    RESEND_API_KEY?: string;
-    EMAIL_FROM?: string;
+    ADMIN_PASSWORD?: string;
     RATE_LIMIT_SECRET?: string;
   };
   Variables: {
