@@ -9,7 +9,9 @@ import {
   SESSION_COOKIE_NAME,
   generateToken,
   hashToken,
-  MAGIC_LINK_EXPIRY_MINUTES
+  MAGIC_LINK_EXPIRY_MINUTES,
+  hashAdminPassword,
+  secureHashEquals
 } from './auth';
 import {
   sessionMiddleware,
@@ -156,14 +158,21 @@ app.post('/api/auth/admin-setup', async (c) => {
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return c.json({ error: 'Validation Error', message: 'Enter a valid email address.' }, 400);
   const now = new Date().toISOString();
   const claim = await db.queryFirst<{ id: number }>(
-    "UPDATE admin_setup_tokens SET used_at = ? WHERE id = 1 AND token_hash = ? AND used_at IS NULL AND expires_at > ? AND NOT EXISTS (SELECT 1 FROM users WHERE role = 'admin') RETURNING id",
+    "UPDATE admin_setup_tokens SET used_at = ? WHERE id = 1 AND token_hash = ? AND used_at IS NULL AND expires_at > ? AND NOT EXISTS (SELECT 1 FROM admin_credentials) RETURNING id",
     [now, hashToken(body.token), now]
   );
   if (!claim) return c.json({ error: 'Invalid or Expired Setup Link', message: 'This private setup link is invalid, expired, or already used.' }, 400);
+  const existingAdmin = await db.queryFirst<User>("SELECT * FROM users WHERE role = 'admin' AND LOWER(email) = ?", [email]);
+  const anyAdmin = await db.queryFirst<User>("SELECT * FROM users WHERE role = 'admin' LIMIT 1");
+  if (anyAdmin && !existingAdmin) return c.json({ error: 'Setup Not Available', message: 'An administrator account already exists. Contact the account owner.' }, 409);
   const credentials = await hashAdminPassword(body.password);
-  const userId = 'user-admin-' + crypto.randomUUID();
-  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : 'Agency Administrator';
-  await db.execute('INSERT INTO users (id,email,name,role,client_id,created_at,updated_at) VALUES (?,?,?,\'admin\',NULL,?,?)', [userId,email,name,now,now]);
+  const userId = existingAdmin?.id || 'user-admin-' + crypto.randomUUID();
+  const name = typeof body.name === 'string' && body.name.trim() ? body.name.trim() : (existingAdmin?.name || 'Agency Administrator');
+  if (existingAdmin) {
+    await db.execute('UPDATE users SET name = ?, updated_at = ? WHERE id = ? AND role = \'admin\'', [name, now, userId]);
+  } else {
+    await db.execute('INSERT INTO users (id,email,name,role,client_id,created_at,updated_at) VALUES (?,?,?,\'admin\',NULL,?,?)', [userId,email,name,now,now]);
+  }
   await db.execute('INSERT INTO admin_credentials (user_id,password_hash,password_salt,iterations,created_at,updated_at) VALUES (?,?,?,?,?,?)',
     [userId,credentials.passwordHash,credentials.passwordSalt,credentials.iterations,now,now]);
   await logAuditEvent(db,userId,null,'ADMIN_INITIAL_SETUP_COMPLETED','AUTH',userId,{email:maskEmail(email)},c.req.header('cf-connecting-ip') || null);
