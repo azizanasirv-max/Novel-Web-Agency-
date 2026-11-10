@@ -299,7 +299,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(conflictRes.status).toBe(409);
     });
 
-    it('rejects client login invitation cleanly when transactional email secrets are absent', async () => {
+    it('creates a manual client login invitation without requiring transactional email secrets', async () => {
       const createRes = await app.request('/api/admin/clients', {
         method: 'POST',
         headers: { Cookie: adminToken, 'Content-Type': 'application/json' },
@@ -310,12 +310,15 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         })
       });
       const created = await createRes.json();
-      const inviteRes = await app.request(`/api/admin/clients/${created.client.id}/send-login-link`, {
+      const inviteRes = await app.request(`/api/admin/clients/${created.client.id}/manual-login-link`, {
         method: 'POST',
         headers: { Cookie: adminToken }
       });
-      expect(inviteRes.status).toBe(503);
-      expect((await inviteRes.json()).error).toBe('Email Delivery Not Configured');
+      expect(inviteRes.status).toBe(200);
+      const invitation = await inviteRes.json() as any;
+      expect(invitation.success).toBe(true);
+      expect(invitation.login_url).toContain('/login#token=');
+      expect(invitation.message).toContain('12 hours');
     });
 
     it('CLIENT ACCESS RESTRICTION: should reject client users from accessing all admin endpoints', async () => {
