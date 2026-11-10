@@ -114,7 +114,9 @@ export default function App() {
       />
 
       <main className="flex-1">
-        {currentPath === '/login' ? (
+        {loadingSession ? (
+          <div className="flex min-h-[55vh] items-center justify-center text-sm text-slate-500">Loading secure workspace…</div>
+        ) : currentPath === '/login' ? (
           <LoginPage navigate={navigate} onLoginSuccess={(u) => setUser(u)} />
         ) : currentPath === '/admin' ? (
           <AdminPage navigate={navigate} user={user} />
