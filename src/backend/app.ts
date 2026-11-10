@@ -454,7 +454,7 @@ app.post('/api/admin/clients/:id/manual-login-link', requireAdmin, async (c) => 
   );
 
   const configuredAppUrl = c.env?.APP_URL || getPublicOrigin(c);
-  const appUrl = configuredAppUrl.replace(/\\/+$/, '');
+  const appUrl = configuredAppUrl.replace(/\/+$/, '');
   const loginUrl = `${appUrl}/login#token=${rawToken}`;
 
   await logAuditEvent(
