@@ -47,6 +47,8 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      ADMIN_PASSWORD: ${{ secrets.ADMIN_PASSWORD }}
+      RATE_LIMIT_SECRET: ${{ secrets.RATE_LIMIT_SECRET }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -62,10 +64,17 @@ jobs:
       - name: Build production assets for deployment
         run: bun run build
 
-      - name: Verify Cloudflare deployment secrets
+      - name: Verify deployment and administrator secrets
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || (echo 'Missing CLOUDFLARE_API_TOKEN repository secret' && exit 1)
           test -n "$CLOUDFLARE_ACCOUNT_ID" || (echo 'Missing CLOUDFLARE_ACCOUNT_ID repository secret' && exit 1)
+          test -n "$ADMIN_PASSWORD" || (echo 'Missing ADMIN_PASSWORD repository secret' && exit 1)
+          test -n "$RATE_LIMIT_SECRET" || (echo 'Missing RATE_LIMIT_SECRET repository secret' && exit 1)
+
+      - name: Configure Worker authentication secrets
+        run: |
+          printf '%s' "$ADMIN_PASSWORD" | bunx wrangler secret put ADMIN_PASSWORD
+          printf '%s' "$RATE_LIMIT_SECRET" | bunx wrangler secret put RATE_LIMIT_SECRET
 
       - name: Apply pending D1 migrations
         run: bunx wrangler d1 migrations apply nexus_agency_db --remote
