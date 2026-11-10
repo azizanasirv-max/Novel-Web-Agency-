@@ -161,8 +161,8 @@ app.get('/api/health', async (c) => {
 app.get('/api/auth/ping', (c) => c.json({ pong: true, method: 'GET' }));
 app.post('/api/auth/ping', (c) => c.json({ pong: true, method: 'POST' }));
 
-/**
- * Phase 5: Comprehensive Diagnostic Self-Test
+// ----------------------------------------------------
+// 2. Authentication Routes
  * Tests DB, Rate Limiter, and Env state.
  */
 app.get('/api/dev/diag-test', async (c) => {
@@ -437,8 +437,8 @@ app.post('/api/auth/logout', requireAuth, async (c) => {
   return c.json({ success: true, message: 'Logged out successfully' });
 });
 
-/**
- * Dev-Only Magic Links Listing (for local testing without SMTP)
+// ----------------------------------------------------
+// 3. Admin API Routes (Protected: Admin Role Only) (for local testing without SMTP)
  * F-01: Inaccessible in production. Returns 404 in production environment.
  */
 app.get('/api/auth/dev-magic-links', async (c) => {
@@ -667,47 +667,71 @@ app.get('/api/admin/clients', requireAdmin, async (c) => {
 app.post('/api/admin/clients', requireAdmin, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const parse = CreateClientSchema.safeParse(body);
-
-  if (!parse.success) {
-    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
-  }
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
 
   const db = getDb(c.env?.DB);
-  const now = new Date().toISOString();
-  const clientId = 'client-' + crypto.randomUUID().slice(0, 8);
-  const userId = 'user-client-' + crypto.randomUUID().slice(0, 8);
-
   const { name, company, contact_email } = parse.data;
+  const email = contact_email.trim().toLowerCase();
+  const existingUser = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
+  if (existingUser && (existingUser.role !== 'client' || existingUser.client_id)) {
+    return c.json({ error: 'Conflict', message: 'This email already belongs to an existing account. A client account cannot be reassigned to another tenant.' }, 409);
+  }
 
-  // Insert Client record
+  const existingClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE LOWER(contact_email) = ?', [email]);
+  if (existingClient) return c.json({ error: 'Conflict', message: 'A client with this contact email already exists.' }, 409);
+
+  const now = new Date().toISOString();
+  const clientId = 'client-' + crypto.randomUUID();
+  const userId = existingUser?.id || 'user-client-' + crypto.randomUUID();
   await db.execute(
     'INSERT INTO clients (id, name, company, contact_email, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [clientId, name, company, contact_email.toLowerCase(), 'active', now, now]
+    [clientId, name, company, email, 'active', now, now]
   );
-
-  // Auto-create Client User record if user with this email doesn't exist
-  const existingUser = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [contact_email.toLowerCase()]);
-  if (!existingUser) {
+  if (existingUser) {
+    await db.execute('UPDATE users SET name = ?, client_id = ?, updated_at = ? WHERE id = ? AND role = ? AND client_id IS NULL',
+      [name, clientId, now, existingUser.id, 'client']);
+  } else {
     await db.execute(
       'INSERT INTO users (id, email, name, role, client_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [userId, contact_email.toLowerCase(), name, 'client', clientId, now, now]
+      [userId, email, name, 'client', clientId, now, now]
     );
   }
 
   const adminUser = c.get('user');
-  await logAuditEvent(
-    db,
-    adminUser.id,
-    clientId,
-    'CLIENT_CREATED',
-    'CLIENT',
-    clientId,
-    { company, contact_email },
-    c.req.header('x-forwarded-for') || null
-  );
+  await logAuditEvent(db, adminUser.id, clientId, 'CLIENT_CREATED', 'CLIENT', clientId, { company, contact_email: email }, c.req.header('cf-connecting-ip') || null);
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
+  return c.json({ success: true, client, login_link_available: true }, 201);
+});
 
-  const newClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
-  return c.json({ success: true, client: newClient }, 201);
+// Send a one-time login link to a client. Only an admin can trigger this action.
+app.post('/api/admin/clients/:id/send-login-link', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [c.req.param('id')]);
+  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+  const user = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [client.contact_email.toLowerCase()]);
+  if (!user || user.role !== 'client' || user.client_id !== client.id) {
+    return c.json({ error: 'Conflict', message: 'No correctly linked client login account exists for this tenant.' }, 409);
+  }
+
+  const isProd = isProductionEnv(c);
+  const appUrl = c.env?.APP_URL || getPublicOrigin(c);
+  const result = await requestMagicLink(db, user.email, {
+    isProduction: true,
+    appUrl,
+    emailConfig: {
+      resendApiKey: c.env?.RESEND_API_KEY,
+      fromEmail: c.env?.EMAIL_FROM,
+      appUrl
+    }
+  });
+  await logAuditEvent(db, c.get('user').id, client.id,
+    result.deliveryStatus === 'sent' ? 'CLIENT_LOGIN_LINK_SENT' : 'CLIENT_LOGIN_LINK_DELIVERY_FAILED',
+    'AUTH', user.id, { recipient: maskEmail(user.email), deliveryStatus: result.deliveryStatus || 'failed' },
+    c.req.header('cf-connecting-ip') || null);
+  if (result.deliveryStatus !== 'sent') {
+    return c.json({ error: 'Email Delivery Not Configured', message: 'The account exists, but email delivery is not configured or the provider rejected the message. Configure Resend before sending invitations.' }, 503);
+  }
+  return c.json({ success: true, message: 'A secure, single-use login link was sent to the client email address.' });
 });
 
 /**
@@ -1124,8 +1148,10 @@ app.post('/api/admin/prospects/:id/convert', requireAdmin, async (c) => {
       'INSERT INTO users (id, email, name, role, client_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [userId, prospect.contact_email.toLowerCase(), prospect.contact_name, 'client', clientId, now, now]
     );
+  } else if (existingUser.role !== 'client' || (existingUser.client_id && existingUser.client_id !== clientId)) {
+    return c.json({ error: 'Conflict', message: 'The prospect email is already assigned to a different account or tenant and cannot be reassigned.' }, 409);
   } else if (!existingUser.client_id) {
-    await db.execute('UPDATE users SET client_id = ? WHERE id = ?', [clientId, existingUser.id]);
+    await db.execute('UPDATE users SET client_id = ?, updated_at = ? WHERE id = ?', [clientId, now, existingUser.id]);
   }
 
   // Update prospect status
@@ -1156,7 +1182,13 @@ app.post('/api/admin/projects', requireAdmin, async (c) => {
 
   const db = getDb(c.env?.DB);
   const d = parse.data;
-  const id = 'proj-' + crypto.randomUUID().slice(0, 8);
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [d.client_id]);
+  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+  if (d.website_id) {
+    const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ? AND client_id = ?', [d.website_id, d.client_id]);
+    if (!website) return c.json({ error: 'Validation Error', message: 'Website does not belong to the selected client.' }, 400);
+  }
+  const id = 'proj-' + crypto.randomUUID();
   const now = new Date().toISOString();
 
   await db.execute(
@@ -1186,7 +1218,8 @@ app.put('/api/admin/projects/:id', requireAdmin, async (c) => {
 app.get('/api/portal/projects', requireAuth, async (c) => {
   const user = c.get('user');
   const db = getDb(c.env?.DB);
-  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (user.role !== 'client' && user.role !== 'admin') return c.json({ error: 'Forbidden' }, 403);
+  const clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
   if (!clientId) {
     return c.json({ projects: [] });
   }
@@ -1208,23 +1241,32 @@ app.get('/api/admin/payments', requireAdmin, async (c) => {
 
 app.post('/api/admin/payments', requireAdmin, async (c) => {
   const body = await c.req.json().catch(() => ({}));
+  const parse = CreatePaymentSchema.safeParse(body);
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
   const db = getDb(c.env?.DB);
-  const id = 'pay-' + crypto.randomUUID().slice(0, 8);
+  const d = parse.data;
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [d.client_id]);
+  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+  if (d.project_id) {
+    const project = await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ? AND client_id = ?', [d.project_id, d.client_id]);
+    if (!project) return c.json({ error: 'Validation Error', message: 'Project does not belong to the selected client.' }, 400);
+  }
+  const id = 'pay-' + crypto.randomUUID();
   const now = new Date().toISOString();
-
   await db.execute(
     'INSERT INTO payments (id, client_id, project_id, amount_cents, currency, payment_type, status, whop_transaction_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [id, body.client_id, body.project_id || null, body.amount_cents, body.currency || 'USD', body.payment_type || 'setup', body.status || 'succeeded', body.whop_transaction_id || null, now, now]
+    [id, d.client_id, d.project_id || null, d.amount_cents, d.currency.toUpperCase(), d.payment_type, d.status, d.whop_transaction_id || null, now, now]
   );
-
   const payment = await db.queryFirst<Payment>('SELECT * FROM payments WHERE id = ?', [id]);
+  await logAuditEvent(db, c.get('user').id, d.client_id, 'PAYMENT_RECORDED', 'PAYMENT', id, { amount_cents: d.amount_cents, currency: d.currency, payment_type: d.payment_type }, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, payment }, 201);
 });
 
 app.get('/api/portal/payments', requireAuth, async (c) => {
   const user = c.get('user');
   const db = getDb(c.env?.DB);
-  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (user.role !== 'client' && user.role !== 'admin') return c.json({ error: 'Forbidden' }, 403);
+  const clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
   if (!clientId) {
     return c.json({ payments: [] });
   }
@@ -1236,30 +1278,11 @@ app.get('/api/portal/payments', requireAuth, async (c) => {
 /**
  * Whop Webhook Listener (Payment success & subscription events)
  */
-app.post('/api/webhooks/whop', async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const db = getDb(c.env?.DB);
-  const eventType = body.action || body.type || 'payment.succeeded';
-  const data = body.data || body;
-
-  const email = data.customer_email || data.email;
-  const amountCents = data.amount_cents || data.amount || 29900;
-  const txId = data.id || data.transaction_id || 'whop_' + crypto.randomUUID().slice(0, 8);
-  const paymentType = data.payment_type || 'maintenance_subscription';
-
-  if (email) {
-    const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE LOWER(contact_email) = ?', [email.toLowerCase()]);
-    if (client) {
-      const now = new Date().toISOString();
-      const payId = 'pay-whop-' + crypto.randomUUID().slice(0, 8);
-      await db.execute(
-        'INSERT OR IGNORE INTO payments (id, client_id, amount_cents, currency, payment_type, status, whop_transaction_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [payId, client.id, amountCents, 'USD', paymentType, 'succeeded', txId, now, now]
-      );
-    }
-  }
-
-  return c.json({ received: true, event: eventType });
+app.post('/api/webhooks/whop', (c) => {
+  return c.json({
+    error: 'Webhook Disabled',
+    message: 'Payment provider webhook processing is disabled until signature verification is configured.'
+  }, 503);
 });
 
 /**
@@ -1291,7 +1314,8 @@ app.put('/api/admin/client-requests/:id', requireAdmin, async (c) => {
 app.get('/api/portal/client-requests', requireAuth, async (c) => {
   const user = c.get('user');
   const db = getDb(c.env?.DB);
-  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (user.role !== 'client' && user.role !== 'admin') return c.json({ error: 'Forbidden' }, 403);
+  const clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
   if (!clientId) {
     return c.json({ requests: [] });
   }
@@ -1302,32 +1326,26 @@ app.get('/api/portal/client-requests', requireAuth, async (c) => {
 
 app.post('/api/portal/client-requests', requireAuth, async (c) => {
   const user = c.get('user');
-  if (user.role !== 'client' && user.role !== 'admin') {
-    return c.json({ error: 'Forbidden', message: 'Unauthorized client request submission.' }, 403);
+  if (user.role !== 'client' || !user.client_id) {
+    return c.json({ error: 'Forbidden', message: 'Only a linked client account can submit a client request.' }, 403);
   }
-
   const body = await c.req.json().catch(() => ({}));
   const parse = CreateClientRequestSchema.safeParse(body);
-  if (!parse.success) {
-    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
-  }
-
-  const clientId = user.client_id;
-  if (!clientId && user.role !== 'admin') {
-    return c.json({ error: 'Forbidden', message: 'No client tenant linked.' }, 403);
-  }
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
 
   const db = getDb(c.env?.DB);
-  const id = 'req-' + crypto.randomUUID().slice(0, 8);
+  if (parse.data.website_id) {
+    const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ? AND client_id = ?', [parse.data.website_id, user.client_id]);
+    if (!website) return c.json({ error: 'Not Found', message: 'The selected website was not found in your account.' }, 404);
+  }
+  const id = 'req-' + crypto.randomUUID();
   const now = new Date().toISOString();
-  const d = parse.data;
-
   await db.execute(
     'INSERT INTO client_requests (id, client_id, website_id, title, description, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [id, clientId || body.client_id, d.website_id || null, d.title, d.description, 'submitted', now, now]
+    [id, user.client_id, parse.data.website_id || null, parse.data.title, parse.data.description, 'submitted', now, now]
   );
-
   const request = await db.queryFirst<ClientRequest>('SELECT * FROM client_requests WHERE id = ?', [id]);
+  await logAuditEvent(db, user.id, user.client_id, 'CLIENT_REQUEST_SUBMITTED', 'CLIENT_REQUEST', id, null, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, request }, 201);
 });
 
@@ -1364,7 +1382,8 @@ app.post('/api/admin/website-handovers', requireAdmin, async (c) => {
 app.get('/api/portal/website-handovers', requireAuth, async (c) => {
   const user = c.get('user');
   const db = getDb(c.env?.DB);
-  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (user.role !== 'client' && user.role !== 'admin') return c.json({ error: 'Forbidden' }, 403);
+  const clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
   if (!clientId) {
     return c.json({ handovers: [] });
   }
