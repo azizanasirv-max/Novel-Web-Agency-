@@ -236,7 +236,7 @@ app.post('/api/auth/request-magic-link', async (c) => {
  */
 app.post('/api/auth/verify-magic-link', async (c) => {
   const db = getDb(c.env?.DB);
-  const clientIp = c.req.header('x-forwarded-for') || c.req.header('cf-connecting-ip') || '127.0.0.1';
+  const clientIp = c.req.header('cf-connecting-ip') || '127.0.0.1';
   const isProd = isProductionEnv(c);
   const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
   const rateLimitOpts = { secret: rateLimitSecret, isProduction: isProd };
@@ -351,7 +351,7 @@ app.post('/api/auth/logout', requireAuth, async (c) => {
       'SESSION',
       session?.id || null,
       null,
-      c.req.header('x-forwarded-for') || null
+      c.req.header('cf-connecting-ip') || null
     );
   }
 
@@ -507,7 +507,7 @@ app.post('/api/admin/websites', requireAdmin, async (c) => {
     'WEBSITE',
     websiteId,
     { name, slug },
-    c.req.header('x-forwarded-for') || null
+    c.req.header('cf-connecting-ip') || null
   );
 
   const newWebsite = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [websiteId]);
@@ -550,7 +550,7 @@ app.get('/api/portal/my-client', requireAuth, async (c) => {
       'CLIENT_DATA',
       requestedClientId,
       { attempt: 'GET /api/portal/my-client' },
-      c.req.header('x-forwarded-for') || null
+      c.req.header('cf-connecting-ip') || null
     );
     return c.json({ error: 'Forbidden', message: 'Tenant boundary violation: Access denied.' }, 403);
   }
@@ -615,7 +615,7 @@ app.get('/api/portal/websites/:id', requireAuth, async (c) => {
       'WEBSITE',
       websiteId,
       { target_website_client_id: website.client_id },
-      c.req.header('x-forwarded-for') || null
+      c.req.header('cf-connecting-ip') || null
     );
     return c.json({ error: 'Forbidden', message: 'Access denied: You do not own this website.' }, 403);
   }
@@ -672,7 +672,7 @@ app.post('/api/portal/domains', requireAuth, async (c) => {
       'DOMAIN_CREATION',
       null,
       { supplied_client_id: client_id, actual_client_id: user.client_id },
-      c.req.header('x-forwarded-for') || null
+      c.req.header('cf-connecting-ip') || null
     );
     return c.json({ error: 'Forbidden', message: 'Tenant boundary violation: Cannot create domain for another client.' }, 403);
   }
@@ -710,7 +710,7 @@ app.post('/api/portal/domains', requireAuth, async (c) => {
     'DOMAIN',
     domainId,
     { domain_name },
-    c.req.header('x-forwarded-for') || null
+    c.req.header('cf-connecting-ip') || null
   );
 
   const newDomain = await db.queryFirst<Domain>('SELECT * FROM domains WHERE id = ?', [domainId]);
@@ -1175,7 +1175,7 @@ app.post('/api/portal/websites/:id/export-request', requireAuth, async (c) => {
     'WEBSITE',
     websiteId,
     { website_name: website.name },
-    c.req.header('x-forwarded-for') || null
+    c.req.header('cf-connecting-ip') || null
   );
 
   return c.json({ success: true, message: 'Website ownership transfer / code export requested successfully. Agency admin will review within 24 hours.' });
