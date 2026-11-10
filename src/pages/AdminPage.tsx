@@ -17,7 +17,7 @@ import {
   Trash2,
   ArrowRight
 } from 'lucide-react';
-import { AuditEvent, Prospect, Project, Payment, ClientRequest, WebsiteHandover } from '../shared/types';
+import { AuditEvent, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService } from '../shared/types';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -25,7 +25,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'websites' | 'projects' | 'payments' | 'requests' | 'handovers' | 'audit'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'handovers' | 'audit'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -36,6 +36,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [requests, setRequests] = useState<ClientRequest[]>([]);
   const [handovers, setHandovers] = useState<WebsiteHandover[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditEvent[]>([]);
+  const [services, setServices] = useState<Service[]>([]);
+  const [clientServices, setClientServices] = useState<ClientService[]>([]);
+  const [serviceClientId, setServiceClientId] = useState('');
+  const [selectedServiceId, setSelectedServiceId] = useState('');
+  const [serviceName, setServiceName] = useState('');
+  const [serviceCategory, setServiceCategory] = useState<'website' | 'maintenance' | 'design' | 'other'>('website');
+  const [servicePrice, setServicePrice] = useState('');
+  const [serviceFrequency, setServiceFrequency] = useState<'one_time' | 'monthly'>('one_time');
+  const [serviceMessage, setServiceMessage] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -120,6 +129,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
         const d = await handRes.json();
         setHandovers(d.handovers || []);
       }
+      const serviceRes = await fetch('/api/admin/services');
+      if (serviceRes.ok) { const d = await serviceRes.json(); setServices(d.services || []); }
       if (auditRes.ok) {
         const d = await auditRes.json();
         setAuditLogs(d.audit_events || []);
@@ -136,6 +147,41 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       fetchAllData();
     }
   }, [user]);
+
+
+  const fetchClientServices = async (clientId: string) => {
+    setServiceClientId(clientId); setClientServices([]);
+    if (!clientId) return;
+    try { const res = await fetch(`/api/admin/clients/${clientId}/services`); const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Unable to load assigned services.'); setClientServices(data.client_services || []); }
+    catch (err: any) { setServiceMessage(err.message || 'Unable to load assigned services.'); }
+  };
+  const handleCreateService = async (e: React.FormEvent) => {
+    e.preventDefault(); setServiceMessage(null);
+    try {
+      const res = await fetch('/api/admin/services', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: serviceName, category: serviceCategory, pricing_model: serviceFrequency, base_price_cents: Math.round(Number(servicePrice || 0) * 100), currency: 'USD', is_active: true }) });
+      const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Service creation failed.');
+      setServiceName(''); setServicePrice(''); setServiceMessage('Service added to the catalogue.'); await fetchAllData();
+    } catch (err: any) { setServiceMessage(err.message || 'Service creation failed.'); }
+  };
+  const handleAssignService = async (e: React.FormEvent) => {
+    e.preventDefault(); if (!serviceClientId || !selectedServiceId) return; setServiceMessage(null);
+    const selected = services.find(s => s.id === selectedServiceId);
+    try {
+      const res = await fetch(`/api/admin/clients/${serviceClientId}/services`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_id: selectedServiceId, agreed_price_cents: selected?.base_price_cents || 0, billing_frequency: selected?.pricing_model === 'monthly' ? 'monthly' : 'one_time' }) });
+      const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Service assignment failed.');
+      setServiceMessage('Service assigned to client.'); setSelectedServiceId(''); await fetchClientServices(serviceClientId);
+    } catch (err: any) { setServiceMessage(err.message || 'Service assignment failed.'); }
+  };
+  const updateClientServiceStatus = async (assignment: ClientService, status: ClientService['status']) => {
+    const res = await fetch(`/api/admin/client-services/${assignment.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
+    const data = await res.json(); if (!res.ok) { setServiceMessage(data.message || 'Unable to update service assignment.'); return; }
+    await fetchClientServices(serviceClientId);
+  };
+  const updateClientStatus = async (clientId: string, status: 'active' | 'suspended' | 'archived') => {
+    const res = await fetch(`/api/admin/clients/${clientId}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
+    const data = await res.json(); if (!res.ok) { setClientActionMessage(data.message || 'Unable to update client status.'); return; }
+    await fetchAllData();
+  };
 
   const handleCreateProspect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -402,6 +448,7 @@ Novel Web Agency`;
           { id: 'overview', label: 'Overview & MRR', icon: Shield },
           { id: 'prospects', label: `Prospects (${prospects.length})`, icon: Users },
           { id: 'clients', label: `Clients (${clients.length})`, icon: Users },
+          { id: 'services', label: `Services (${services.length})`, icon: Briefcase },
           { id: 'websites', label: `Websites (${websites.length})`, icon: Globe },
           { id: 'projects', label: `Projects (${projects.length})`, icon: Briefcase },
           { id: 'payments', label: `Payments (${payments.length})`, icon: DollarSign },
@@ -624,6 +671,34 @@ Novel Web Agency`;
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+
+      {/* STAGE 3: SERVICE CATALOGUE AND CLIENT ASSIGNMENTS */}
+      {activeTab === 'services' && (
+        <div className="space-y-6">
+          <section className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Service Catalogue</h3><p className="text-xs text-slate-500 mt-1">Create agency services. Default prices can be adjusted per client later.</p></div>
+            <form onSubmit={handleCreateService} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+              <input required minLength={2} value={serviceName} onChange={e => setServiceName(e.target.value)} placeholder="Service name" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs" />
+              <select value={serviceCategory} onChange={e => setServiceCategory(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="website">Website</option><option value="maintenance">Maintenance</option><option value="design">Design</option><option value="other">Other</option></select>
+              <select value={serviceFrequency} onChange={e => setServiceFrequency(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="one_time">One-time</option><option value="monthly">Monthly</option></select>
+              <input type="number" min="0" step="0.01" value={servicePrice} onChange={e => setServicePrice(e.target.value)} placeholder="Default price (USD)" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs" />
+              <button type="submit" className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Add Service</button>
+            </form>
+            <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-2">Service</th><th className="py-3 px-2">Category</th><th className="py-3 px-2">Default price</th><th className="py-3 px-2">Billing</th><th className="py-3 px-2">Status</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {services.map(s => <tr key={s.id}><td className="py-3 px-2 font-semibold">{s.name}</td><td className="py-3 px-2 capitalize">{s.category}</td><td className="py-3 px-2">{s.currency} {(s.base_price_cents / 100).toFixed(2)}</td><td className="py-3 px-2">{s.pricing_model === 'monthly' ? 'Monthly' : s.pricing_model === 'custom' ? 'Custom' : 'One-time'}</td><td className="py-3 px-2">{s.is_active ? 'Active' : 'Inactive'}</td></tr>)}
+              {services.length === 0 && <tr><td colSpan={5} className="py-5 text-center text-slate-500">No services yet. Add your first service above.</td></tr>}
+            </tbody></table></div>
+          </section>
+          <section className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+            <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Assign Services to a Client</h3><p className="text-xs text-slate-500 mt-1">Assigned services will be visible in the selected client's portal.</p></div>
+            <select value={serviceClientId} onChange={e => fetchClientServices(e.target.value)} className="w-full sm:max-w-sm px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="">Select a client</option>{clients.map(cl => <option key={cl.id} value={cl.id}>{cl.company} — {cl.name}</option>)}</select>
+            {serviceClientId && <form onSubmit={handleAssignService} className="flex flex-col sm:flex-row gap-2"><select required value={selectedServiceId} onChange={e => setSelectedServiceId(e.target.value)} className="flex-1 px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="">Choose service to assign</option>{services.filter(s => s.is_active && !clientServices.some(cs => cs.service_id === s.id)).map(s => <option key={s.id} value={s.id}>{s.name} — {s.currency} {(s.base_price_cents / 100).toFixed(2)}</option>)}</select><button disabled={!selectedServiceId} type="submit" className="px-4 py-2 rounded bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50">Assign Service</button></form>}
+            {serviceMessage && <div role="status" className="p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs">{serviceMessage}</div>}
+            {serviceClientId && <div className="space-y-2">{clientServices.map(a => <div key={a.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-xs"><div><div className="font-semibold">{a.service_name}</div><div className="text-slate-500">{a.billing_frequency} · {(a.agreed_price_cents / 100).toFixed(2)} USD · Since {a.start_date}</div></div><select value={a.status} onChange={e => updateClientServiceStatus(a, e.target.value as ClientService['status'])} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent"><option value="active">Active</option><option value="paused">Paused</option><option value="cancelled">Cancelled</option></select></div>)}{clientServices.length === 0 && <p className="text-xs text-slate-500">No services assigned to this client yet.</p>}</div>}
+          </section>
         </div>
       )}
 
