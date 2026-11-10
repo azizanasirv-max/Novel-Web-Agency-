@@ -106,33 +106,6 @@ export function isProductionEnv(c: { env?: Env['Bindings'] }): boolean {
   return false;
 }
 
-/**
- * Verifies development authorization for preview/dev diagnostic endpoints.
- * Requires an active Agency Admin session in development/preview mode.
- * Returns false in production.
- */
-export function isDevAuthorized(c: any): boolean {
-  if (isProductionEnv(c)) {
-    return false;
-  }
-  
-  // 1. Authenticated Agency Admin session (Standard Path)
-  const user = c.get('user');
-  if (user && user.role === 'admin') {
-    return true;
-  }
-
-  // 2. Server-side secret bypass (For bootstrapping initial admin in Preview/Dev)
-  // To use this, manually add the 'x-dev-secret' header in your browser/client
-  // matching the DEV_AUTH_SECRET environment variable.
-  const secret = c.req.header('x-dev-secret');
-  const expected = c.env?.DEV_AUTH_SECRET || (typeof process !== 'undefined' ? process.env?.DEV_AUTH_SECRET : undefined);
-  if (expected && secret === expected) {
-    return true;
-  }
-
-  return false;
-}
 
 // ----------------------------------------------------
 // 1. Health & Infrastructure Route
@@ -160,58 +133,6 @@ app.get('/api/health', async (c) => {
  */
 app.get('/api/auth/ping', (c) => c.json({ pong: true, method: 'GET' }));
 app.post('/api/auth/ping', (c) => c.json({ pong: true, method: 'POST' }));
-
-// ----------------------------------------------------
-// 2. Authentication Routes
- * Tests DB, Rate Limiter, and Env state.
- */
-app.get('/api/dev/diag-test', async (c) => {
-  if (isProductionEnv(c)) {
-    return c.json({ error: 'Forbidden', message: 'Diagnostic restricted to non-production.' }, 403);
-  }
-
-  const results: any = {
-    timestamp: new Date().toISOString(),
-    env: {
-      ENVIRONMENT: c.env?.ENVIRONMENT,
-      NODE_ENV: typeof process !== 'undefined' ? process.env?.NODE_ENV : 'unknown',
-      HAS_RATE_LIMIT_SECRET: Boolean(c.env?.RATE_LIMIT_SECRET),
-      HAS_RESEND_KEY: Boolean(c.env?.RESEND_API_KEY)
-    },
-    checks: {}
-  };
-
-  const db = getDb(c.env?.DB);
-  
-  // 1. DB Connectivity
-  try {
-    const dbTest = await db.queryFirst('SELECT 1 + 1 as val');
-    results.checks.database = { status: 'ok', val: dbTest?.val };
-  } catch (err: any) {
-    results.checks.database = { status: 'fail', error: err.message };
-  }
-
-  // 2. Rate Limiter (Write Test)
-  try {
-    const rlTest = await checkRateLimit(db, 'diag_test', '127.0.0.1', 100, 60000, {
-      secret: c.env?.RATE_LIMIT_SECRET,
-      isProduction: isProductionEnv(c)
-    });
-    results.checks.rate_limiter = { status: 'ok', allowed: rlTest.allowed };
-  } catch (err: any) {
-    results.checks.rate_limiter = { status: 'fail', error: err.message };
-  }
-
-  // 3. User Table Inspection
-  try {
-    const users = await db.query('SELECT role, COUNT(*) as count FROM users GROUP BY role');
-    results.checks.users = { status: 'ok', breakdown: users };
-  } catch (err: any) {
-    results.checks.users = { status: 'fail', error: err.message };
-  }
-
-  return c.json(results);
-});
 
 // ----------------------------------------------------
 // 2. Authentication Routes
