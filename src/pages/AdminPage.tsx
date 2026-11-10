@@ -659,9 +659,9 @@ Novel Web Agency`;
                     <td className="py-3 px-3 font-mono text-slate-600 dark:text-slate-400">{c.contact_email}</td>
                     <td className="py-3 px-3 font-mono">{c.website_count ?? 0}</td>
                     <td className="py-3 px-3">
-                      <span className="px-2 py-0.5 rounded text-[11px] font-medium bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-400 uppercase">
-                        {c.status}
-                      </span>
+                      <select aria-label={`Status for ${c.company}`} value={c.status} onChange={e => updateClientStatus(c.id, e.target.value as 'active' | 'suspended' | 'archived')} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-[11px] uppercase">
+                        <option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option>
+                      </select>
                     </td>
                     <td className="py-3 px-3">
                       <button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Prepare invitation</button>
