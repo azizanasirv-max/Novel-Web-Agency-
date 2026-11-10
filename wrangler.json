@@ -19,12 +19,8 @@
     {
       "binding": "DB",
       "database_name": "nexus_agency_db",
-      "migrations_dir": "migrations"
-    }
-  ],
-  "r2_buckets": [
-    {
-      "binding": "STORAGE"
+      "migrations_dir": "migrations",
+      "database_id": "0b15b2e1-ffb9-4942-8874-511960737488"
     }
   ],
   "vars": {
