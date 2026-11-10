@@ -1373,3 +1373,38 @@ app.get('/api/portal/my-services', requireAuth, async (c) => {
   );
   return c.json({ client_services: services });
 });
+
+
+// Website preview and client approval are part of the existing website record.
+app.put('/api/admin/websites/:id/preview', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const previewUrl = typeof body.preview_url === 'string' ? body.preview_url.trim() : '';
+  if (previewUrl && (!/^https?:\/\//i.test(previewUrl) || previewUrl.length > 2048)) {
+    return c.json({ error: 'Validation Error', message: 'Enter a valid http or https preview URL.' }, 400);
+  }
+  const db = getDb(c.env?.DB);
+  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
+  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  const now = new Date().toISOString();
+  await db.execute(
+    "UPDATE websites SET preview_url = ?, approval_status = ?, approved_at = NULL, updated_at = ? WHERE id = ?",
+    [previewUrl || null, previewUrl ? 'review' : 'not_ready', now, website.id]
+  );
+  await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PREVIEW_UPDATED', 'WEBSITE', website.id, { preview_url_set: Boolean(previewUrl) }, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]) });
+});
+
+app.post('/api/portal/websites/:id/approve', requireAuth, async (c) => {
+  const user = c.get('user');
+  if (user.role !== 'client' || !user.client_id) return c.json({ error: 'Forbidden' }, 403);
+  const db = getDb(c.env?.DB);
+  const website = await db.queryFirst<Website>("SELECT * FROM websites WHERE id = ? AND client_id = ?", [c.req.param('id'), user.client_id]);
+  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  if (!website.preview_url || website.approval_status !== 'review') {
+    return c.json({ error: 'Conflict', message: 'This website is not currently waiting for your approval.' }, 409);
+  }
+  const now = new Date().toISOString();
+  await db.execute("UPDATE websites SET approval_status = 'approved', approved_at = ?, updated_at = ? WHERE id = ?", [now, now, website.id]);
+  await logAuditEvent(db, user.id, user.client_id, 'WEBSITE_PREVIEW_APPROVED', 'WEBSITE', website.id, null, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]) });
+});
