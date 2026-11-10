@@ -63,6 +63,23 @@ export async function requireAuth(c: Context<Env>, next: Next) {
       401
     );
   }
+
+  // Suspended or archived client tenants must not retain portal access.
+  // Admin accounts are unaffected by client lifecycle status.
+  if (user.role === 'client') {
+    if (!user.client_id) {
+      return c.json({ error: 'Forbidden', message: 'This client account is not linked to an active organization.' }, 403);
+    }
+    const db = getDb(c.env?.DB);
+    const client = await db.queryFirst<{ status: string }>(
+      'SELECT status FROM clients WHERE id = ?',
+      [user.client_id]
+    );
+    if (!client || client.status !== 'active') {
+      return c.json({ error: 'Forbidden', message: 'Client portal access is unavailable because this organization is not active. Contact the agency administrator.' }, 403);
+    }
+  }
+
   await next();
 }
 
