@@ -1,4 +1,4 @@
-name: Stage 2 CI
+name: Novel Web Agency - Verify & Deploy
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: stage2-ci-${{ github.ref }}
+  group: novel-web-agency-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -59,10 +59,13 @@ jobs:
       - name: Install locked dependencies
         run: bun install --frozen-lockfile
 
-      - name: Deploy Worker and apply pending D1 migrations
-        if: ${{ env.CLOUDFLARE_API_TOKEN != '' && env.CLOUDFLARE_ACCOUNT_ID != '' }}
-        run: bun run deploy
+      - name: Verify Cloudflare deployment secrets
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo 'Missing CLOUDFLARE_API_TOKEN repository secret' && exit 1)
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || (echo 'Missing CLOUDFLARE_ACCOUNT_ID repository secret' && exit 1)
 
-      - name: Deployment not configured yet
-        if: ${{ env.CLOUDFLARE_API_TOKEN == '' || env.CLOUDFLARE_ACCOUNT_ID == '' }}
-        run: echo "::notice::Deployment skipped. Add CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to enable automatic deployment."
+      - name: Apply pending D1 migrations
+        run: bunx wrangler d1 migrations apply nexus_agency_db --remote
+
+      - name: Deploy production Worker and static assets
+        run: bunx wrangler deploy
