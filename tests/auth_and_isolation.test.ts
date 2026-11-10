@@ -10,6 +10,30 @@ process.env.ADMIN_PASSWORD = 'test-admin-password-strong';
 const TEST_ADMIN_PASSWORD = 'test-admin-password-strong';
 
 async function signInAdmin(email = 'admin@nexusweb.agency') {
+  return app.request('/api/auth/admin-login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: TEST_ADMIN_PASSWORD })
+  });
+}
+
+async function signInClient(email: string) {
+  const db = getLocalSqliteDb();
+  const rawToken = 'client-invite-' + crypto.randomUUID();
+  const now = new Date();
+  db.prepare('INSERT INTO access_tokens (id, email, token_hash, type, expires_at, used, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)').run(
+    'tok-test-' + crypto.randomUUID(), email.toLowerCase(), hashToken(rawToken), 'magic_link',
+    new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString(), now.toISOString()
+  );
+  return app.request('/api/auth/verify-invitation', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: rawToken })
+  });
+}
+
+process.env.ADMIN_PASSWORD = 'test-admin-password-strong';
+const TEST_ADMIN_PASSWORD = 'test-admin-password-strong';
+
+async function signInAdmin(email = 'admin@nexusweb.agency') {
   const response = await app.request('/api/auth/admin-login', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
