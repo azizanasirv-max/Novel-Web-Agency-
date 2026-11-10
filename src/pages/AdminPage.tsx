@@ -53,6 +53,16 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [clientEmail, setClientEmail] = useState('');
   const [creatingClient, setCreatingClient] = useState(false);
   const [clientActionMessage, setClientActionMessage] = useState<string | null>(null);
+  const [websiteClientId, setWebsiteClientId] = useState('');
+  const [websiteName, setWebsiteName] = useState('');
+  const [websiteSlug, setWebsiteSlug] = useState('');
+  const [websiteMessage, setWebsiteMessage] = useState<string | null>(null);
+  const [paymentClientId, setPaymentClientId] = useState('');
+  const [paymentAmount, setPaymentAmount] = useState('');
+  const [paymentType, setPaymentType] = useState<'setup' | 'maintenance_subscription'>('setup');
+  const [paymentStatus, setPaymentStatus] = useState<'pending' | 'succeeded' | 'failed'>('succeeded');
+  const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
+
 
 
   // New Project Modal
@@ -188,6 +198,50 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     }
   };
 
+  const handleCreateWebsite = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setWebsiteMessage(null);
+    try {
+      const res = await fetch('/api/admin/websites', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: websiteClientId, name: websiteName, slug: websiteSlug })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Website creation failed.');
+      setWebsiteMessage(`Website "${data.website.name}" created for the selected client.`);
+      setWebsiteName('');
+      setWebsiteSlug('');
+      await fetchAllData();
+    } catch (err: any) {
+      setWebsiteMessage(err.message || 'Website creation failed.');
+    }
+  };
+
+  const handleCreatePayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPaymentMessage(null);
+    const amount = Number(paymentAmount);
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      setPaymentMessage('Enter the amount in cents as a positive whole number.');
+      return;
+    }
+    try {
+      const res = await fetch('/api/admin/payments', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ client_id: paymentClientId, amount_cents: amount, currency: 'USD', payment_type: paymentType, status: paymentStatus })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Payment record creation failed.');
+      setPaymentMessage('Payment record saved.');
+      setPaymentAmount('');
+      await fetchAllData();
+    } catch (err: any) {
+      setPaymentMessage(err.message || 'Payment record creation failed.');
+    }
+  };
+
   const handleConvertProspect = async (id: string) => {
     try {
       const res = await fetch(`/api/admin/prospects/${id}/convert`, { method: 'POST' });
@@ -304,6 +358,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
           { id: 'overview', label: 'Overview & MRR', icon: Shield },
           { id: 'prospects', label: `Prospects (${prospects.length})`, icon: Users },
           { id: 'clients', label: `Clients (${clients.length})`, icon: Users },
+          { id: 'websites', label: `Websites (${websites.length})`, icon: Globe },
           { id: 'projects', label: `Projects (${projects.length})`, icon: Briefcase },
           { id: 'payments', label: `Payments (${payments.length})`, icon: DollarSign },
           { id: 'requests', label: `Change Requests (${requests.length})`, icon: Send },
@@ -527,6 +582,31 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
         </div>
       )}
 
+      {/* WEBSITE MANAGEMENT */}
+      {activeTab === 'websites' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Websites</h3>
+          <form onSubmit={handleCreateWebsite} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+            <select required value={websiteClientId} onChange={e => setWebsiteClientId(e.target.value)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+              <option value="">Select client</option>
+              {clients.map(client => <option key={client.id} value={client.id}>{client.company}</option>)}
+            </select>
+            <input required minLength={2} value={websiteName} onChange={e => setWebsiteName(e.target.value)} placeholder="Website name" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+            <input required minLength={2} pattern="[a-z0-9-]+" value={websiteSlug} onChange={e => setWebsiteSlug(e.target.value.toLowerCase())} placeholder="website-slug" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+            <button type="submit" disabled={clients.length === 0} className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50">Create Website</button>
+          </form>
+          {websiteMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800">{websiteMessage}</div>}
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-3">Website</th><th className="py-3 px-3">Client</th><th className="py-3 px-3">Slug</th><th className="py-3 px-3">Status</th></tr></thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {websites.map(site => <tr key={site.id}><td className="py-3 px-3 font-semibold">{site.name}</td><td className="py-3 px-3">{clients.find(client => client.id === site.client_id)?.company || site.client_id}</td><td className="py-3 px-3 font-mono">/{site.slug}</td><td className="py-3 px-3 uppercase">{site.status}</td></tr>)}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* TAB 4: PROJECTS */}
       {activeTab === 'projects' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
@@ -579,7 +659,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       {/* TAB 5: PAYMENTS */}
       {activeTab === 'payments' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Payments & Subscriptions (Whop / Stripe)</h3>
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Payments & Subscriptions</h3>
+          <form onSubmit={handleCreatePayment} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+            <select required value={paymentClientId} onChange={e => setPaymentClientId(e.target.value)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+              <option value="">Select client</option>
+              {clients.map(client => <option key={client.id} value={client.id}>{client.company}</option>)}
+            </select>
+            <input required type="number" min="1" step="1" value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} placeholder="Amount in cents (e.g. 25000)" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+            <select value={paymentType} onChange={e => setPaymentType(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="setup">Setup</option><option value="maintenance_subscription">Maintenance subscription</option></select>
+            <button type="submit" disabled={clients.length === 0} className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50">Record Payment</button>
+            <select value={paymentStatus} onChange={e => setPaymentStatus(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="succeeded">Succeeded</option><option value="pending">Pending</option><option value="failed">Failed</option></select>
+            <span className="md:col-span-3 text-[11px] text-slate-500 self-center">Amounts are entered in the smallest currency unit. USD 250.00 = 25000 cents.</span>
+          </form>
+          {paymentMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800">{paymentMessage}</div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
