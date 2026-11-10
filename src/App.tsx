@@ -63,10 +63,12 @@ export default function App() {
   };
 
   useEffect(() => {
-    // If URL contains ?token=... on initial mount, route to /login so LoginPage can verify token
+    // Magic-link credentials are normally carried in the URL fragment. Support legacy query links too.
     const params = new URLSearchParams(window.location.search);
-    if (params.get('token') && window.location.pathname !== '/login') {
-      const tokenUrl = `/login${window.location.search}`;
+    const fragmentParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    if ((params.get('token') || fragmentParams.get('token')) && window.location.pathname !== '/login') {
+      const tokenSuffix = params.get('token') ? window.location.search : window.location.hash;
+      const tokenUrl = `/login${tokenSuffix}`;
       window.history.replaceState({}, '', tokenUrl);
       setCurrentPath('/login');
     }
