@@ -25,7 +25,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'handovers' | 'audit'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'services' | 'websites' | 'projects' | 'payments' | 'requests'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -36,14 +36,12 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [projectUpdates, setProjectUpdates] = useState<ProjectUpdate[]>([]);
   const [projectDueDate, setProjectDueDate] = useState('');
   const [projectPriority, setProjectPriority] = useState<'low' | 'normal' | 'high' | 'urgent'>('normal');
-  const [projectAssignee, setProjectAssignee] = useState('');
   const [projectInternalNotes, setProjectInternalNotes] = useState('');
   const [projectUpdateMessage, setProjectUpdateMessage] = useState('');
   const [projectUpdateVisibility, setProjectUpdateVisibility] = useState<'client' | 'internal'>('client');
   const [projectOperationsMessage, setProjectOperationsMessage] = useState<string | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<ClientRequest[]>([]);
-  const [handovers, setHandovers] = useState<WebsiteHandover[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditEvent[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [clientServices, setClientServices] = useState<ClientService[]>([]);
@@ -96,7 +94,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, handRes, auditRes] = await Promise.all([
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, auditRes] = await Promise.all([
         fetch('/api/admin/overview'),
         fetch('/api/admin/clients'),
         fetch('/api/admin/websites'),
@@ -104,7 +102,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
         fetch('/api/admin/projects'),
         fetch('/api/admin/payments'),
         fetch('/api/admin/client-requests'),
-        fetch('/api/admin/website-handovers'),
         fetch('/api/admin/audit-logs')
       ]);
 
@@ -135,10 +132,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       if (reqRes.ok) {
         const d = await reqRes.json();
         setRequests(d.requests || []);
-      }
-      if (handRes.ok) {
-        const d = await handRes.json();
-        setHandovers(d.handovers || []);
       }
       const serviceRes = await fetch('/api/admin/services');
       if (serviceRes.ok) { const d = await serviceRes.json(); setServices(d.services || []); }
@@ -388,14 +381,14 @@ Novel Web Agency`;
     setSelectedProjectId(projectId); setProjectOperationsMessage(null);
     const project = projects.find(p => p.id === projectId); if (!project) return;
     setProjectDueDate(project.due_date || ''); setProjectPriority(project.priority || 'normal');
-    setProjectAssignee(project.assigned_to || ''); setProjectInternalNotes(project.internal_notes || '');
+    setProjectInternalNotes(project.internal_notes || '');
     try { const res = await fetch(`/api/admin/projects/${projectId}/updates`); const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Unable to load project history.'); setProjectUpdates(data.updates || []); }
     catch (err: any) { setProjectOperationsMessage(err.message || 'Unable to load project history.'); }
   };
   const saveProjectOperations = async () => {
     if (!selectedProjectId) return; setProjectOperationsMessage(null);
     try {
-      const res = await fetch(`/api/admin/projects/${selectedProjectId}/operations`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({due_date:projectDueDate || null, priority:projectPriority, assigned_to:projectAssignee.trim() || null, internal_notes:projectInternalNotes.trim() || null}) });
+      const res = await fetch(`/api/admin/projects/${selectedProjectId}/operations`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({due_date:projectDueDate || null, priority:projectPriority, internal_notes:projectInternalNotes.trim() || null}) });
       const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Unable to save project details.');
       setProjectOperationsMessage('Project operations saved.'); await fetchAllData();
     } catch (err: any) { setProjectOperationsMessage(err.message || 'Unable to save project details.'); }
@@ -496,9 +489,7 @@ Novel Web Agency`;
           { id: 'websites', label: `Websites (${websites.length})`, icon: Globe },
           { id: 'projects', label: `Projects (${projects.length})`, icon: Briefcase },
           { id: 'payments', label: `Payments (${payments.length})`, icon: DollarSign },
-          { id: 'requests', label: `Change Requests (${requests.length})`, icon: Send },
-          { id: 'handovers', label: `Handovers (${handovers.length})`, icon: Globe },
-          { id: 'audit', label: 'Audit Logs', icon: FileText }
+          { id: 'requests', label: `Revision Requests (${requests.length})`, icon: Send },
         ].map(tab => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -762,9 +753,9 @@ Novel Web Agency`;
           {websiteMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800">{websiteMessage}</div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-3">Website</th><th className="py-3 px-3">Client</th><th className="py-3 px-3">Slug</th><th className="py-3 px-3">Status</th></tr></thead>
+              <thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-3">Website</th><th className="py-3 px-3">Client</th><th className="py-3 px-3">Slug</th><th className="py-3 px-3">Status</th><th className="py-3 px-3">Client preview</th></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {websites.map(site => <tr key={site.id}><td className="py-3 px-3 font-semibold">{site.name}</td><td className="py-3 px-3">{clients.find(client => client.id === site.client_id)?.company || site.client_id}</td><td className="py-3 px-3 font-mono">/{site.slug}</td><td className="py-3 px-3 uppercase">{site.status}</td></tr>)}
+                {websites.map(site => <tr key={site.id}><td className="py-3 px-3 font-semibold">{site.name}</td><td className="py-3 px-3">{clients.find(client => client.id === site.client_id)?.company || site.client_id}</td><td className="py-3 px-3 font-mono">/{site.slug}</td><td className="py-3 px-3 uppercase">{site.status}</td><td className="py-3 px-3 min-w-64"><form onSubmit={async e => { e.preventDefault(); const form=e.currentTarget; const res=await fetch("/api/admin/websites/"+site.id+"/preview",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({preview_url:(form.elements.namedItem("preview_url") as HTMLInputElement).value})}); const result=await res.json(); if(!res.ok){setWebsiteMessage(result.message||"Could not save preview.");return;} setWebsiteMessage("Preview link saved for client review."); await fetchAllData(); }} className="flex gap-2"><input type="url" defaultValue={site.preview_url||""} name="preview_url" placeholder="https://preview.example.com" className="min-w-0 w-48 px-2 py-1 rounded border bg-transparent"/><button className="text-indigo-600 font-semibold">Save</button></form><div className="mt-1 text-[10px] text-slate-500">Approval: {site.approval_status||"not_ready"}</div></td></tr>)}
               </tbody>
             </table>
           </div>
@@ -818,7 +809,6 @@ Novel Web Agency`;
             <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
               <label className="text-xs space-y-1 block">Due date<input type="date" value={projectDueDate} onChange={e=>setProjectDueDate(e.target.value)} className="w-full p-2 rounded border bg-transparent" /></label>
               <label className="text-xs space-y-1 block">Priority<select value={projectPriority} onChange={e=>setProjectPriority(e.target.value as any)} className="w-full p-2 rounded border bg-transparent"><option value="low">Low</option><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select></label>
-              <label className="text-xs space-y-1 block">Assigned team / owner<input maxLength={120} value={projectAssignee} onChange={e=>setProjectAssignee(e.target.value)} placeholder="Delivery team" className="w-full p-2 rounded border bg-transparent" /></label>
             </div>
             <label className="text-xs block space-y-1">Internal notes (agency only)<textarea rows={3} maxLength={5000} value={projectInternalNotes} onChange={e=>setProjectInternalNotes(e.target.value)} className="w-full p-3 rounded border bg-transparent" /></label>
             <div className="flex justify-end"><button onClick={saveProjectOperations} className="px-4 py-2 rounded bg-indigo-600 text-white text-xs font-semibold">Save details</button></div>
@@ -918,62 +908,6 @@ Novel Web Agency`;
                 </div>
               );
             })}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 7: HANDOVERS */}
-      {activeTab === 'handovers' && (
-        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Website Handovers & Domain Transfers</h3>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase">
-                  <th className="py-3 px-3">Client Company</th>
-                  <th className="py-3 px-3">Domain Ownership Info</th>
-                  <th className="py-3 px-3">Transfer Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {handovers.map(h => {
-                  const client = clients.find(c => c.id === h.client_id);
-                  return (
-                    <tr key={h.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
-                      <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{client?.company || h.client_id}</td>
-                      <td className="py-3 px-3 text-slate-600 dark:text-slate-300 font-mono">{h.domain_ownership_info}</td>
-                      <td className="py-3 px-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-semibold uppercase ${
-                          h.handover_status === 'transfer_requested'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-emerald-100 text-emerald-800'
-                        }`}>
-                          {h.handover_status}
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 8: AUDIT LOGS */}
-      {activeTab === 'audit' && (
-        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Security & Audit Logs</h3>
-          <div className="space-y-2">
-            {auditLogs.map(log => (
-              <div key={log.id} className="p-3 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 flex items-center justify-between text-xs font-mono">
-                <div>
-                  <span className="text-indigo-600 dark:text-indigo-400 font-semibold">{log.action}</span>
-                  <span className="text-slate-500 ml-2">({log.resource_type})</span>
-                </div>
-                <div className="text-slate-400">{new Date(log.created_at).toLocaleString()}</div>
-              </div>
-            ))}
           </div>
         </div>
       )}
