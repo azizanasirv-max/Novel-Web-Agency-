@@ -31,6 +31,21 @@ export default function App() {
         const activeUser = data.user || null;
         setUser(activeUser);
 
+        // Enforce authentication and role-aware route access after restoring the session.
+        const requestedPath = window.location.pathname;
+        if ((requestedPath === '/admin' && activeUser?.role !== 'admin') ||
+            (requestedPath === '/portal' && !activeUser)) {
+          const target = activeUser?.role === 'client' ? '/portal' : '/login';
+          if (requestedPath !== target) {
+            window.history.replaceState({}, '', target);
+            setCurrentPath(target);
+          }
+        }
+        if (requestedPath === '/portal' && activeUser?.role === 'admin') {
+          window.history.replaceState({}, '', '/admin');
+          setCurrentPath('/admin');
+        }
+
         // Auto-redirect authenticated users visiting /login to their designated dashboard
         if (activeUser && window.location.pathname === '/login') {
           const target = activeUser.role === 'admin' ? '/admin' : '/portal';
