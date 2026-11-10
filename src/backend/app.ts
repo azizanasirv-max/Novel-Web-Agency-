@@ -922,14 +922,26 @@ app.post('/api/admin/projects', requireAdmin, async (c) => {
 app.put('/api/admin/projects/:id', requireAdmin, async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json().catch(() => ({}));
+  const patchSchema = CreateProjectSchema.partial();
+  const parse = patchSchema.safeParse(body);
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
   const db = getDb(c.env?.DB);
+  const existing = await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ?', [id]);
+  if (!existing) return c.json({ error: 'Not Found', message: 'Project not found.' }, 404);
+  const d = parse.data;
+  const clientId = d.client_id || existing.client_id;
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
+  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+  const websiteId = d.website_id === undefined ? existing.website_id : d.website_id;
+  if (websiteId) {
+    const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ? AND client_id = ?', [websiteId, clientId]);
+    if (!website) return c.json({ error: 'Validation Error', message: 'Website does not belong to the selected client.' }, 400);
+  }
   const now = new Date().toISOString();
-
   await db.execute(
-    'UPDATE projects SET name = COALESCE(?, name), status = COALESCE(?, status), setup_payment_status = COALESCE(?, setup_payment_status), updated_at = ? WHERE id = ?',
-    [body.name, body.status, body.setup_payment_status, now, id]
+    'UPDATE projects SET client_id = ?, website_id = ?, name = ?, status = ?, setup_payment_status = ?, updated_at = ? WHERE id = ?',
+    [clientId, websiteId || null, d.name ?? existing.name, d.status ?? existing.status, d.setup_payment_status ?? existing.setup_payment_status, now, id]
   );
-
   const updated = await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ?', [id]);
   return c.json({ success: true, project: updated });
 });
@@ -1018,15 +1030,18 @@ app.get('/api/admin/client-requests', requireAdmin, async (c) => {
 app.put('/api/admin/client-requests/:id', requireAdmin, async (c) => {
   const id = c.req.param('id');
   const body = await c.req.json().catch(() => ({}));
+  const parse = UpdateClientRequestSchema.safeParse(body);
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
   const db = getDb(c.env?.DB);
+  const existing = await db.queryFirst<ClientRequest>('SELECT * FROM client_requests WHERE id = ?', [id]);
+  if (!existing) return c.json({ error: 'Not Found', message: 'Client request not found.' }, 404);
   const now = new Date().toISOString();
-
   await db.execute(
     'UPDATE client_requests SET status = COALESCE(?, status), agency_response = COALESCE(?, agency_response), updated_at = ? WHERE id = ?',
-    [body.status, body.agency_response, now, id]
+    [parse.data.status ?? null, parse.data.agency_response ?? null, now, id]
   );
-
   const updated = await db.queryFirst<ClientRequest>('SELECT * FROM client_requests WHERE id = ?', [id]);
+  await logAuditEvent(db, c.get('user').id, existing.client_id, 'CLIENT_REQUEST_UPDATED', 'CLIENT_REQUEST', id, parse.data, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, request: updated });
 });
 
@@ -1086,14 +1101,21 @@ app.get('/api/admin/website-handovers', requireAdmin, async (c) => {
 app.post('/api/admin/website-handovers', requireAdmin, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const db = getDb(c.env?.DB);
-  const id = 'hand-' + crypto.randomUUID().slice(0, 8);
+  if (typeof body.client_id !== 'string' || typeof body.website_id !== 'string') {
+    return c.json({ error: 'Validation Error', message: 'Client ID and website ID are required.' }, 400);
+  }
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [body.client_id]);
+  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ? AND client_id = ?', [body.website_id, body.client_id]);
+  if (!website) return c.json({ error: 'Validation Error', message: 'Website does not belong to the selected client.' }, 400);
+  const existing = await db.queryFirst<WebsiteHandover>('SELECT * FROM website_handovers WHERE website_id = ?', [body.website_id]);
+  if (existing) return c.json({ error: 'Conflict', message: 'A handover record already exists for this website.' }, 409);
+  const id = 'hand-' + crypto.randomUUID();
   const now = new Date().toISOString();
-
   await db.execute(
     'INSERT INTO website_handovers (id, client_id, website_id, domain_ownership_info, handover_status, export_url, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [id, body.client_id, body.website_id, body.domain_ownership_info || 'Cloudflare Registrar & DNS Handover', body.handover_status || 'active', body.export_url || null, now, now]
+    [id, body.client_id, body.website_id, typeof body.domain_ownership_info === 'string' ? body.domain_ownership_info.slice(0, 500) : 'Website ownership and DNS handover', 'active', null, now, now]
   );
-
   const handover = await db.queryFirst<WebsiteHandover>('SELECT * FROM website_handovers WHERE id = ?', [id]);
   return c.json({ success: true, handover }, 201);
 });
