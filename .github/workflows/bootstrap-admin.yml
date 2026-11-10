@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - ".github/workflows/bootstrap-admin.yml"
+      - "src/backend/app.ts"
   workflow_dispatch:
 
 permissions:
