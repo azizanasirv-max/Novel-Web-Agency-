@@ -8,11 +8,11 @@ export const Footer: React.FC = () => {
         <div className="flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
           
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">NexusWeb Agency Platform</span>
+            <span className="font-semibold text-slate-700 dark:text-slate-300">Novel Web Agency</span>
             <span aria-hidden="true">·</span>
-            <span>Stage 1 Production Foundation</span>
+            <span>Web Design & Digital Services</span>
             <span aria-hidden="true">·</span>
-            <span>Cloudflare Workers + D1 + R2</span>
+            <span>Secure Client Portal</span>
           </div>
 
           <div className="flex items-center gap-6">
@@ -28,7 +28,7 @@ export const Footer: React.FC = () => {
           </div>
 
           <div>
-            <span>&copy; {new Date().getFullYear()} NexusWeb Inc. All rights reserved.</span>
+            <span>&copy; {new Date().getFullYear()} Novel Web Agency All rights reserved.</span>
           </div>
         </div>
       </div>
