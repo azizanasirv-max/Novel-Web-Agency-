@@ -137,6 +137,75 @@ app.get('/api/health', async (c) => {
 app.get('/api/auth/ping', (c) => c.json({ pong: true, method: 'GET' }));
 app.post('/api/auth/ping', (c) => c.json({ pong: true, method: 'POST' }));
 
+/**
+ * Administrator password login.
+ * The single configured agency admin is provisioned on first successful login.
+ * The password is held only as a Worker secret; no plaintext password is stored.
+ */
+app.post('/api/auth/admin-login', async (c) => {
+  const db = getDb(c.env?.DB);
+  const body = await c.req.json().catch(() => ({}));
+  const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
+  const password = typeof body.password === 'string' ? body.password : '';
+  const adminEmail = (c.env?.ADMIN_EMAIL || 'aziza.nasir.v@gmail.com').trim().toLowerCase();
+  const configuredPassword = c.env?.ADMIN_PASSWORD;
+  const isProd = isProductionEnv(c);
+  const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
+  const rateLimitOpts = { secret: rateLimitSecret, isProduction: isProd };
+  const clientIp = c.req.header('cf-connecting-ip') || '127.0.0.1';
+
+  if (!configuredPassword) {
+    return c.json({ error: 'Service Unavailable', message: 'Administrator sign-in is not configured on this deployment.' }, 503);
+  }
+
+  const ipLimit = await checkRateLimit(db, 'admin_login_ip', clientIp, 10, 15 * 60 * 1000, rateLimitOpts);
+  const emailLimit = await checkRateLimit(db, 'admin_login_email', email || 'invalid', 8, 15 * 60 * 1000, rateLimitOpts);
+  if (!ipLimit.allowed || !emailLimit.allowed) {
+    return c.json({ error: 'Too Many Requests', message: 'Too many sign-in attempts. Please wait 15 minutes before trying again.' }, 429);
+  }
+
+  if (!email || !password || email !== adminEmail || !secureHashEquals(password, configuredPassword)) {
+    return c.json({ error: 'Unauthorized', message: 'The administrator email or password is incorrect.' }, 401);
+  }
+
+  let user = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [adminEmail]);
+  if (user && (user.role !== 'admin' || user.client_id)) {
+    return c.json({ error: 'Forbidden', message: 'This email is already assigned to a non-administrator account.' }, 403);
+  }
+
+  const now = new Date().toISOString();
+  if (!user) {
+    const userId = 'user-admin-' + crypto.randomUUID();
+    await db.execute(
+      'INSERT INTO users (id, email, name, role, client_id, created_at, updated_at) VALUES (?, ?, ?, ?, NULL, ?, ?)',
+      [userId, adminEmail, 'Novel Web Agency Administrator', 'admin', now, now]
+    );
+    user = await db.queryFirst<User>('SELECT * FROM users WHERE id = ?', [userId]);
+  }
+  if (!user) {
+    return c.json({ error: 'Internal Server Error', message: 'Administrator account could not be initialized.' }, 500);
+  }
+
+  const sessionToken = generateToken();
+  const sessionId = 'sess-' + crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + SESSION_EXPIRY_DAYS * 24 * 60 * 60 * 1000).toISOString();
+  await db.execute(
+    'INSERT INTO sessions (id, user_id, token, expires_at, ip_address, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [sessionId, user.id, hashToken(sessionToken), expiresAt, clientIp, c.req.header('user-agent') || null, now]
+  );
+
+  setCookie(c, SESSION_COOKIE_NAME, sessionToken, {
+    httpOnly: true,
+    secure: isProd || getPublicOrigin(c).startsWith('https://'),
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: SESSION_EXPIRY_DAYS * 24 * 60 * 60
+  });
+
+  await logAuditEvent(db, user.id, null, 'ADMIN_AUTHENTICATED', 'SESSION', sessionId, null, clientIp);
+  return c.json({ success: true, user });
+});
+
 // ----------------------------------------------------
 // 2. Authentication Routes
 // ----------------------------------------------------
