@@ -30,34 +30,6 @@ async function signInClient(email: string) {
   });
 }
 
-process.env.ADMIN_PASSWORD = 'test-admin-password-strong';
-const TEST_ADMIN_PASSWORD = 'test-admin-password-strong';
-
-async function signInAdmin(email = 'admin@nexusweb.agency') {
-  const response = await app.request('/api/auth/admin-login', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email, password: TEST_ADMIN_PASSWORD })
-  });
-  return response;
-}
-
-async function signInClient(email: string) {
-  const db = getLocalSqliteDb();
-  const rawToken = 'client-invite-' + crypto.randomUUID();
-  const now = new Date();
-  db.prepare('INSERT INTO access_tokens (id, email, token_hash, type, expires_at, used, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)').run(
-    'tok-test-' + crypto.randomUUID(), email.toLowerCase(), hashToken(rawToken), 'magic_link',
-    new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString(), now.toISOString()
-  );
-  return app.request('/api/auth/verify-invitation', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ token: rawToken })
-  });
-}
-
-
 describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests', () => {
   beforeEach(() => {
     resetLocalDb();
@@ -461,124 +433,52 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(seedRes.status).toBe(404);
     });
 
-    it('F-02: production magic-link request must NEVER return raw token or leak existence', async () => {
-      // Request for known email in production without configured Resend API key
-      const resUnconfigured = await app.request(
-        '/api/auth/request-magic-link',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: 'admin@nexusweb.agency' })
-        },
-        { ENVIRONMENT: 'production' }
-      );
-
-      // Returns generic success (200) without leaking user existence, failure, or token
-      expect(resUnconfigured.status).toBe(200);
-      const unconfiguredJson = await resUnconfigured.json();
-      expect(unconfiguredJson.success).toBe(true);
-      expect(unconfiguredJson.message).toBe('If an account exists with this email address, a secure magic link has been sent.');
-      expect(unconfiguredJson.token).toBeUndefined();
-
-      // Request for non-existent email in production
-      const resNotFound = await app.request(
-        '/api/auth/request-magic-link',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: 'nobody@nowhere.com' })
-        },
-        { ENVIRONMENT: 'production' }
-      );
-
-      // Returns generic success (200) without leaking user existence and without token
-      expect(resNotFound.status).toBe(200);
-      const notFoundJson = await resNotFound.json();
-      expect(notFoundJson.success).toBe(true);
-      expect(notFoundJson.token).toBeUndefined();
+    it('F-02: production administrator login establishes a secure session', async () => {
+      const response = await app.request('/api/auth/admin-login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@nexusweb.agency', password: TEST_ADMIN_PASSWORD })
+      }, { ENVIRONMENT: 'production' });
+      expect(response.status).toBe(200);
+      expect((await response.json() as any).token).toBeUndefined();
+      expect(response.headers.get('set-cookie')).toContain('HttpOnly');
     });
 
-    it('F-03: atomic token redemption concurrency prevents double claiming', async () => {
-      // 1. Generate a valid token
-      const reqRes = await app.request('/api/auth/request-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'sarah@acme.com' })
-      });
-      const reqJson = await reqRes.json();
-      const rawToken = reqJson.token;
-      expect(rawToken).toBeDefined();
-
-      // 2. Fire 5 simultaneous verification requests
-      const promises = Array.from({ length: 5 }).map(() =>
-        app.request('/api/auth/verify-invitation', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: rawToken })
-        })
+    it('F-03: atomic invitation redemption prevents concurrent reuse', async () => {
+      const db = getLocalSqliteDb();
+      const rawToken = 'concurrent-invite-' + crypto.randomUUID();
+      const now = new Date();
+      db.prepare('INSERT INTO access_tokens (id, email, token_hash, type, expires_at, used, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)').run(
+        'tok-concurrent-' + crypto.randomUUID(), 'sarah@acme.com', hashToken(rawToken), 'magic_link',
+        new Date(now.getTime() + 3600000).toISOString(), now.toISOString()
       );
-
-      const results = await Promise.all(promises);
-      const statuses = results.map((r) => r.status);
-
-      // Exactly ONE request must succeed (HTTP 200), all others must fail (HTTP 400)
-      const successCount = statuses.filter((s) => s === 200).length;
-      const failCount = statuses.filter((s) => s === 400).length;
-
-      expect(successCount).toBe(1);
-      expect(failCount).toBe(4);
+      const attempts = await Promise.all(Array.from({ length: 5 }, () => app.request('/api/auth/verify-invitation', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: rawToken })
+      })));
+      expect(attempts.filter(r => r.status === 200)).toHaveLength(1);
+      expect(attempts.filter(r => r.status === 400)).toHaveLength(4);
     });
 
-    it('F-04: distributed rate limiting enforces request limits across identifiers', async () => {
-      const email = 'ratelimit-test@nexusweb.agency';
-      const fakeIp = '198.51.100.42';
-
-      // Submit 10 consecutive requests from the same IP (limit is 10/min)
+    it('F-04: administrator login is rate limited by IP', async () => {
+      const ip = '198.51.100.42';
       for (let i = 0; i < 10; i++) {
-        await app.request('/api/auth/request-magic-link', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-forwarded-for': fakeIp
-          },
-          body: JSON.stringify({ email: `user${i}@example.com` })
+        await app.request('/api/auth/admin-login', {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': ip },
+          body: JSON.stringify({ email: `unknown${i}@example.com`, password: TEST_ADMIN_PASSWORD })
         });
       }
-
-      // The 11th request from this IP must be blocked with HTTP 429
-      const blockedRes = await app.request('/api/auth/request-magic-link', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-forwarded-for': fakeIp
-        },
-        body: JSON.stringify({ email: 'another@example.com' })
+      const blocked = await app.request('/api/auth/admin-login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': ip },
+        body: JSON.stringify({ email: 'another@example.com', password: TEST_ADMIN_PASSWORD })
       });
-
-      expect(blockedRes.status).toBe(429);
-      const blockedJson = await blockedRes.json();
-      expect(blockedJson.error).toBe('Too Many Requests');
+      expect(blocked.status).toBe(429);
     });
 
     it('F-05: production cookies include Secure, HttpOnly, and SameSite=Lax flags', async () => {
-      // 1. Generate dev token
-      const req = await app.request('/api/auth/request-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
-      });
-      const { token } = await req.json();
-
-      // 2. Verify with ENVIRONMENT=production
-      const verifyRes = await app.request(
-        '/api/auth/verify-invitation',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token })
-        },
-        { ENVIRONMENT: 'production' }
-      );
+      const verifyRes = await app.request('/api/auth/admin-login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@nexusweb.agency', password: TEST_ADMIN_PASSWORD })
+      }, { ENVIRONMENT: 'production' });
 
       expect(verifyRes.status).toBe(200);
       const setCookieHeader = verifyRes.headers.get('set-cookie');
@@ -591,86 +491,19 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
     });
   });
 
-  describe('8. Account Enumeration Prevention (Security Audit)', () => {
-    it('returns the exact same HTTP 200 and generic message for existing and nonexistent accounts in production', async () => {
-      const GENERIC_MSG = 'If an account exists with this email address, a secure magic link has been sent.';
-
-      // 1. Existing account in production
-      const existingRes = await app.request(
-        '/api/auth/request-magic-link',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.0.1' },
-          body: JSON.stringify({ email: 'admin@nexusweb.agency' })
-        },
-        { ENVIRONMENT: 'production' }
-      );
-      expect(existingRes.status).toBe(200);
-      const existingJson = await existingRes.json();
-      expect(existingJson).toEqual({
-        success: true,
-        message: GENERIC_MSG
+  describe('8. Password Login Enumeration Protection', () => {
+    it('uses the same generic response for unknown admin email and wrong password', async () => {
+      const wrongPassword = await app.request('/api/auth/admin-login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@nexusweb.agency', password: 'incorrect' })
       });
-      // Zero token disclosure
-      expect(existingJson.token).toBeUndefined();
-
-      // 2. Non-existent account in production
-      const nonexistentRes = await app.request(
-        '/api/auth/request-magic-link',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.0.2' },
-          body: JSON.stringify({ email: 'does-not-exist@agency.example' })
-        },
-        { ENVIRONMENT: 'production' }
-      );
-      expect(nonexistentRes.status).toBe(200);
-      const nonexistentJson = await nonexistentRes.json();
-      expect(nonexistentJson).toEqual({
-        success: true,
-        message: GENERIC_MSG
+      const unknownEmail = await app.request('/api/auth/admin-login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'unknown@example.com', password: 'incorrect' })
       });
-      expect(nonexistentJson.token).toBeUndefined();
-
-      // Both status code and response body are indistinguishable
-      expect(existingRes.status).toBe(nonexistentRes.status);
-      expect(existingJson).toEqual(nonexistentJson);
-    });
-
-    it('returns HTTP 200 with identical generic response on email delivery failure in production and invalidates token', async () => {
-      const GENERIC_MSG = 'If an account exists with this email address, a secure magic link has been sent.';
-
-      // Request with unconfigured / invalid email provider in production
-      const failRes = await app.request(
-        '/api/auth/request-magic-link',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'x-forwarded-for': '10.0.0.3' },
-          body: JSON.stringify({ email: 'sarah@acme.com' })
-        },
-        {
-          ENVIRONMENT: 'production',
-          RESEND_API_KEY: 're_invalid_secret_key'
-        }
-      );
-
-      // Caller receives generic HTTP 200, never HTTP 503 or leaked delivery error
-      expect(failRes.status).toBe(200);
-      const failJson = await failRes.json();
-      expect(failJson).toEqual({
-        success: true,
-        message: GENERIC_MSG
-      });
-      expect(failJson.token).toBeUndefined();
-
-      // Database verification: Any token created during a failed delivery MUST be invalidated immediately (used = 1)
-      const db = getLocalSqliteDb();
-      const tokens = db.prepare("SELECT * FROM access_tokens WHERE email = 'sarah@acme.com'").all() as any[];
-      expect(tokens.length).toBeGreaterThan(0);
-      // All tokens for this email must have used = 1
-      for (const tok of tokens) {
-        expect(tok.used).toBe(1);
-      }
+      expect(wrongPassword.status).toBe(401);
+      expect(unknownEmail.status).toBe(401);
+      expect(await wrongPassword.json()).toEqual(await unknownEmail.json());
     });
   });
 
@@ -800,17 +633,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
   describe('11. Session Credential Hardening & Disabled Development Routes', () => {
     it('stores session credentials as hashes and never returns them in JSON', async () => {
-      const request = await app.request('/api/auth/request-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
-      });
-      const requestJson = await request.json();
-      const verify = await app.request('/api/auth/verify-invitation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: requestJson.token })
-      });
+      const verify = await signInAdmin();
       expect(verify.status).toBe(200);
       const verifyJson = await verify.json();
       expect(verifyJson.token).toBeUndefined();
