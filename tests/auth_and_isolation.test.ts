@@ -10,7 +10,29 @@ process.env.RATE_LIMIT_SECRET = 'nexus-test-rate-limit-secret-32chars';
 describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests', () => {
   beforeEach(() => {
     resetLocalDb();
-    getLocalSqliteDb(); // Re-initialize sqlite DB with migrations and seed data
+    const db = getLocalSqliteDb();
+    // Explicit deterministic fixtures: migrations create schema only, never production-like users.
+    db.prepare('INSERT INTO clients (id, name, company, contact_email, status) VALUES (?, ?, ?, ?, ?)').run(
+      'client-acme-101', 'Sarah Connor', 'Acme Corporation', 'sarah@acme.com', 'active'
+    );
+    db.prepare('INSERT INTO clients (id, name, company, contact_email, status) VALUES (?, ?, ?, ?, ?)').run(
+      'client-zenith-102', 'Marcus Hale', 'Zenith Technologies', 'marcus@zenithtech.io', 'active'
+    );
+    db.prepare('INSERT INTO users (id, email, name, role, client_id) VALUES (?, ?, ?, ?, ?)').run(
+      'user-admin-1', 'admin@nexusweb.agency', 'Test Agency Admin', 'admin', null
+    );
+    db.prepare('INSERT INTO users (id, email, name, role, client_id) VALUES (?, ?, ?, ?, ?)').run(
+      'user-sarah-1', 'sarah@acme.com', 'Sarah Connor', 'client', 'client-acme-101'
+    );
+    db.prepare('INSERT INTO users (id, email, name, role, client_id) VALUES (?, ?, ?, ?, ?)').run(
+      'user-marcus-1', 'marcus@zenithtech.io', 'Marcus Hale', 'client', 'client-zenith-102'
+    );
+    db.prepare('INSERT INTO websites (id, client_id, name, slug, status, config_json) VALUES (?, ?, ?, ?, ?, ?)').run(
+      'web-acme-portal', 'client-acme-101', 'Acme Corporate Portal', 'acme-corporate', 'active', '{}'
+    );
+    db.prepare('INSERT INTO websites (id, client_id, name, slug, status, config_json) VALUES (?, ?, ?, ?, ?, ?)').run(
+      'web-zenith-app', 'client-zenith-102', 'Zenith SaaS Marketing Hub', 'zenith-saas', 'active', '{}'
+    );
   });
 
   describe('1. System Health & DB Migration Verification', () => {
