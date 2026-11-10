@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import { setCookie, deleteCookie } from 'hono/cookie';
 import { getDb } from './db';
 import {
-  requestMagicLink,
   verifyMagicLink,
   revokeSession,
   logAuditEvent,
@@ -19,7 +18,6 @@ import {
   Env
 } from './middleware/authMiddleware';
 import {
-  RequestMagicLinkSchema,
   VerifyMagicLinkSchema,
   CreateClientSchema,
   CreateWebsiteSchema,
@@ -142,102 +140,82 @@ app.post('/api/auth/ping', (c) => c.json({ pong: true, method: 'POST' }));
 // ----------------------------------------------------
 
 /**
- * Request Magic Link
+ * Admin password sign-in. The password exists only as a Cloudflare Worker secret.
+ * Client access remains invitation-link based and never uses this endpoint.
  */
-app.post('/api/auth/request-magic-link', async (c) => {
+app.post('/api/auth/admin-login', async (c) => {
   const db = getDb(c.env?.DB);
-  const clientIp = c.req.header('cf-connecting-ip') || '127.0.0.1';
   const isProd = isProductionEnv(c);
-
-  console.log(`[AUTH_START] Magic link request from ${clientIp} (Prod: ${isProd})`);
+  const ipAddress = c.req.header('cf-connecting-ip') || '127.0.0.1';
   const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
-  const resendKey = c.env?.RESEND_API_KEY || (typeof process !== 'undefined' ? process.env?.RESEND_API_KEY : undefined);
-  
-  console.log(`[AUTH_CONFIG] RateLimitSecret: ${Boolean(rateLimitSecret)}, ResendKey: ${Boolean(resendKey)}, Env: ${c.env?.ENVIRONMENT}`);
-
   const rateLimitOpts = { secret: rateLimitSecret, isProduction: isProd };
 
-  // Distributed rate limiting by IP (max 10 requests per minute)
-  const ipLimit = await checkRateLimit(db, 'magic_link_req_ip', clientIp, 10, 60000, rateLimitOpts);
+  const ipLimit = await checkRateLimit(db, 'admin_login_ip', ipAddress, 10, 10 * 60 * 1000, rateLimitOpts);
   if (!ipLimit.allowed) {
-    return c.json({ error: 'Too Many Requests', message: 'Rate limit exceeded. Please wait a minute before requesting another magic link.' }, 429);
+    return c.json({ error: 'Too Many Requests', message: 'Too many sign-in attempts. Please wait 10 minutes and try again.' }, 429);
   }
 
-  const body = await c.req.json().catch(() => ({}));
-  const parse = RequestMagicLinkSchema.safeParse(body);
-
-  if (!parse.success) {
-    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
+  const body = await c.req.json().catch(() => ({})) as { email?: unknown; password?: unknown };
+  if (typeof body.email !== 'string' || typeof body.password !== 'string' ||
+      body.email.length > 254 || body.password.length > 1024 || !body.email.trim()) {
+    return c.json({ error: 'Validation Error', message: 'Enter your administrator email and password.' }, 400);
   }
 
-  // Distributed rate limiting by normalized email (max 5 requests per 10 minutes)
-  const emailLimit = await checkRateLimit(db, 'magic_link_req_email', parse.data.email, 5, 10 * 60000, rateLimitOpts);
+  const email = body.email.trim().toLowerCase();
+  const emailLimit = await checkRateLimit(db, 'admin_login_email', email, 8, 15 * 60 * 1000, rateLimitOpts);
   if (!emailLimit.allowed) {
-    return c.json({ error: 'Too Many Requests', message: 'Too many login attempts for this email. Please wait before retrying.' }, 429);
+    return c.json({ error: 'Too Many Requests', message: 'Too many sign-in attempts for this account. Try again later.' }, 429);
   }
 
-  // Use an explicitly configured canonical URL when present; otherwise use the
-  // current request origin so preview emails never point to localhost or a stale preview.
-  const requestOrigin = getPublicOrigin(c);
-  const configuredAppUrl = c.env?.APP_URL || (typeof process !== 'undefined' ? process.env?.APP_URL : undefined);
-  // Preview deployments change URLs frequently; bind test emails to the actual
-  // browser-visible origin. Production uses its explicitly configured canonical URL.
-  const appUrl = isProd ? (configuredAppUrl || requestOrigin) : requestOrigin;
+  const configuredPassword = c.env?.ADMIN_PASSWORD ||
+    (typeof process !== 'undefined' ? process.env?.ADMIN_PASSWORD : undefined);
+  if (!configuredPassword) {
+    return c.json({ error: 'Authentication Unavailable', message: 'Administrator password is not configured on the server.' }, 503);
+  }
 
-  console.log(`[AUTH_DB_CHECK] Looking up user: ${maskEmail(parse.data.email)}`);
-  const result = await requestMagicLink(db, parse.data.email, {
-    isProduction: isProd,
-    appUrl,
-    emailConfig: {
-      resendApiKey: resendKey,
-      fromEmail: c.env?.EMAIL_FROM || (typeof process !== 'undefined' ? process.env?.EMAIL_FROM : undefined),
-      appUrl
-    }
-  });
-
-  console.log(`[AUTH_RESULT] Success: ${result.success}, Delivery: ${result.deliveryStatus}, Error: ${result.error || 'none'}`);
-
-  // Server-side audit event logging
-  await logAuditEvent(
-    db,
-    null,
-    null,
-    result.deliveryStatus === 'failed' ? 'MAGIC_LINK_DELIVERY_FAILED' : 'MAGIC_LINK_REQUESTED',
-    'AUTH',
-    null,
-    { recipient: maskEmail(parse.data.email), deliveryStatus: result.deliveryStatus },
-    clientIp
+  // Compare fixed-length digests to avoid leaking password length through timing.
+  const suppliedDigest = crypto.createHash('sha256').update(body.password).digest();
+  const configuredDigest = crypto.createHash('sha256').update(configuredPassword).digest();
+  const passwordMatches = crypto.timingSafeEqual(suppliedDigest, configuredDigest);
+  const user = await db.queryFirst<User>(
+    "SELECT * FROM users WHERE LOWER(email) = ? AND role = 'admin'",
+    [email]
   );
 
-  // In production: Always return HTTP 200 with the exact same generic message regardless of account existence
-  // or email delivery outcome. This strictly prevents account enumeration attacks.
-  if (isProd) {
-    return c.json({
-      success: true,
-      message: 'If an account exists with this email address, a secure magic link has been sent.'
-    }, 200);
+  if (!passwordMatches || !user) {
+    await logAuditEvent(db, user?.id || null, null, 'ADMIN_LOGIN_FAILED', 'AUTH', null,
+      { email: maskEmail(email) }, ipAddress);
+    return c.json({ error: 'Invalid Credentials', message: 'The email or password is incorrect.' }, 401);
   }
 
-  if (!result.success) {
-    return c.json({ 
-      success: false, 
-      error: result.error || 'DELIVERY_FAILED', 
-      message: result.message 
-    }, 400);
-  }
+  const now = new Date().toISOString();
+  const sessionToken = generateToken();
+  const sessionId = 'sess-' + crypto.randomUUID();
+  const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+  await db.execute(
+    'INSERT INTO sessions (id, user_id, token, expires_at, ip_address, user_agent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
+    [sessionId, user.id, hashToken(sessionToken), expiresAt, ipAddress, c.req.header('user-agent') || null, now]
+  );
 
-  // Local development mode: return token for dev sandbox drawer
-  return c.json({
-    success: true,
-    message: result.message,
-    token: result.token
-  }, 200);
+  setCookie(c, SESSION_COOKIE_NAME, sessionToken, {
+    httpOnly: true,
+    secure: isProd || getPublicOrigin(c).startsWith('https://'),
+    sameSite: 'Lax',
+    path: '/',
+    maxAge: 30 * 24 * 60 * 60
+  });
+
+  await logAuditEvent(db, user.id, null, 'ADMIN_AUTHENTICATED', 'SESSION', sessionId, null, ipAddress);
+  return c.json({ success: true, user });
 });
 
 /**
- * Verify Magic Link Token & Establish Session Cookie
+ * Redeem a one-time client invitation link and establish a session.
  */
-app.post('/api/auth/verify-magic-link', async (c) => {
+/**
+ * Verify Client Invitation Token & Establish Session Cookie
+ */
+app.post('/api/auth/verify-invitation', async (c) => {
   const db = getDb(c.env?.DB);
   const clientIp = c.req.header('cf-connecting-ip') || '127.0.0.1';
   const isProd = isProductionEnv(c);
@@ -279,7 +257,7 @@ app.post('/api/auth/verify-magic-link', async (c) => {
     secure: isProd || getPublicOrigin(c).startsWith('https://'),
     sameSite: 'Lax',
     path: '/',
-    maxAge: 7 * 24 * 60 * 60 // 7 days
+    maxAge: 30 * 24 * 60 * 60 // 30 days; clients stay signed in on trusted devices
   });
 
   await logAuditEvent(
