@@ -681,32 +681,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
     });
   });
 
-  describe('11. Preview Client Registration & Session Credential Hardening', () => {
-    it('creates a client-only preview account with its own tenant and refuses production registration', async () => {
-      const email = 'stage2-client-test@example.com';
-      const res = await app.request('/api/dev/register-test-client', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': '203.0.113.77' },
-        body: JSON.stringify({ email, role: 'admin' })
-      });
-      expect(res.status).toBe(201);
-
-      const db = getLocalSqliteDb();
-      const user = db.prepare('SELECT * FROM users WHERE email = ?').get(email) as any;
-      expect(user).toBeDefined();
-      expect(user.role).toBe('client');
-      expect(user.client_id).toBeTruthy();
-      const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(user.client_id) as any;
-      expect(client.contact_email).toBe(email);
-
-      const prodRes = await app.request('/api/dev/register-test-client', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'must-not-register@example.com' })
-      }, { ENVIRONMENT: 'production' });
-      expect(prodRes.status).toBe(404);
-    });
-
+  describe('11. Session Credential Hardening & Disabled Development Routes', () => {
     it('stores session credentials as hashes and never returns them in JSON', async () => {
       const request = await app.request('/api/auth/request-magic-link', {
         method: 'POST',
@@ -729,123 +704,23 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(stored.token).toBe(hashToken(rawSessionToken));
       expect(stored.token).not.toBe(rawSessionToken);
 
-      const session = await app.request('/api/auth/session', {
-        headers: { Cookie: cookie }
-      });
+      const session = await app.request('/api/auth/session', { headers: { Cookie: cookie } });
       const sessionJson = await session.json();
       expect(sessionJson.session.token).toBeUndefined();
     });
-  });
 
-  describe('11. Preview Environment & Configured APP_URL Verification', () => {
-    it('returns preview diagnostic status in development without leaking secrets', async () => {
-      const res = await app.request('/api/dev/preview-status', {
-        headers: { 'Content-Type': 'application/json' }
-      });
-
-      expect(res.status).toBe(200);
-      const json = await res.json();
-      expect(json.database.status).toBe('healthy');
-      expect(json.database.userCount).toBeGreaterThan(0);
-      expect(json.envStatus).toBeDefined();
-      expect(json.testUsers).toBeDefined();
-
-      // Verify ZERO secrets exposed in response
-      expect(json.RESEND_API_KEY).toBeUndefined();
-      expect(json.RATE_LIMIT_SECRET).toBeUndefined();
-      expect(json.token).toBeUndefined();
-    });
-
-    it('strictly blocks preview diagnostic endpoints in production environment (404)', async () => {
-      // 1. GET /api/dev/preview-status
-      const statusRes = await app.request(
+    it('does not register preview diagnostics, raw-token, seed or public registration endpoints', async () => {
+      const paths = [
+        '/api/auth/dev-magic-links',
         '/api/dev/preview-status',
-        { method: 'GET' },
-        { ENVIRONMENT: 'production' }
-      );
-      expect(statusRes.status).toBe(404);
-
-      // 2. POST /api/dev/seed-test-user
-      const seedRes = await app.request(
+        '/api/dev/register-test-client',
         '/api/dev/seed-test-user',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: 'hacker@example.com' })
-        },
-        { ENVIRONMENT: 'production' }
-      );
-      expect(seedRes.status).toBe(404);
-    });
-
-    it('blocks unauthorized dev-seeding requests without admin session in preview mode (403)', async () => {
-      const seedRes = await app.request('/api/dev/seed-test-user', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'unauthorized-hacker@example.com', name: 'Hacker', role: 'admin' })
-      });
-      expect(seedRes.status).toBe(403);
-      const json = await seedRes.json();
-      expect(json.error).toBe('Forbidden');
-    });
-
-    it('allows registering a custom test user in preview mode with authenticated admin session and verifies magic link with configured APP_URL', async () => {
-      const customEmail = 'preview-tester@customagency.com';
-      const previewAppUrl = 'https://ais-dev-preview.example.com';
-
-      // 1. Authenticate as admin
-      const adminLoginRes = await app.request('/api/auth/request-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
-      });
-      const adminReqJson = await adminLoginRes.json();
-      const adminVerifyRes = await app.request('/api/auth/verify-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: adminReqJson.token })
-      });
-      const adminVerifyJson = await adminVerifyRes.json();
-      const adminBearer = adminVerifyRes.headers.get('set-cookie')!.split(';')[0];
-
-      // 2. Register test user with admin session bearer token
-      const seedRes = await app.request('/api/dev/seed-test-user', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${adminBearer}`
-        },
-        body: JSON.stringify({ email: customEmail, name: 'Preview Tester', role: 'admin' })
-      });
-      expect(seedRes.status).toBe(200);
-
-      // 2. Request magic link with APP_URL
-      const reqRes = await app.request(
-        '/api/auth/request-magic-link',
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: customEmail })
-        },
-        { APP_URL: previewAppUrl }
-      );
-
-      expect(reqRes.status).toBe(200);
-      const reqJson = await reqRes.json();
-      expect(reqJson.success).toBe(true);
-      expect(reqJson.token).toBeDefined();
-
-      // 3. Verify magic link and get authenticated session
-      const verifyRes = await app.request('/api/auth/verify-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: reqJson.token })
-      });
-
-      expect(verifyRes.status).toBe(200);
-      const verifyJson = await verifyRes.json();
-      expect(verifyJson.user.email).toBe(customEmail);
-      expect(verifyJson.user.role).toBe('admin');
+        '/api/dev/diag-test'
+      ];
+      for (const path of paths) {
+        const res = await app.request(path, { method: path.includes('register') || path.includes('seed') ? 'POST' : 'GET' });
+        expect(res.status).toBe(404);
+      }
     });
   });
 });
