@@ -3,7 +3,6 @@ import { Header } from './components/Header';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
-import { AdminSetupPage } from './pages/AdminSetupPage';
 import { AdminPage } from './pages/AdminPage';
 import { PortalPage } from './pages/PortalPage';
 
@@ -117,8 +116,6 @@ export default function App() {
       <main className="flex-1">
         {loadingSession ? (
           <div className="flex min-h-[55vh] items-center justify-center text-sm text-slate-500">Loading secure workspace…</div>
-        ) : currentPath === '/admin/setup' ? (
-          <AdminSetupPage navigate={navigate} />
         ) : currentPath === '/login' ? (
           <LoginPage navigate={navigate} onLoginSuccess={(u) => setUser(u)} />
         ) : currentPath === '/admin' ? (
