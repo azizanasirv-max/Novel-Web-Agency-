@@ -10,6 +10,7 @@ import {
   generateToken,
   hashToken,
   MAGIC_LINK_EXPIRY_MINUTES,
+  SESSION_EXPIRY_DAYS,
   hashAdminPassword,
   secureHashEquals
 } from './auth';
