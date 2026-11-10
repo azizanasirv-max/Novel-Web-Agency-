@@ -224,8 +224,18 @@ Novel Web Agency`;
 
   const copyInvitationEmail = async () => {
     if (!invitation) return;
+    const safeUrl = invitation.url.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const safeName = invitation.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;line-height:1.6"><div style="background:#0f172a;padding:28px;border-radius:16px 16px 0 0;color:#fff"><div style="font-size:12px;letter-spacing:2px;color:#a5b4fc;font-weight:700">NOVEL WEB AGENCY</div><h1 style="font-size:24px;margin:12px 0 0">Your client portal is ready</h1></div><div style="padding:28px;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 16px 16px"><p>Hello ${safeName},</p><p>Your private client workspace at Novel Web Agency is ready. Use the secure button below to sign in and view your website and project updates.</p><p style="margin:28px 0"><a href="${safeUrl}" style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;font-weight:700;padding:14px 22px;border-radius:9px">OPEN YOUR CLIENT PORTAL</a></p><p style="font-size:13px;color:#475569">This invitation expires in <strong>12 hours</strong> and can only be used once.</p><p style="font-size:12px;color:#64748b">If you were not expecting this invitation, you can ignore this email.</p><p style="margin-top:28px">Regards,<br><strong>Novel Web Agency</strong></p></div></div>`;
     try {
-      await navigator.clipboard.writeText(getInvitationEmail());
+      if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
+        await navigator.clipboard.write([new ClipboardItem({
+          'text/html': new Blob([html], { type: 'text/html' }),
+          'text/plain': new Blob([getInvitationEmail()], { type: 'text/plain' })
+        })]);
+      } else {
+        await navigator.clipboard.writeText(getInvitationEmail());
+      }
       setInvitationCopied(true);
     } catch {
       setClientActionMessage('Clipboard access was blocked. Use the Open Gmail Draft button to prepare the message instead.');
@@ -987,7 +997,7 @@ Novel Web Agency`;
                 <button type="button" onClick={copyInvitationEmail} className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">{invitationCopied ? 'Email message copied' : 'Copy email message'}</button>
                 <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(invitation.email)}&su=${encodeURIComponent('Your Novel Web Agency client portal is ready')}&body=${encodeURIComponent(getInvitationEmail())}`} target="_blank" rel="noopener noreferrer" className="rounded-xl bg-indigo-600 px-4 py-3 text-center text-sm font-semibold text-white hover:bg-indigo-700">Open Gmail draft</a>
               </div>
-              <p className="text-[11px] leading-5 text-slate-500">The invitation URL is a bearer credential. Send it only to the intended recipient. Creating another invitation invalidates previous unused links.</p>
+              <p className="text-[11px] leading-5 text-slate-500">For the styled sign-in button, choose Copy formatted email, open Gmail and paste into the message body. Open Gmail draft creates a pre-addressed plain-text draft with a clickable login URL. The invitation URL is private: send it only to this recipient.</p>
             </div>
           </div>
         </div>
