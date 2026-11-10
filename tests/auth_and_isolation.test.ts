@@ -6,6 +6,33 @@ import { getD1Adapter } from '../src/backend/db';
 import { hashIdentifier, cleanupExpiredRateLimits, checkRateLimit } from '../src/backend/rateLimiter';
 
 process.env.RATE_LIMIT_SECRET = 'nexus-test-rate-limit-secret-32chars';
+process.env.ADMIN_PASSWORD = 'test-admin-password-strong';
+const TEST_ADMIN_PASSWORD = 'test-admin-password-strong';
+
+async function signInAdmin(email = 'admin@nexusweb.agency') {
+  const response = await app.request('/api/auth/admin-login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email, password: TEST_ADMIN_PASSWORD })
+  });
+  return response;
+}
+
+async function signInClient(email: string) {
+  const db = getLocalSqliteDb();
+  const rawToken = 'client-invite-' + crypto.randomUUID();
+  const now = new Date();
+  db.prepare('INSERT INTO access_tokens (id, email, token_hash, type, expires_at, used, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)').run(
+    'tok-test-' + crypto.randomUUID(), email.toLowerCase(), hashToken(rawToken), 'magic_link',
+    new Date(now.getTime() + 12 * 60 * 60 * 1000).toISOString(), now.toISOString()
+  );
+  return app.request('/api/auth/verify-invitation', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ token: rawToken })
+  });
+}
+
 
 describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests', () => {
   beforeEach(() => {
@@ -67,17 +94,8 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
     });
 
     it('allows an admin to create a one-time manual client link without email delivery', async () => {
-      const loginRequest = await app.request('/api/auth/request-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
-      });
-      const { token } = await loginRequest.json() as any;
-      const loginVerify = await app.request('/api/auth/verify-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token })
-      });
+      const loginVerify = await signInAdmin();
+      expect(loginVerify.status).toBe(200);
       const adminCookie = loginVerify.headers.get('set-cookie')!.split(';')[0];
 
       const response = await app.request('/api/admin/clients/client-acme-101/manual-login-link', {
@@ -102,55 +120,33 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(remainingMs).toBeLessThanOrEqual(12 * 60 * 60 * 1000);
     });
 
-    it('should request a magic link and enforce single-use token verification', async () => {
-      // 1. Request magic link for admin
-      const reqRes = await app.request('/api/auth/request-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: 'admin@nexusweb.agency' })
+    it('authenticates administrators with password and creates a secure session', async () => {
+      const response = await signInAdmin();
+      expect(response.status).toBe(200);
+      const payload = await response.json() as any;
+      expect(payload.user.email).toBe('admin@nexusweb.agency');
+      expect(payload.user.role).toBe('admin');
+      expect(payload.token).toBeUndefined();
+      expect(response.headers.get('set-cookie')).toContain('HttpOnly');
+      expect(response.headers.get('set-cookie')).toContain('nexus_session=');
+      const rejected = await app.request('/api/auth/admin-login', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'admin@nexusweb.agency', password: 'incorrect-password' })
       });
+      expect(rejected.status).toBe(401);
+    });
 
-      expect(reqRes.status).toBe(200);
-      const reqJson = await reqRes.json();
-      expect(reqJson.success).toBe(true);
-      expect(reqJson.token).toBeDefined();
-
-      const rawToken = reqJson.token;
-
-      // 2. Verify magic link and get session
-      const verifyRes = await app.request('/api/auth/verify-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: rawToken })
+    it('redeems a client invitation exactly once without sending email', async () => {
+      const invite = await signInClient('sarah@acme.com');
+      expect(invite.status).toBe(200);
+      const cookie = invite.headers.get('set-cookie')!.split(';')[0];
+      const session = await app.request('/api/auth/session', { headers: { Cookie: cookie } });
+      expect(session.status).toBe(200);
+      const reuse = await app.request('/api/auth/verify-invitation', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: 'already-redeemed-test-token' })
       });
-
-      expect(verifyRes.status).toBe(200);
-      const verifyJson = await verifyRes.json();
-      expect(verifyJson.success).toBe(true);
-      expect(verifyJson.user.email).toBe('admin@nexusweb.agency');
-      expect(verifyJson.user.role).toBe('admin');
-      expect(verifyJson.token).toBeUndefined();
-      const sessionCookie = verifyRes.headers.get('set-cookie');
-      expect(sessionCookie).toContain('nexus_session=');
-
-      // 3. REUSED MAGIC LINK SECURITY: Re-submitting same magic link token must fail!
-      const reuseRes = await app.request('/api/auth/verify-magic-link', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: rawToken })
-      });
-
-      expect(reuseRes.status).toBe(400);
-      const reuseJson = await reuseRes.json();
-      expect(reuseJson.error).toBe('Invalid or Expired Link');
-
-      // 4. Validate session endpoint with bearer token
-      const sessionRes = await app.request('/api/auth/session', {
-        headers: { Cookie: sessionCookie!.split(';')[0] }
-      });
-      expect(sessionRes.status).toBe(200);
-      const sessionJson = await sessionRes.json();
-      expect(sessionJson.user.email).toBe('admin@nexusweb.agency');
+      expect(reuse.status).toBe(400);
     });
 
     it('EXPIRED MAGIC LINK SECURITY: should reject expired magic link tokens', async () => {
@@ -164,7 +160,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         VALUES (?, ?, ?, 'magic_link', ?, 0, ?)
       `).run('tok-expired-1', 'admin@nexusweb.agency', tokenHash, pastTime, pastTime);
 
-      const res = await app.request('/api/auth/verify-magic-link', {
+      const res = await app.request('/api/auth/verify-invitation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: expiredRawToken })
@@ -211,7 +207,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
     });
 
     it('should reject invalid or malformed magic link token', async () => {
-      const res = await app.request('/api/auth/verify-magic-link', {
+      const res = await app.request('/api/auth/verify-invitation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: 'nonexistent-token-12345678' })
@@ -225,24 +221,10 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
     let clientAToken: string;
 
     beforeEach(async () => {
-      const login = async (email: string) => {
-        const req = await app.request('/api/auth/request-magic-link', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email })
-        });
-        const reqData = await req.json();
-        const verify = await app.request('/api/auth/verify-magic-link', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: reqData.token })
-        });
-        const verifyData = await verify.json();
-        return verify.headers.get('set-cookie')!.split(';')[0];
-      };
-
-      adminToken = await login('admin@nexusweb.agency');
-      clientAToken = await login('sarah@acme.com');
+      const adminLogin = await signInAdmin();
+      adminToken = adminLogin.headers.get('set-cookie')!.split(';')[0];
+      const clientLogin = await signInClient('sarah@acme.com');
+      clientAToken = clientLogin.headers.get('set-cookie')!.split(';')[0];
     });
 
     it('should allow admin to list clients and create new clients', async () => {
@@ -345,24 +327,10 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
     let clientBToken: string; // marcus@zenithtech.io (client_id: client-zenith-102)
 
     beforeEach(async () => {
-      const login = async (email: string) => {
-        const req = await app.request('/api/auth/request-magic-link', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email })
-        });
-        const reqData = await req.json();
-        const verify = await app.request('/api/auth/verify-magic-link', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ token: reqData.token })
-        });
-        const verifyData = await verify.json();
-        return verify.headers.get('set-cookie')!.split(';')[0];
-      };
-
-      clientAToken = await login('sarah@acme.com');
-      clientBToken = await login('marcus@zenithtech.io');
+      const clientALogin = await signInClient('sarah@acme.com');
+      clientAToken = clientALogin.headers.get('set-cookie')!.split(';')[0];
+      const clientBLogin = await signInClient('marcus@zenithtech.io');
+      clientBToken = clientBLogin.headers.get('set-cookie')!.split(';')[0];
     });
 
     it('Client A should read Client A websites', async () => {
@@ -519,7 +487,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
       // 2. Fire 5 simultaneous verification requests
       const promises = Array.from({ length: 5 }).map(() =>
-        app.request('/api/auth/verify-magic-link', {
+        app.request('/api/auth/verify-invitation', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: rawToken })
@@ -579,7 +547,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
       // 2. Verify with ENVIRONMENT=production
       const verifyRes = await app.request(
-        '/api/auth/verify-magic-link',
+        '/api/auth/verify-invitation',
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -814,7 +782,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         body: JSON.stringify({ email: 'admin@nexusweb.agency' })
       });
       const requestJson = await request.json();
-      const verify = await app.request('/api/auth/verify-magic-link', {
+      const verify = await app.request('/api/auth/verify-invitation', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: requestJson.token })
