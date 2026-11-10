@@ -186,15 +186,21 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     }
   };
 
-  const handleSendClientLogin = async (clientId: string) => {
+  const handleCreateClientLoginLink = async (clientId: string) => {
     setClientActionMessage(null);
     try {
-      const res = await fetch(`/api/admin/clients/${clientId}/send-login-link`, { method: 'POST' });
+      const res = await fetch(`/api/admin/clients/${clientId}/manual-login-link`, { method: 'POST' });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Unable to send login link');
-      setClientActionMessage(data.message || 'Login link sent.');
+      if (!res.ok) throw new Error(data.message || 'Unable to create login link');
+
+      try {
+        await navigator.clipboard.writeText(data.login_url);
+        setClientActionMessage(`Login link copied. Send it to the client; it expires in 12 hours and can only be used once.`);
+      } catch {
+        setClientActionMessage(`Copy this login link and send it to the client (expires in 12 hours): ${data.login_url}`);
+      }
     } catch (err: any) {
-      setClientActionMessage(err.message || 'Login link could not be sent.');
+      setClientActionMessage(err.message || 'Login link could not be created.');
     }
   };
 
@@ -573,7 +579,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
                       </span>
                     </td>
                     <td className="py-3 px-3">
-                      <button onClick={() => handleSendClientLogin(c.id)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Send login link</button>
+                      <button onClick={() => handleCreateClientLoginLink(c.id)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create & copy login link</button>
                     </td>
                   </tr>
                 ))}
