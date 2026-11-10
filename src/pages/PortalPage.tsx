@@ -15,7 +15,7 @@ import {
   Briefcase,
   FileText
 } from 'lucide-react';
-import { Client, Website, Domain, Project, Payment, ClientRequest, WebsiteHandover } from '../shared/types';
+import { Client, Website, Domain, Project, Payment, ClientRequest, WebsiteHandover, ClientService } from '../shared/types';
 
 interface PortalPageProps {
   navigate: (path: string) => void;
@@ -23,7 +23,7 @@ interface PortalPageProps {
 }
 
 export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
-  const [activeTab, setActiveTab] = useState<'dashboard' | 'websites' | 'requests' | 'billing' | 'handover'>('dashboard');
+  const [activeTab, setActiveTab] = useState<'dashboard' | 'services' | 'websites' | 'requests' | 'billing' | 'handover'>('dashboard');
 
   const [clientInfo, setClientInfo] = useState<Client | null>(null);
   const [websites, setWebsites] = useState<Website[]>([]);
@@ -32,6 +32,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<ClientRequest[]>([]);
   const [handovers, setHandovers] = useState<WebsiteHandover[]>([]);
+  const [clientServices, setClientServices] = useState<ClientService[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -50,14 +51,15 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
     setLoading(true);
     setError(null);
     try {
-      const [clientRes, webRes, domRes, projRes, payRes, reqRes, handRes] = await Promise.all([
+      const [clientRes, webRes, domRes, projRes, payRes, reqRes, handRes, servicesRes] = await Promise.all([
         fetch('/api/portal/my-client'),
         fetch('/api/portal/websites'),
         fetch('/api/portal/domains'),
         fetch('/api/portal/projects'),
         fetch('/api/portal/payments'),
         fetch('/api/portal/client-requests'),
-        fetch('/api/portal/website-handovers')
+        fetch('/api/portal/website-handovers'),
+        fetch('/api/portal/my-services')
       ]);
 
       if (clientRes.ok) {
@@ -87,6 +89,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
         const d = await reqRes.json();
         setRequests(d.requests || []);
       }
+      if (servicesRes.ok) { const d = await servicesRes.json(); setClientServices(d.client_services || []); }
       if (handRes.ok) {
         const d = await handRes.json();
         setHandovers(d.handovers || []);
@@ -226,6 +229,7 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
       <div className="flex overflow-x-auto space-x-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-medium">
         {[
           { id: 'dashboard', label: 'Overview & Organization', icon: Building },
+          { id: 'services', label: `My Services (${clientServices.length})`, icon: Briefcase },
           { id: 'websites', label: `My Websites (${websites.length})`, icon: Globe },
           { id: 'requests', label: `Change Requests (${requests.length})`, icon: Send },
           { id: 'billing', label: `Billing & Subscriptions (${payments.length})`, icon: DollarSign },
@@ -288,6 +292,22 @@ export const PortalPage: React.FC<PortalPageProps> = ({ navigate, user }) => {
                 </div>
               ))}
             </div>
+          </div>
+        </div>
+      )}
+
+
+      {/* CLIENT SERVICES */}
+      {activeTab === 'services' && (
+        <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-5">
+          <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Your Agency Services</h3><p className="text-xs text-slate-500 mt-1">Services currently assigned to your organization.</p></div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {clientServices.map(service => <div key={service.id} className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3">
+              <div className="flex items-start justify-between gap-3"><div><h4 className="font-semibold text-slate-900 dark:text-white">{service.service_name || 'Agency service'}</h4><p className="text-xs text-slate-500 capitalize">{service.service_category || 'Service'}</p></div><span className="text-[10px] uppercase font-semibold px-2 py-1 rounded bg-slate-100 dark:bg-slate-800">{service.status}</span></div>
+              <div className="text-sm font-semibold text-indigo-600 dark:text-indigo-400">{(service.agreed_price_cents / 100).toFixed(2)} USD <span className="text-xs font-normal text-slate-500">{service.billing_frequency === 'monthly' ? '/ month' : 'one-time'}</span></div>
+              <p className="text-xs text-slate-500">Start date: {service.start_date}</p>
+            </div>)}
+            {clientServices.length === 0 && <div className="col-span-full py-10 text-center text-sm text-slate-500">No services have been assigned to your account yet. Contact Novel Web Agency if you think this is incorrect.</div>}
           </div>
         </div>
       )}
