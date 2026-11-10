@@ -121,7 +121,7 @@ app.get('/api/health', async (c) => {
 
   return c.json({
     status: 'ok',
-    service: 'NexusWeb Agency API Engine',
+    service: 'Novel Web Agency API Engine',
     environment: c.env?.ENVIRONMENT || 'development',
     database: dbStatus,
     timestamp: new Date().toISOString()
