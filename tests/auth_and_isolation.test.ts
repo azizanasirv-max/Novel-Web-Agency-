@@ -208,6 +208,54 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(createJson.client.company).toBe('Stardust Media');
     });
 
+    it('creates a dedicated client tenant and refuses cross-tenant email reassignment', async () => {
+      const createRes = await app.request('/api/admin/clients', {
+        method: 'POST',
+        headers: { Cookie: adminToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'New Client Contact',
+          company: 'New Client Company',
+          contact_email: 'new-client@example.com'
+        })
+      });
+      expect(createRes.status).toBe(201);
+      const created = await createRes.json();
+      const db = getLocalSqliteDb();
+      const user = db.prepare('SELECT role, client_id FROM users WHERE email = ?').get('new-client@example.com') as any;
+      expect(user.role).toBe('client');
+      expect(user.client_id).toBe(created.client.id);
+
+      const conflictRes = await app.request('/api/admin/clients', {
+        method: 'POST',
+        headers: { Cookie: adminToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Attempted Reassignment',
+          company: 'Different Company',
+          contact_email: 'sarah@acme.com'
+        })
+      });
+      expect(conflictRes.status).toBe(409);
+    });
+
+    it('rejects client login invitation cleanly when transactional email secrets are absent', async () => {
+      const createRes = await app.request('/api/admin/clients', {
+        method: 'POST',
+        headers: { Cookie: adminToken, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: 'Invite Target',
+          company: 'Invite Company',
+          contact_email: 'invite-target@example.com'
+        })
+      });
+      const created = await createRes.json();
+      const inviteRes = await app.request(`/api/admin/clients/${created.client.id}/send-login-link`, {
+        method: 'POST',
+        headers: { Cookie: adminToken }
+      });
+      expect(inviteRes.status).toBe(503);
+      expect((await inviteRes.json()).error).toBe('Email Delivery Not Configured');
+    });
+
     it('CLIENT ACCESS RESTRICTION: should reject client users from accessing all admin endpoints', async () => {
       const adminEndpoints = [
         { path: '/api/admin/clients', method: 'GET' },
@@ -678,6 +726,18 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       // 2. Duplicate concurrent redemption MUST receive null because stmt.first() returns null when used = 1
       const result2 = await verifyMagicLink(d1Adapter, 'secret-d1-token', '1.2.3.4', 'TestBrowser');
       expect(result2).toBeNull();
+    });
+  });
+
+  describe('12. Disabled Unverified Integrations', () => {
+    it('does not accept unauthenticated payment webhooks without signature verification', async () => {
+      const response = await app.request('/api/webhooks/whop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: 'victim@example.com', amount: 999999, id: 'forged-payment' })
+      });
+      expect(response.status).toBe(503);
+      expect((await response.json()).error).toBe('Webhook Disabled');
     });
   });
 
