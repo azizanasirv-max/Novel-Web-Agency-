@@ -43,6 +43,7 @@ export const Header: React.FC<HeaderProps> = ({
             Agency Public
           </button>
           
+          {(!user || user.role === 'admin') && (
           <button
             onClick={() => navigate('/admin')}
             className={`flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 ${
@@ -52,7 +53,9 @@ export const Header: React.FC<HeaderProps> = ({
             <Shield className="w-4 h-4 text-slate-400 dark:text-slate-500" />
             Admin Dashboard
           </button>
+          )}
 
+          {(!user || user.role === 'client') && (
           <button
             onClick={() => navigate('/portal')}
             className={`flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 ${
@@ -62,7 +65,9 @@ export const Header: React.FC<HeaderProps> = ({
             <Layout className="w-4 h-4 text-slate-400 dark:text-slate-500" />
             Client Portal
           </button>
+          )}
 
+          {!user && (
           <button
             onClick={() => navigate('/login')}
             className={`flex items-center gap-1.5 hover:text-slate-900 dark:hover:text-white transition-colors whitespace-nowrap shrink-0 ${
@@ -72,6 +77,7 @@ export const Header: React.FC<HeaderProps> = ({
             <Lock className="w-4 h-4 text-slate-400 dark:text-slate-500" />
             Auth & Magic Links
           </button>
+          )}
         </nav>
 
         {/* Zone 3: Single Primary Action & Controls */}
