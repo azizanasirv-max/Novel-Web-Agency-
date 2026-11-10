@@ -1,11 +1,8 @@
 name: Bootstrap administrator credentials
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - ".github/workflows/bootstrap-admin.yml"
-      - "src/backend/app.ts"
+  # Credential rotation is deliberately manual; normal application deployments
+  # must never replace the administrator password or rate-limit secret.
   workflow_dispatch:
 
 permissions:
