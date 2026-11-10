@@ -43,6 +43,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [serviceName, setServiceName] = useState('');
   const [serviceCategory, setServiceCategory] = useState<'website' | 'maintenance' | 'design' | 'other'>('website');
   const [servicePrice, setServicePrice] = useState('');
+  const [assignmentPrice, setAssignmentPrice] = useState('');
+  const [assignmentFrequency, setAssignmentFrequency] = useState<'one_time' | 'monthly'>('one_time');
   const [serviceFrequency, setServiceFrequency] = useState<'one_time' | 'monthly'>('one_time');
   const [serviceMessage, setServiceMessage] = useState<string | null>(null);
 
@@ -163,13 +165,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       setServiceName(''); setServicePrice(''); setServiceMessage('Service added to the catalogue.'); await fetchAllData();
     } catch (err: any) { setServiceMessage(err.message || 'Service creation failed.'); }
   };
+  const toggleServiceActive = async (service: Service) => {
+    const res = await fetch(`/api/admin/services/${service.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_active: !service.is_active }) });
+    const data = await res.json();
+    if (!res.ok) { setServiceMessage(data.message || 'Unable to update service.'); return; }
+    await fetchAllData();
+  };
   const handleAssignService = async (e: React.FormEvent) => {
     e.preventDefault(); if (!serviceClientId || !selectedServiceId) return; setServiceMessage(null);
     const selected = services.find(s => s.id === selectedServiceId);
     try {
-      const res = await fetch(`/api/admin/clients/${serviceClientId}/services`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_id: selectedServiceId, agreed_price_cents: selected?.base_price_cents || 0, billing_frequency: selected?.pricing_model === 'monthly' ? 'monthly' : 'one_time' }) });
+      const res = await fetch(`/api/admin/clients/${serviceClientId}/services`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_id: selectedServiceId, agreed_price_cents: Math.round(Number(assignmentPrice || 0) * 100), billing_frequency: assignmentFrequency }) });
       const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Service assignment failed.');
-      setServiceMessage('Service assigned to client.'); setSelectedServiceId(''); await fetchClientServices(serviceClientId);
+      setServiceMessage('Service assigned to client.'); setSelectedServiceId(''); setAssignmentPrice(''); await fetchClientServices(serviceClientId);
     } catch (err: any) { setServiceMessage(err.message || 'Service assignment failed.'); }
   };
   const updateClientServiceStatus = async (assignment: ClientService, status: ClientService['status']) => {
@@ -687,15 +695,15 @@ Novel Web Agency`;
               <input type="number" min="0" step="0.01" value={servicePrice} onChange={e => setServicePrice(e.target.value)} placeholder="Default price (USD)" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs" />
               <button type="submit" className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Add Service</button>
             </form>
-            <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-2">Service</th><th className="py-3 px-2">Category</th><th className="py-3 px-2">Default price</th><th className="py-3 px-2">Billing</th><th className="py-3 px-2">Status</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {services.map(s => <tr key={s.id}><td className="py-3 px-2 font-semibold">{s.name}</td><td className="py-3 px-2 capitalize">{s.category}</td><td className="py-3 px-2">{s.currency} {(s.base_price_cents / 100).toFixed(2)}</td><td className="py-3 px-2">{s.pricing_model === 'monthly' ? 'Monthly' : s.pricing_model === 'custom' ? 'Custom' : 'One-time'}</td><td className="py-3 px-2">{s.is_active ? 'Active' : 'Inactive'}</td></tr>)}
-              {services.length === 0 && <tr><td colSpan={5} className="py-5 text-center text-slate-500">No services yet. Add your first service above.</td></tr>}
+            <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-2">Service</th><th className="py-3 px-2">Category</th><th className="py-3 px-2">Default price</th><th className="py-3 px-2">Billing</th><th className="py-3 px-2">Status</th><th className="py-3 px-2">Action</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {services.map(s => <tr key={s.id}><td className="py-3 px-2 font-semibold">{s.name}</td><td className="py-3 px-2 capitalize">{s.category}</td><td className="py-3 px-2">{s.currency} {(s.base_price_cents / 100).toFixed(2)}</td><td className="py-3 px-2">{s.pricing_model === 'monthly' ? 'Monthly' : s.pricing_model === 'custom' ? 'Custom' : 'One-time'}</td><td className="py-3 px-2">{s.is_active ? 'Active' : 'Inactive'}</td><td className="py-3 px-2"><button onClick={() => toggleServiceActive(s)} className="text-indigo-600 dark:text-indigo-400 font-semibold">{s.is_active ? 'Deactivate' : 'Activate'}</button></td></tr>)}
+              {services.length === 0 && <tr><td colSpan={6} className="py-5 text-center text-slate-500">No services yet. Add your first service above.</td></tr>}
             </tbody></table></div>
           </section>
           <section className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
             <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Assign Services to a Client</h3><p className="text-xs text-slate-500 mt-1">Assigned services will be visible in the selected client's portal.</p></div>
             <select value={serviceClientId} onChange={e => fetchClientServices(e.target.value)} className="w-full sm:max-w-sm px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="">Select a client</option>{clients.map(cl => <option key={cl.id} value={cl.id}>{cl.company} — {cl.name}</option>)}</select>
-            {serviceClientId && <form onSubmit={handleAssignService} className="flex flex-col sm:flex-row gap-2"><select required value={selectedServiceId} onChange={e => setSelectedServiceId(e.target.value)} className="flex-1 px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="">Choose service to assign</option>{services.filter(s => s.is_active && !clientServices.some(cs => cs.service_id === s.id)).map(s => <option key={s.id} value={s.id}>{s.name} — {s.currency} {(s.base_price_cents / 100).toFixed(2)}</option>)}</select><button disabled={!selectedServiceId} type="submit" className="px-4 py-2 rounded bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50">Assign Service</button></form>}
+            {serviceClientId && <form onSubmit={handleAssignService} className="flex flex-col sm:flex-row gap-2"><select required value={selectedServiceId} onChange={e => { const id = e.target.value; const service = services.find(s => s.id === id); setSelectedServiceId(id); setAssignmentPrice(service ? (service.base_price_cents / 100).toFixed(2) : ''); setAssignmentFrequency(service?.pricing_model === 'monthly' ? 'monthly' : 'one_time'); }} className="flex-1 px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="">Choose service to assign</option>{services.filter(s => s.is_active && !clientServices.some(cs => cs.service_id === s.id)).map(s => <option key={s.id} value={s.id}>{s.name} — {s.currency} {(s.base_price_cents / 100).toFixed(2)}</option>)}</select><input type="number" min="0" step="0.01" required value={assignmentPrice} onChange={e => setAssignmentPrice(e.target.value)} placeholder="Agreed price USD" className="w-full sm:w-36 px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs" /><select value={assignmentFrequency} onChange={e => setAssignmentFrequency(e.target.value as 'one_time' | 'monthly')} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="one_time">One-time</option><option value="monthly">Monthly</option></select><button disabled={!selectedServiceId} type="submit" className="px-4 py-2 rounded bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50">Assign Service</button></form>}
             {serviceMessage && <div role="status" className="p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs">{serviceMessage}</div>}
             {serviceClientId && <div className="space-y-2">{clientServices.map(a => <div key={a.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-xs"><div><div className="font-semibold">{a.service_name}</div><div className="text-slate-500">{a.billing_frequency} · {(a.agreed_price_cents / 100).toFixed(2)} USD · Since {a.start_date}</div></div><select value={a.status} onChange={e => updateClientServiceStatus(a, e.target.value as ClientService['status'])} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent"><option value="active">Active</option><option value="paused">Paused</option><option value="cancelled">Cancelled</option></select></div>)}{clientServices.length === 0 && <p className="text-xs text-slate-500">No services assigned to this client yet.</p>}</div>}
           </section>
