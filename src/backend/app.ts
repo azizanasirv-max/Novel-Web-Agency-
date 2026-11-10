@@ -805,7 +805,7 @@ app.post('/api/admin/prospects', requireAdmin, async (c) => {
   await db.execute(
     `INSERT INTO prospects (id, business_name, contact_name, contact_email, phone, location, website_status, source, qualification_status, notes, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [id, d.business_name, d.contact_name, d.contact_email.toLowerCase(), d.phone || null, d.location || null, d.website_status, d.source, d.qualification_status, d.notes || null, now, now]
+    [id, d.business_name, d.contact_name, d.contact_email.toLowerCase(), d.phone || null, d.location || null, d.website_status, d.source, d.qualification_status, d.notes ?? null, now, now]
   );
 
   const prospect = await db.queryFirst<Prospect>('SELECT * FROM prospects WHERE id = ?', [id]);
@@ -1280,7 +1280,7 @@ app.put('/api/admin/client-services/:id', requireAdmin, async (c) => {
   const now = new Date().toISOString();
   await db.execute(
     'UPDATE client_services SET status = ?, agreed_price_cents = ?, billing_frequency = ?, notes = ?, updated_at = ? WHERE id = ?',
-    [d.status ?? existing.status, d.agreed_price_cents ?? existing.agreed_price_cents, d.billing_frequency ?? existing.billing_frequency, d.notes === undefined ? existing.notes : d.notes, now, existing.id]
+    [d.status ?? existing.status, d.agreed_price_cents ?? existing.agreed_price_cents, d.billing_frequency ?? existing.billing_frequency, d.notes ?? existing.notes ?? null, now, existing.id]
   );
   const updated = await db.queryFirst<ClientService>(
     'SELECT cs.*, s.name AS service_name, s.category AS service_category FROM client_services cs JOIN services s ON s.id = cs.service_id WHERE cs.id = ?', [existing.id]
