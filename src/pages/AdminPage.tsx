@@ -53,6 +53,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [clientEmail, setClientEmail] = useState('');
   const [creatingClient, setCreatingClient] = useState(false);
   const [clientActionMessage, setClientActionMessage] = useState<string | null>(null);
+  const [invitation, setInvitation] = useState<{ name: string; email: string; url: string; expiresAt: string } | null>(null);
+  const [invitationCopied, setInvitationCopied] = useState(false);
   const [websiteClientId, setWebsiteClientId] = useState('');
   const [websiteName, setWebsiteName] = useState('');
   const [websiteSlug, setWebsiteSlug] = useState('');
@@ -174,7 +176,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to create client');
-      setClientActionMessage(`Client account created for ${clientEmail}. You can now send their login link.`);
+      setClientActionMessage(`Client account created for ${clientEmail}. Generate a secure invitation from the client list when you are ready to send it.`);
       setClientName('');
       setClientCompany('');
       setClientEmail('');
@@ -186,21 +188,47 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     }
   };
 
-  const handleCreateClientLoginLink = async (clientId: string) => {
+  const handleCreateClientLoginLink = async (client: any) => {
     setClientActionMessage(null);
+    setInvitationCopied(false);
     try {
-      const res = await fetch(`/api/admin/clients/${clientId}/manual-login-link`, { method: 'POST' });
+      const res = await fetch(`/api/admin/clients/${client.id}/manual-login-link`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Unable to create login link');
-
-      try {
-        await navigator.clipboard.writeText(data.login_url);
-        setClientActionMessage(`Login link copied. Send it to the client; it expires in 12 hours and can only be used once.`);
-      } catch {
-        setClientActionMessage(`Copy this login link and send it to the client (expires in 12 hours): ${data.login_url}`);
-      }
+      setInvitation({ name: client.name, email: client.contact_email, url: data.login_url, expiresAt: data.expires_at });
     } catch (err: any) {
       setClientActionMessage(err.message || 'Login link could not be created.');
+    }
+  };
+
+  const getInvitationEmail = () => {
+    if (!invitation) return '';
+    return `Hello ${invitation.name},
+
+Your client workspace at Novel Web Agency is ready.
+
+Use the secure button below to sign in:
+OPEN YOUR CLIENT PORTAL
+${invitation.url}
+
+This invitation link:
+• Expires in 12 hours
+• Can only be used once
+• Opens your private client workspace
+
+If you were not expecting this invitation, you can ignore this email.
+
+Regards,
+Novel Web Agency`;
+  };
+
+  const copyInvitationEmail = async () => {
+    if (!invitation) return;
+    try {
+      await navigator.clipboard.writeText(getInvitationEmail());
+      setInvitationCopied(true);
+    } catch {
+      setClientActionMessage('Clipboard access was blocked. Use the Open Gmail Draft button to prepare the message instead.');
     }
   };
 
@@ -579,7 +607,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
                       </span>
                     </td>
                     <td className="py-3 px-3">
-                      <button onClick={() => handleCreateClientLoginLink(c.id)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create & copy login link</button>
+                      <button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Prepare invitation</button>
                     </td>
                   </tr>
                 ))}
@@ -940,6 +968,30 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
         </div>
       )}
 
+      {invitation && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-labelledby="invitation-title">
+          <div className="w-full max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="bg-slate-950 px-6 py-6 text-white">
+              <div className="flex items-start justify-between gap-4">
+                <div><div className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-300">Client onboarding</div><h3 id="invitation-title" className="mt-2 text-2xl font-semibold">Your invitation is ready</h3><p className="mt-2 text-sm text-slate-300">A secure sign-in link has been created for {invitation.name}.</p></div>
+                <button type="button" onClick={() => setInvitation(null)} aria-label="Close invitation" className="rounded-lg px-3 py-1 text-slate-300 hover:bg-white/10">✕</button>
+              </div>
+            </div>
+            <div className="space-y-5 p-6">
+              <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60">
+                <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Recipient</div><div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">{invitation.name}</div><div className="text-xs text-slate-500">{invitation.email}</div>
+                <div className="mt-4 flex flex-wrap gap-2 text-[11px]"><span className="rounded-full bg-emerald-100 px-3 py-1 font-semibold text-emerald-800">12-hour expiry</span><span className="rounded-full bg-indigo-100 px-3 py-1 font-semibold text-indigo-800">Single use</span></div>
+              </div>
+              <div className="space-y-2"><div className="text-xs font-semibold text-slate-700 dark:text-slate-300">Email preview</div><div className="rounded-2xl border border-slate-200 p-5 dark:border-slate-700"><div className="text-sm font-semibold text-slate-900 dark:text-white">Your Novel Web Agency client portal is ready</div><p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Hello {invitation.name}, your private client workspace is ready. Use the secure link below to sign in.</p><div className="my-4"><span className="inline-flex rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">OPEN YOUR CLIENT PORTAL</span></div><p className="break-all text-xs text-indigo-600">{invitation.url}</p><p className="mt-3 text-xs text-slate-500">This link expires in 12 hours and can only be used once.</p></div></div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <button type="button" onClick={copyInvitationEmail} className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">{invitationCopied ? 'Email message copied' : 'Copy email message'}</button>
+                <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(invitation.email)}&su=${encodeURIComponent('Your Novel Web Agency client portal is ready')}&body=${encodeURIComponent(getInvitationEmail())}`} target="_blank" rel="noopener noreferrer" className="rounded-xl bg-indigo-600 px-4 py-3 text-center text-sm font-semibold text-white hover:bg-indigo-700">Open Gmail draft</a>
+              </div>
+              <p className="text-[11px] leading-5 text-slate-500">The invitation URL is a bearer credential. Send it only to the intended recipient. Creating another invitation invalidates previous unused links.</p>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
