@@ -27,7 +27,7 @@ export async function sendTransactionalEmail(
   config: EmailSenderConfig
 ): Promise<EmailDeliveryResult> {
   const apiKey = config.resendApiKey || (typeof process !== 'undefined' ? process.env?.RESEND_API_KEY : undefined);
-  const fromEmail = config.fromEmail || (typeof process !== 'undefined' ? process.env?.EMAIL_FROM : undefined) || 'NexusWeb Auth <auth@nexusweb.agency>';
+  const fromEmail = config.fromEmail || (typeof process !== 'undefined' ? process.env?.EMAIL_FROM : undefined) || 'Novel Web Agency <auth@nexusweb.agency>';
 
   if (!apiKey) {
     return {
