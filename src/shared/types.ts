@@ -1,5 +1,5 @@
 /**
- * Shared Type Definitions for NexusWeb Agency Platform
+ * Shared Type Definitions for Novel Web Agency
  */
 
 export type UserRole = 'admin' | 'client';
