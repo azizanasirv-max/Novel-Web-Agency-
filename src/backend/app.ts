@@ -1249,7 +1249,7 @@ app.post('/api/admin/clients/:id/services', requireAdmin, async (c) => {
   const parsed = AssignClientServiceSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) return c.json({ error: 'Validation Error', details: parsed.error.format() }, 400);
   const db = getDb(c.env?.DB);
-  const clientId = c.req.param('id');
+  const clientId = c.req.param('id') || '';
   const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
   const d = parsed.data;
@@ -1293,7 +1293,7 @@ app.patch('/api/admin/clients/:id/status', requireAdmin, async (c) => {
   const parsed = UpdateClientStatusSchema.safeParse(await c.req.json().catch(() => ({})));
   if (!parsed.success) return c.json({ error: 'Validation Error', details: parsed.error.format() }, 400);
   const db = getDb(c.env?.DB);
-  const id = c.req.param('id');
+  const id = c.req.param('id') || '';
   const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [id]);
   if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
   const now = new Date().toISOString();
