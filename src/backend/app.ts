@@ -30,9 +30,14 @@ import {
   CreateProjectSchema,
   CreatePaymentSchema,
   CreateClientRequestSchema,
-  UpdateClientRequestSchema
+  UpdateClientRequestSchema,
+  CreateServiceSchema,
+  UpdateServiceSchema,
+  AssignClientServiceSchema,
+  UpdateClientServiceSchema,
+  UpdateClientStatusSchema
 } from '../shared/schemas';
-import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, ClientRequest, WebsiteHandover } from '../shared/types';
+import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService } from '../shared/types';
 import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
 
@@ -1185,3 +1190,126 @@ app.post('/api/portal/websites/:id/export-request', requireAuth, async (c) => {
   return c.json({ success: true, message: 'Website ownership transfer / code export requested successfully. Agency admin will review within 24 hours.' });
 });
 
+
+
+// ----------------------------------------------------
+// Stage 3: Service catalogue, client assignments and lifecycle
+// ----------------------------------------------------
+
+app.get('/api/admin/services', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const services = await db.query<Service>('SELECT * FROM services ORDER BY is_active DESC, name ASC');
+  return c.json({ services });
+});
+
+app.post('/api/admin/services', requireAdmin, async (c) => {
+  const parsed = CreateServiceSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: 'Validation Error', details: parsed.error.format() }, 400);
+  const db = getDb(c.env?.DB);
+  const d = parsed.data;
+  const id = 'svc-' + crypto.randomUUID();
+  const now = new Date().toISOString();
+  await db.execute(
+    'INSERT INTO services (id, name, description, category, pricing_model, base_price_cents, currency, is_active, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, d.name, d.description || null, d.category, d.pricing_model, d.base_price_cents, d.currency, d.is_active ? 1 : 0, now, now]
+  );
+  await logAuditEvent(db, c.get('user').id, null, 'SERVICE_CREATED', 'SERVICE', id, { name: d.name }, c.req.header('cf-connecting-ip') || null);
+  const service = await db.queryFirst<Service>('SELECT * FROM services WHERE id = ?', [id]);
+  return c.json({ success: true, service }, 201);
+});
+
+app.put('/api/admin/services/:id', requireAdmin, async (c) => {
+  const parsed = UpdateServiceSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: 'Validation Error', details: parsed.error.format() }, 400);
+  const db = getDb(c.env?.DB);
+  const existing = await db.queryFirst<Service>('SELECT * FROM services WHERE id = ?', [c.req.param('id')]);
+  if (!existing) return c.json({ error: 'Not Found', message: 'Service not found.' }, 404);
+  const d = parsed.data;
+  const now = new Date().toISOString();
+  await db.execute(
+    'UPDATE services SET name = ?, description = ?, category = ?, pricing_model = ?, base_price_cents = ?, currency = ?, is_active = ?, updated_at = ? WHERE id = ?',
+    [d.name ?? existing.name, d.description === undefined ? existing.description : d.description, d.category ?? existing.category, d.pricing_model ?? existing.pricing_model, d.base_price_cents ?? existing.base_price_cents, d.currency ?? existing.currency, d.is_active === undefined ? existing.is_active : (d.is_active ? 1 : 0), now, existing.id]
+  );
+  const service = await db.queryFirst<Service>('SELECT * FROM services WHERE id = ?', [existing.id]);
+  return c.json({ success: true, service });
+});
+
+app.get('/api/admin/clients/:id/services', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [c.req.param('id')]);
+  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+  const services = await db.query<ClientService>(
+    'SELECT cs.*, s.name AS service_name, s.category AS service_category FROM client_services cs JOIN services s ON s.id = cs.service_id WHERE cs.client_id = ? ORDER BY cs.created_at DESC',
+    [client.id]
+  );
+  return c.json({ client_services: services });
+});
+
+app.post('/api/admin/clients/:id/services', requireAdmin, async (c) => {
+  const parsed = AssignClientServiceSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: 'Validation Error', details: parsed.error.format() }, 400);
+  const db = getDb(c.env?.DB);
+  const clientId = c.req.param('id');
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
+  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+  const d = parsed.data;
+  const service = await db.queryFirst<Service>('SELECT * FROM services WHERE id = ? AND is_active = 1', [d.service_id]);
+  if (!service) return c.json({ error: 'Not Found', message: 'Active service not found.' }, 404);
+  const existing = await db.queryFirst<ClientService>('SELECT * FROM client_services WHERE client_id = ? AND service_id = ?', [clientId, d.service_id]);
+  if (existing) return c.json({ error: 'Conflict', message: 'This service is already assigned to this client. Update the existing assignment instead.' }, 409);
+  const id = 'cservice-' + crypto.randomUUID();
+  const now = new Date().toISOString();
+  await db.execute(
+    'INSERT INTO client_services (id, client_id, service_id, status, agreed_price_cents, billing_frequency, start_date, notes, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [id, clientId, d.service_id, 'active', d.agreed_price_cents, d.billing_frequency, d.start_date || now.slice(0, 10), d.notes || null, now, now]
+  );
+  await logAuditEvent(db, c.get('user').id, clientId, 'CLIENT_SERVICE_ASSIGNED', 'CLIENT_SERVICE', id, { service_id: d.service_id, agreed_price_cents: d.agreed_price_cents }, c.req.header('cf-connecting-ip') || null);
+  const assignment = await db.queryFirst<ClientService>(
+    'SELECT cs.*, s.name AS service_name, s.category AS service_category FROM client_services cs JOIN services s ON s.id = cs.service_id WHERE cs.id = ?', [id]
+  );
+  return c.json({ success: true, client_service: assignment }, 201);
+});
+
+app.put('/api/admin/client-services/:id', requireAdmin, async (c) => {
+  const parsed = UpdateClientServiceSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: 'Validation Error', details: parsed.error.format() }, 400);
+  const db = getDb(c.env?.DB);
+  const existing = await db.queryFirst<ClientService>('SELECT * FROM client_services WHERE id = ?', [c.req.param('id')]);
+  if (!existing) return c.json({ error: 'Not Found', message: 'Client service assignment not found.' }, 404);
+  const d = parsed.data;
+  const now = new Date().toISOString();
+  await db.execute(
+    'UPDATE client_services SET status = ?, agreed_price_cents = ?, billing_frequency = ?, notes = ?, updated_at = ? WHERE id = ?',
+    [d.status ?? existing.status, d.agreed_price_cents ?? existing.agreed_price_cents, d.billing_frequency ?? existing.billing_frequency, d.notes === undefined ? existing.notes : d.notes, now, existing.id]
+  );
+  const updated = await db.queryFirst<ClientService>(
+    'SELECT cs.*, s.name AS service_name, s.category AS service_category FROM client_services cs JOIN services s ON s.id = cs.service_id WHERE cs.id = ?', [existing.id]
+  );
+  await logAuditEvent(db, c.get('user').id, existing.client_id, 'CLIENT_SERVICE_UPDATED', 'CLIENT_SERVICE', existing.id, d, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, client_service: updated });
+});
+
+app.patch('/api/admin/clients/:id/status', requireAdmin, async (c) => {
+  const parsed = UpdateClientStatusSchema.safeParse(await c.req.json().catch(() => ({})));
+  if (!parsed.success) return c.json({ error: 'Validation Error', details: parsed.error.format() }, 400);
+  const db = getDb(c.env?.DB);
+  const id = c.req.param('id');
+  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [id]);
+  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
+  const now = new Date().toISOString();
+  await db.execute('UPDATE clients SET status = ?, updated_at = ? WHERE id = ?', [parsed.data.status, now, id]);
+  await logAuditEvent(db, c.get('user').id, id, 'CLIENT_STATUS_UPDATED', 'CLIENT', id, { from: client.status, to: parsed.data.status }, c.req.header('cf-connecting-ip') || null);
+  const updated = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [id]);
+  return c.json({ success: true, client: updated });
+});
+
+app.get('/api/portal/my-services', requireAuth, async (c) => {
+  const user = c.get('user');
+  if (user.role !== 'client' || !user.client_id) return c.json({ error: 'Forbidden', message: 'Client account required.' }, 403);
+  const db = getDb(c.env?.DB);
+  const services = await db.query<ClientService>(
+    'SELECT cs.*, s.name AS service_name, s.description AS service_description, s.category AS service_category, s.pricing_model FROM client_services cs JOIN services s ON s.id = cs.service_id WHERE cs.client_id = ? ORDER BY cs.created_at DESC',
+    [user.client_id]
+  );
+  return c.json({ client_services: services });
+});
