@@ -5,6 +5,16 @@ import { User, Session, AuthContext } from '../shared/types';
 import crypto from 'node:crypto';
 
 export const SESSION_COOKIE_NAME = 'nexus_session';
+
+/** Redact email addresses in security audit metadata. */
+export function maskEmail(email: string): string {
+  const parts = email.trim().toLowerCase().split('@');
+  if (parts.length !== 2) return '***';
+  const [local, domain] = parts;
+  if (local.length <= 2) return `${local[0] || '*'}***@${domain}`;
+  return `${local[0]}***${local[local.length - 1]}@${domain}`;
+}
+
 export const MAGIC_LINK_EXPIRY_MINUTES = 12 * 60;
 export const SESSION_EXPIRY_DAYS = 30;
 
