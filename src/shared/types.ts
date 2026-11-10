@@ -147,3 +147,31 @@ export interface AuthContext {
 }
 
 
+
+export interface Service {
+  id: string;
+  name: string;
+  description: string | null;
+  category: 'website' | 'maintenance' | 'design' | 'other';
+  pricing_model: 'one_time' | 'monthly' | 'custom';
+  base_price_cents: number;
+  currency: string;
+  is_active: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClientService {
+  id: string;
+  client_id: string;
+  service_id: string;
+  status: 'active' | 'paused' | 'cancelled';
+  agreed_price_cents: number;
+  billing_frequency: 'one_time' | 'monthly';
+  start_date: string;
+  notes: string | null;
+  created_at: string;
+  updated_at: string;
+  service_name?: string;
+  service_category?: Service['category'];
+}
