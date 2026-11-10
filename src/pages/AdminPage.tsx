@@ -17,7 +17,7 @@ import {
   Trash2,
   ArrowRight
 } from 'lucide-react';
-import { AuditEvent, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService, ProjectUpdate } from '../shared/types';
+import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -42,7 +42,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [projectOperationsMessage, setProjectOperationsMessage] = useState<string | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<ClientRequest[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditEvent[]>([]);
   const [services, setServices] = useState<Service[]>([]);
   const [clientServices, setClientServices] = useState<ClientService[]>([]);
   const [serviceClientId, setServiceClientId] = useState('');
@@ -94,15 +93,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, auditRes] = await Promise.all([
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes] = await Promise.all([
         fetch('/api/admin/overview'),
         fetch('/api/admin/clients'),
         fetch('/api/admin/websites'),
         fetch('/api/admin/prospects'),
         fetch('/api/admin/projects'),
         fetch('/api/admin/payments'),
-        fetch('/api/admin/client-requests'),
-        fetch('/api/admin/audit-logs')
+        fetch('/api/admin/client-requests')
       ]);
 
       if (ovRes.ok) {
@@ -554,37 +552,6 @@ Novel Web Agency`;
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Recent Security Audit Logs</h3>
-              <div className="space-y-3">
-                {auditLogs.slice(0, 5).map(log => (
-                  <div key={log.id} className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs">
-                    <div>
-                      <span className="font-mono font-semibold text-indigo-600 dark:text-indigo-400">{log.action}</span>
-                      <div className="text-[11px] text-slate-500">Target: {log.resource_type} ({log.resource_id || 'system'})</div>
-                    </div>
-                    <span className="text-[11px] text-slate-400 font-mono">{new Date(log.created_at).toLocaleTimeString()}</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-              <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Recent Client Change Requests</h3>
-              <div className="space-y-3">
-                {requests.slice(0, 5).map(req => (
-                  <div key={req.id} className="flex items-center justify-between p-3 rounded-lg bg-slate-50 dark:bg-slate-800/50 text-xs">
-                    <div>
-                      <span className="font-semibold text-slate-900 dark:text-white">{req.title}</span>
-                      <div className="text-[11px] text-slate-500">{req.description}</div>
-                    </div>
-                    <span className="px-2 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 uppercase">
-                      {req.status}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
           </div>
         </div>
       )}
