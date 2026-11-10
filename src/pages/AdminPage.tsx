@@ -671,7 +671,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
             <select value={paymentStatus} onChange={e => setPaymentStatus(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="succeeded">Succeeded</option><option value="pending">Pending</option><option value="failed">Failed</option></select>
             <span className="md:col-span-3 text-[11px] text-slate-500 self-center">Amounts are entered in the smallest currency unit. USD 250.00 = 25000 cents.</span>
           </form>
-          {paymentMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800">{paymentMessage}</div>
+          {paymentMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800">{paymentMessage}</div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
