@@ -1104,7 +1104,7 @@ app.post('/api/webhooks/whop', async (c) => {
   try { event=JSON.parse(rawBody); } catch { return c.json({error:'Bad Request'},400); }
   const eventType=String(event.type||'');
   if (eventType!=='payment.succeeded') return c.json({received:true,ignored:true});
-  const paymentId=String(event.data?.id||'');
+  const paymentId=String(event.data?.id||event.data?.object?.id||event.data?.payment?.id||'');
   if (!paymentId.startsWith('pay_')) return c.json({error:'Invalid payment event'},400);
   const db=getDb(c.env?.DB);
   const already=await db.queryFirst<any>('SELECT id FROM whop_webhook_events WHERE id=?',[verified.id]);
@@ -1130,7 +1130,7 @@ app.post('/api/webhooks/whop', async (c) => {
     console.error('[WHOP_PAYMENT_AMOUNT_MISMATCH]',{paymentId,planKey:configuredPlan.plan_key,paidAmount});
     return c.json({error:'Payment amount mismatch'},409);
   }
-  const email=String(payment.customer_email||payment.user?.email||payment.user_email||'').trim().toLowerCase();
+  const email=String(payment.customer_email||payment.customer?.email||payment.user?.email||payment.user_email||payment.membership?.user?.email||'').trim().toLowerCase();
   if(!email) return c.json({error:'Payment customer email missing'},409);
   const intent=await db.queryFirst<any>(
     `SELECT i.*,cl.contact_email FROM whop_checkout_intents i JOIN clients cl ON cl.id=i.client_id
@@ -1710,318 +1710,7 @@ app.post('/api/admin/domains/:id/refresh', requireAdmin, async (c) => {
 });
 
 
-/* ----------------------------------------------------
- * Contract management — versioned master and immutable client snapshots
- * ---------------------------------------------------- */
-const DEFAULT_CONTRACT_BODY = `WEBSITE DESIGN, DEVELOPMENT & MAINTENANCE AGREEMENT
-
-1. PARTIES
-Service Provider: Novel Web Agency
-Agency legal name: [AGENCY LEGAL NAME]
-Agency address: [AGENCY ADDRESS]
-Agency email: [AGENCY EMAIL]
-Client legal name: [CLIENT FULL NAME]
-Business name: [CLIENT BUSINESS NAME]
-Client address: [CLIENT ADDRESS]
-Client email: [CLIENT EMAIL]
-Effective date: [DATE]
-
-2. SERVICES AND SCOPE
-The Service Provider will provide only the website design, development, publishing and maintenance services expressly listed in the Project Scope.
-
-3. FEES AND PAYMENT
-The Client will select one fixed-price option at checkout: Website Launch at USD $499.99 one-time; Essential Website Care at USD $99.99 per month; or Growth Website Care at USD $149.99 per month. The selected Whop plan and its payment receipt form the fee schedule for this Agreement. The applicable selected-plan charge must be successfully paid before development begins. Monthly subscriptions renew every 30 days and may be cancelled before the next billing period under the terms below. Additional work requires written approval and may incur additional fees.
-
-4. TIMELINE
-Work begins after signature, confirmed payment for the selected plan and receipt of required materials. Estimated delivery: [DELIVERY DATE]. Client delays and third-party dependencies may extend this estimate.
-
-5. CLIENT RESPONSIBILITIES
-The Client will provide accurate business information, lawful content and images, timely feedback, and required access.
-
-6. REVISIONS AND APPROVAL
-Included revision rounds: [NUMBER]. Revisions must remain within the agreed scope. New features require a written change agreement. Client approval is required before publication.
-
-7. OWNERSHIP AND HANDOVER
-After all amounts due are paid, the Client owns the final custom website materials specifically created and paid for, excluding third-party materials, pre-existing tools and reusable components. Client-supplied content remains Client property. Domain ownership should remain with the Client wherever practicable. The Service Provider will provide the agreed handover after completion and payment.
-
-8. HOSTING AND MAINTENANCE
-Maintenance includes only the routine updates, reasonable content corrections and troubleshooting specified in the scope. Domain registration, premium licenses, third-party services and external costs are excluded unless listed. Uninterrupted availability is not guaranteed.
-
-9. THIRD-PARTY SERVICES AND RESULTS
-Third-party services remain subject to their own terms and availability. No search ranking, traffic, lead, sales or revenue outcome is guaranteed unless expressly agreed in writing.
-
-10. CONFIDENTIALITY
-Each Party will reasonably protect confidential information received during this engagement and use it only for this Agreement.
-
-11. CANCELLATION AND REFUNDS
-Either Party may request termination by written notice. Client remains responsible for work performed and approved expenses. Refunds are assessed according to work completed, applicable law and mandatory consumer rights. Outstanding amounts remain payable.
-
-12. LIMITATION OF LIABILITY
-To the extent permitted by law, neither Party is liable for indirect or consequential losses. Nothing excludes liability that cannot legally be excluded.
-
-13. GOVERNING LAW AND DISPUTES
-The Parties will first attempt good-faith resolution. Governing law and venue: [COUNTRY / STATE / JURISDICTION].
-
-14. ELECTRONIC SIGNATURES
-The Parties agree to electronic signing. This Agreement takes effect when both required signers have completed signing, subject to applicable law.
-
-15. ENTIRE AGREEMENT
-This Agreement and the Project Scope form the entire agreement. Changes must be recorded in writing and accepted by both Parties.
-
-PROJECT SCOPE
-Project: [PROJECT NAME]
-Website type: [WEBSITE TYPE]
-Deliverables: [DELIVERABLES]
-Exclusions: [EXCLUSIONS]
-Start date: [START DATE]
-Delivery date: [DELIVERY DATE]
-Revision rounds: [NUMBER]
-Setup fee: [SETUP FEE]
-Monthly maintenance: [MONTHLY FEE]
-Additional terms: [ADDITIONAL TERMS]
-
-SIGNATURES
-SERVICE PROVIDER — Novel Web Agency
-Authorized representative: [AGENCY REPRESENTATIVE]
-CLIENT
-Full legal name: [CLIENT FULL NAME]
-Authorized representative: [CLIENT REPRESENTATIVE]`;
-
-function contractHtml(title: string, body: string) {
-  const escape = (v: string) => v.replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch] as string));
-  return '<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;color:#17212b;font-size:12pt;line-height:1.55;margin:48px}h1{font-size:20pt}pre{white-space:pre-wrap;font:inherit;overflow-wrap:anywhere}</style></head><body><h1>'+escape(title)+'</h1><pre>'+escape(body)+'</pre></body></html>';
-}
-function contractStatus(status: string) {
-  const s=(status||'').toLowerCase();
-  if (s==='completed' || s==='manually completed' || s==='complete') return 'completed';
-  if (s==='declined' || s==='canceled' || s==='cancelled') return 'declined';
-  if (s==='expired') return 'expired';
-  if (s==='pending' || s==='in_progress') return 'partially_signed';
-  if (s==='sent' || s==='viewed' || s==='bounced') return s;
-  return 'sent';
-}
-async function getContractForUser(db: ReturnType<typeof getDb>, id: string, user: User) {
-  const row=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE id = ?', [id]);
-  if (!row) return null;
-  if (user.role==='client' && row.client_id!==user.client_id) return null;
-  return row;
-}
-
-app.get('/api/contracts/template', requireAdmin, async (c) => {
-  const db=getDb(c.env?.DB);
-  let template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?', ['contract-master']);
-  if (!template) {
-    const now=new Date().toISOString();
-    await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',
-      ['contract-master', 'Website Design, Development & Maintenance Agreement', DEFAULT_CONTRACT_BODY, 1, c.get('user').id, now]);
-    template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?', ['contract-master']);
-    await db.execute('INSERT OR IGNORE INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)', ['contract-version-1','contract-master',1,template.title,template.body,c.get('user').id,now]);
-  }
-  const draft=await db.queryFirst<any>('SELECT * FROM contract_template_drafts WHERE id = ?', ['contract-master']);
-  const versions=await db.query<any>('SELECT version,title,updated_by,created_at FROM contract_template_versions WHERE template_id = ? ORDER BY version DESC LIMIT 30',['contract-master']);
-  return c.json({template,draft:draft||null,versions});
-});
-
-app.put('/api/contracts/template', requireAdmin, async (c) => {
-  const body=await c.req.json().catch(()=>({}));
-  const title=boundedText(body.title,160) || 'Service Agreement';
-  const text=typeof body.body==='string' ? body.body : '';
-  if (text.trim().length<100 || text.length>60000) return c.json({error:'Validation Error',message:'Contract text must be between 100 and 60,000 characters.'},400);
-  const db=getDb(c.env?.DB); const now=new Date().toISOString();
-  await db.execute('INSERT INTO contract_template_drafts (id,title,body,updated_by,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,updated_by=excluded.updated_by,updated_at=excluded.updated_at',
-    ['contract-master',title,text,c.get('user').id,now]);
-  await logAuditEvent(db,c.get('user').id,null,'CONTRACT_TEMPLATE_DRAFT_SAVED','CONTRACT_TEMPLATE','contract-master',null,c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,draft:{id:'contract-master',title,body:text,updated_at:now}});
-});
-
-app.post('/api/contracts/template/publish', requireAdmin, async (c) => {
-  const db=getDb(c.env?.DB); const draft=await db.queryFirst<any>('SELECT * FROM contract_template_drafts WHERE id = ?',['contract-master']);
-  if (!draft) return c.json({error:'Not Found',message:'Save a contract draft before publishing.'},409);
-  const current=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
-  const version=(current?.version||0)+1; const now=new Date().toISOString();
-  await db.execute('UPDATE contract_templates SET title=?,body=?,version=?,updated_by=?,updated_at=? WHERE id=?',[draft.title,draft.body,version,c.get('user').id,now,'contract-master']);
-  await db.execute('INSERT INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)',['contract-version-'+version,'contract-master',version,draft.title,draft.body,c.get('user').id,now]);
-  await db.execute('DELETE FROM contract_template_drafts WHERE id = ?',['contract-master']);
-  await logAuditEvent(db,c.get('user').id,null,'CONTRACT_TEMPLATE_PUBLISHED','CONTRACT_TEMPLATE','contract-master',{version},c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,template:{id:'contract-master',title:draft.title,body:draft.body,version,updated_at:now}});
-});
-
-app.get('/api/contracts', requireAuth, async (c) => {
-  const user=c.get('user'); const db=getDb(c.env?.DB);
-  const rows=user.role==='admin'
-    ? await db.query<any>('SELECT cc.*, cl.name AS client_name, cl.company AS client_company, cl.contact_email FROM client_contracts cc JOIN clients cl ON cl.id=cc.client_id ORDER BY cc.created_at DESC LIMIT 200')
-    : await db.query<any>('SELECT * FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 100',[user.client_id]);
-  return c.json({contracts:rows});
-});
-
-app.post('/api/contracts', requireAdmin, async (c) => {
-  const body=await c.req.json().catch(()=>({}));
-  const clientId=boundedText(body.client_id,100);
-  if (!clientId) return c.json({error:'Validation Error',message:'Select a client.'},400);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ? AND status = ?', [clientId,'active']);
-  if (!client) return c.json({error:'Not Found',message:'Active client not found.'},404);
-  const adminEmail=(c.env?.ADMIN_EMAIL || (typeof process!=='undefined'?process.env?.ADMIN_EMAIL:undefined) || 'aziza.nasir.v@gmail.com').trim().toLowerCase();
-  const adminName='Novel Web Agency';
-  if (!adminEmail) return c.json({error:'Configuration Required',message:'ADMIN_EMAIL must be configured before sending contracts.'},503);
-  const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
-  if (!apiKey) return c.json({error:'Configuration Required',message:'SIGNWELL_API_KEY is not configured on this Worker.'},503);
-  const origin=(c.env?.APP_URL||getPublicOrigin(c)).replace(/\/+$/,'');
-  try { await ensureSignWellWebhook(db,apiKey,origin); } catch(err) { console.error('[SIGNWELL_WEBHOOK_SETUP]',err); }
-  let template=await db.queryFirst<any>('SELECT * FROM contract_templates ORDER BY updated_at DESC LIMIT 1');
-  if (!template) {
-    const now=new Date().toISOString();
-    await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',
-      ['contract-master','Website Design, Development & Maintenance Agreement',DEFAULT_CONTRACT_BODY,1,c.get('user').id,now]);
-    template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
-    await db.execute('INSERT OR IGNORE INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)',['contract-version-1','contract-master',1,template.title,template.body,c.get('user').id,now]);
-  }
-  const id='contract-'+crypto.randomUUID(); const now=new Date().toISOString();
-  const title=template.title+' — '+(client.company||client.name);
-  let profile:Record<string,any>={};try{profile=JSON.parse((client as any).business_profile_json||'{}');}catch{}
-  const issuedBody=template.body
-    .replaceAll('[CLIENT FULL NAME]',client.name)
-    .replaceAll('[CLIENT BUSINESS NAME]',client.company||client.name)
-    .replaceAll('[CLIENT EMAIL]',client.contact_email)
-    .replaceAll('[CLIENT ADDRESS]',profile.address||'[CLIENT ADDRESS]')
-    .replaceAll('[CLIENT PHONE]',profile.phone||'[CLIENT PHONE]')
-    .replaceAll('[BUSINESS CATEGORY]',profile.category||'[BUSINESS CATEGORY]')
-    .replaceAll('[BUSINESS DESCRIPTION]',profile.about||'[BUSINESS DESCRIPTION]')
-    .replaceAll('[BUSINESS SERVICES]',profile.services||'[BUSINESS SERVICES]')
-    .replaceAll('[AGENCY EMAIL]',adminEmail)
-    .replaceAll('[DATE]',new Date().toISOString().slice(0,10));
-  const html=contractHtml(title,issuedBody);
-  const base64=btoa(unescape(encodeURIComponent(html)));
-  const response=await fetch('https://www.signwell.com/api/v1/documents', {
-    method:'POST',
-    headers:{'X-Api-Key':apiKey,'Content-Type':'application/json'},
-    body:JSON.stringify({
-      test_mode:false,
-      name:title,
-      subject:'Please review and sign your service agreement',
-      message:'Please review the attached service agreement and complete your electronic signature.',
-      files:[{name:'service-agreement.html',file_base64:base64}],
-      recipients:[
-        {id:'1',placeholder_name:'Agency',name:adminName,email:adminEmail},
-        {id:'2',placeholder_name:'Client',name:client.name,email:client.contact_email}
-      ],
-      draft:false,
-      with_signature_page:true,
-      embedded_signing:true,
-      embedded_signing_notifications:true,
-      apply_signing_order:false,
-      reminders:true,
-      metadata:{nexus_contract_id:id,client_id:client.id,template_version:String(template.version)}
-    })
-  });
-  const result:any=await response.json().catch(()=>({}));
-  if (!response.ok || !result.id) {
-    console.error('[SIGNWELL_CREATE_FAILED]',response.status,result);
-    return c.json({error:'SignWell Error',message:'SignWell could not create the signature request. Check the API key, account quota and SignWell response.'},502);
-  }
-  const recipients=Array.isArray(result.recipients)?result.recipients:[];
-  const agency=recipients.find((r:any)=>String(r.id)==='1')||recipients[0];
-  const customer=recipients.find((r:any)=>String(r.id)==='2')||recipients[1];
-  await db.execute('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,signwell_document_id,agency_signing_url,client_signing_url,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-    [id,client.id,template.version,title,issuedBody,'sent',result.id,agency?.embedded_signing_url||agency?.signing_url||null,customer?.embedded_signing_url||customer?.signing_url||null,c.get('user').id,now,now]);
-  await logAuditEvent(db,c.get('user').id,client.id,'CONTRACT_SENT','CONTRACT',id,{signwell_document_id:result.id,template_version:template.version},c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,contract_id:id,signwell_document_id:result.id,status:'sent',agency_signing_url:agency?.embedded_signing_url||agency?.signing_url||null},201);
-});
-
-app.get('/api/contracts/:id', requireAuth, async (c) => {
-  const row=await getContractForUser(getDb(c.env?.DB),c.req.param('id') || '',c.get('user'));
-  if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
-  return c.json({contract:row});
-});
-
-app.post('/api/contracts/:id/refresh', requireAuth, async (c) => {
-  const db=getDb(c.env?.DB); const row=await getContractForUser(db,c.req.param('id') || '',c.get('user'));
-  if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
-  const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
-  if (!apiKey || !row.signwell_document_id) return c.json({error:'Not Ready',message:'SignWell document is not configured.'},409);
-  const response=await fetch('https://www.signwell.com/api/v1/documents/'+encodeURIComponent(row.signwell_document_id),{headers:{'X-Api-Key':apiKey}});
-  const data:any=await response.json().catch(()=>({}));
-  if (!response.ok) return c.json({error:'SignWell Error',message:'Could not refresh document status.'},502);
-  // SignWell responses may expose the document at the root or inside a data/document envelope.
-  const document=data.document||data.data?.document||data.data||data;
-  const recipients=Array.isArray(document.recipients)?document.recipients:[];
-  const allRecipientsSigned=recipients.length>0&&recipients.every((recipient:any)=>['signed','completed','complete'].includes(String(recipient.status||'').toLowerCase()));
-  const status=(document.completed===true||allRecipientsSigned)?'completed':contractStatus(document.status||document.state||document.document_status||data.status||data.state);
-  const now=new Date().toISOString();
-  await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',
-    [status,status,now,now,row.id]);
-  if(status==='completed') await db.execute("UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=? AND onboarding_stage IN ('contract','business_info')",[now,row.client_id]);
-  return c.json({success:true,status});
-});
-
-app.get('/api/contracts/:id/pdf', requireAuth, async (c) => {
-  const row=await getContractForUser(getDb(c.env?.DB),c.req.param('id') || '',c.get('user'));
-  if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
-  if (row.status!=='completed') return c.json({error:'Not Ready',message:'The signed PDF is available after all required signers complete the agreement.'},409);
-  const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
-  if (!apiKey || !row.signwell_document_id) return c.json({error:'Not Ready',message:'SignWell document is not configured.'},409);
-  const response=await fetch('https://www.signwell.com/api/v1/documents/'+encodeURIComponent(row.signwell_document_id)+'/completed_pdf',{headers:{'X-Api-Key':apiKey}});
-  if (!response.ok) return c.json({error:'SignWell Error',message:'Could not retrieve the completed contract PDF.'},502);
-  return new Response(response.body,{status:200,headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="signed-contract.pdf"','Cache-Control':'private, no-store'}});
-});
-
-app.post('/api/webhooks/signwell', async (c) => {
-  const db=getDb(c.env?.DB);
-  const webhookConfig=await db.queryFirst<any>('SELECT callback_url,webhook_id FROM contract_webhook_config WHERE id = ?',['signwell']);
-  const event:any=await c.req.json().catch(()=>({}));
-  const eventMeta=event.event||{};
-  if(webhookConfig?.webhook_id) {
-    const eventType=String(eventMeta.type||'');
-    const eventTime=String(eventMeta.time||'');
-    const suppliedHash=String(eventMeta.hash||'').toLowerCase();
-    if(!eventType||!eventTime||!suppliedHash) return c.json({error:'Unauthorized'},401);
-    const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(String(webhookConfig.webhook_id)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
-    const signed=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(eventType+'@'+eventTime));
-    const expectedHash=Array.from(new Uint8Array(signed),b=>b.toString(16).padStart(2,'0')).join('');
-    if(expectedHash.length!==suppliedHash.length) return c.json({error:'Unauthorized'},401);
-    let diff=0;for(let i=0;i<expectedHash.length;i++)diff|=expectedHash.charCodeAt(i)^suppliedHash.charCodeAt(i);
-    if(diff!==0) return c.json({error:'Unauthorized'},401);
-  } else {
-    let expectedSecret='';
-    try{expectedSecret=new URL(webhookConfig?.callback_url||'').searchParams.get('secret')||'';}catch{}
-    const secret=c.env?.SIGNWELL_WEBHOOK_SECRET || expectedSecret;
-    if (!secret || c.req.query('secret')!==secret) return c.json({error:'Unauthorized'},401);
-  }
-  const documentId=event.data?.object?.id || event.document?.id || event.document_id || event.id;
-  if (!documentId) return c.json({received:true});
-  const row=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE signwell_document_id = ?',[String(documentId)]);
-  if (!row) return c.json({received:true});
-  const eventName=String(eventMeta.type||event.event_type||event.type||'').toLowerCase();
-  const status=eventName.includes('completed')?'completed':eventName.includes('declined')||eventName.includes('canceled')?'declined':eventName.includes('expired')?'expired':eventName.includes('signed')||eventName.includes('in_progress')?'partially_signed':eventName.includes('viewed')?'viewed':row.status;
-  const now=new Date().toISOString();
-  await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',[status,status,now,now,row.id]);
-  if(status==='completed') await db.execute("UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=? AND onboarding_stage IN ('contract','business_info')",[now,row.client_id]);
-  return c.json({received:true});
-});
-
-
-// ----------------------------------------------------
-// Client onboarding coordinator: invitation -> profile -> contract -> payment -> dashboard
-// ----------------------------------------------------
-async function ensureSignWellWebhook(db: ReturnType<typeof getDb>, apiKey: string, appUrl: string) {
-  const existing=await db.queryFirst<any>('SELECT * FROM contract_webhook_config WHERE id = ?',['signwell']);
-  if (existing?.webhook_id) return;
-  const secret=crypto.randomBytes(32).toString('hex');
-  const callbackUrl=appUrl.replace(/\/+$/,'')+'/api/webhooks/signwell?secret='+secret;
-  const listResponse=await fetch('https://www.signwell.com/api/v1/hooks',{headers:{'X-Api-Key':apiKey}});
-  if (!listResponse.ok) throw new Error('Could not inspect SignWell webhook registrations.');
-  const list:any=await listResponse.json().catch(()=>({}));
-  const hooks=Array.isArray(list)?list:(list.hooks||list.data||list.results||list.result||[]);
-  let hook=hooks.find((item:any)=>item.callback_url===callbackUrl);
-  if (!hook) {
-    const created=await fetch('https://www.signwell.com/api/v1/hooks',{method:'POST',headers:{'X-Api-Key':apiKey,'Content-Type':'application/json'},body:JSON.stringify({callback_url:callbackUrl})});
-    const result:any=await created.json().catch(()=>({}));
-    if (!created.ok) throw new Error('Could not register the SignWell completion webhook.');
-    hook=result.hook||result.data||result.result||result;
-  }
-  if(!hook?.id) throw new Error('SignWell webhook registration did not return its webhook ID.');
-  await db.execute('INSERT INTO contract_webhook_config (id,callback_url,webhook_id,created_at) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET callback_url=excluded.callback_url,webhook_id=excluded.webhook_id,created_at=excluded.created_at',['signwell',callbackUrl,String(hook.id),new Date().toISOString()]);
-}
+// Client onboarding coordinator: invitation -> profile -> payment -> dashboard
 
 app.get('/api/portal/onboarding', requireAuth, async (c) => {
   const user=c.get('user');
@@ -2029,10 +1718,10 @@ app.get('/api/portal/onboarding', requireAuth, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id = ?',[user.client_id]);
   if(!client) return c.json({error:'Not Found'},404);
-  const contract=await db.queryFirst<any>('SELECT id,title,status,client_signing_url,template_version,created_at FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 1',[client.id]);
   let profile:Record<string,any>={};
   try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
-  return c.json({client:{id:client.id,name:client.name,company:client.company,contact_email:client.contact_email,onboarding_stage:client.onboarding_stage||'existing',payment_stage:client.payment_stage||'not_started',profile},contract});
+  if(client.onboarding_stage==='contract') await db.execute("UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=?",[new Date().toISOString(),client.id]);
+  return c.json({client:{id:client.id,name:client.name,company:client.company,contact_email:client.contact_email,onboarding_stage:client.onboarding_stage==='contract'?'payment':(client.onboarding_stage||'existing'),payment_stage:client.payment_stage||'not_started',profile}});
 });
 
 
@@ -2068,75 +1757,9 @@ app.put('/api/portal/onboarding/business-profile', requireAuth, async (c) => {
   if(!client)return c.json({error:'Not Found'},404);
   const profile={company,category,phone,email,address,about,services,website,contact_name:contactName};
   const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET name=?,company=?,business_profile_json=?,onboarding_stage='contract',updated_at=? WHERE id=?",[contactName||client.name,company,JSON.stringify(profile),now,client.id]);
+  await db.execute("UPDATE clients SET name=?,company=?,business_profile_json=?,onboarding_stage='payment',updated_at=? WHERE id=?",[contactName||client.name,company,JSON.stringify(profile),now,client.id]);
   await logAuditEvent(db,user.id,client.id,'CLIENT_BUSINESS_PROFILE_SAVED','CLIENT_ONBOARDING',client.id,{fields:['company','category','phone','email','address','about']},c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,next_stage:'contract'});
-});
-
-app.post('/api/portal/onboarding/contract', requireAuth, async (c) => {
-  const user=c.get('user');
-  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id = ?',[user.client_id]);
-  if(!client)return c.json({error:'Not Found'},404);
-  let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
-  if(!profile.company||!profile.category||!profile.phone||!profile.address||!profile.about)return c.json({error:'Conflict',message:'Complete business information before generating the contract.'},409);
-  const latest=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 1',[client.id]);
-  if(latest && latest.status!=='declined' && latest.status!=='expired')return c.json({success:true,contract_id:latest.id,status:latest.status,client_signing_url:latest.client_signing_url});
-  const apiKey=c.env?.SIGNWELL_API_KEY;
-  if(!apiKey)return c.json({error:'Configuration Required',message:'SignWell API key is not configured on the Worker.'},503);
-  const adminEmail=(c.env?.ADMIN_EMAIL||'aziza.nasir.v@gmail.com').trim().toLowerCase();
-  let template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
-  if(!template){
-    const now=new Date().toISOString();
-    await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',['contract-master','Website Design, Development & Maintenance Agreement',DEFAULT_CONTRACT_BODY,1,user.id,now]);
-    template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
-    await db.execute('INSERT OR IGNORE INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)',['contract-version-1','contract-master',1,template.title,template.body,user.id,now]);
-  }
-  const id='contract-'+crypto.randomUUID(); const now=new Date().toISOString();
-  const title=template.title+' — '+profile.company;
-  const issuedBody=template.body
-    .replaceAll('[CLIENT FULL NAME]',client.name)
-    .replaceAll('[CLIENT BUSINESS NAME]',profile.company)
-    .replaceAll('[CLIENT EMAIL]',profile.email||client.contact_email)
-    .replaceAll('[CLIENT ADDRESS]',profile.address)
-    .replaceAll('[CLIENT PHONE]',profile.phone)
-    .replaceAll('[AGENCY EMAIL]',adminEmail)
-    .replaceAll('[DATE]',now.slice(0,10))
-    .replaceAll('[BUSINESS CATEGORY]',profile.category)
-    .replaceAll('[BUSINESS DESCRIPTION]',profile.about)
-    .replaceAll('[BUSINESS SERVICES]',profile.services||'As agreed in the project scope');
-  const html=contractHtml(title,issuedBody);
-  const fileBase64=btoa(unescape(encodeURIComponent(html)));
-  const origin=(c.env?.APP_URL||getPublicOrigin(c)).replace(/\/+$/,'');
-  try{await ensureSignWellWebhook(db,apiKey,origin);}catch(err){console.error('[SIGNWELL_WEBHOOK_SETUP]',err);}
-  const response=await fetch('https://www.signwell.com/api/v1/documents',{
-    method:'POST',headers:{'X-Api-Key':apiKey,'Content-Type':'application/json'},
-    body:JSON.stringify({
-      test_mode:false,draft:false,name:title,
-      subject:'Please review and sign your Novel Web Agency agreement',
-      message:'Please review the service agreement and complete your electronic signature.',
-      files:[{name:'service-agreement.html',file_base64:fileBase64}],
-      recipients:[
-        {id:'1',placeholder_name:'Agency',name:'Novel Web Agency',email:adminEmail},
-        {id:'2',placeholder_name:'Client',name:client.name,email:profile.email||client.contact_email}
-      ],
-      with_signature_page:true,embedded_signing:true,embedded_signing_notifications:true,
-      apply_signing_order:false,reminders:true,
-      redirect_url:origin+'/welcome?step=contract-complete',
-      metadata:{nexus_contract_id:id,client_id:client.id,template_version:String(template.version)}
-    })
-  });
-  const result:any=await response.json().catch(()=>({}));
-  if(!response.ok||!result.id){console.error('[SIGNWELL_CREATE_FAILED]',response.status,result);return c.json({error:'SignWell Error',message:'SignWell could not create the agreement. Check API access and account document quota.'},502);}
-  const recipients=Array.isArray(result.recipients)?result.recipients:[];
-  const agency=recipients.find((r:any)=>String(r.id)==='1')||recipients[0];
-  const customer=recipients.find((r:any)=>String(r.id)==='2')||recipients[1];
-  await db.execute('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,signwell_document_id,agency_signing_url,client_signing_url,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-    [id,client.id,template.version,title,issuedBody,'sent',result.id,agency?.embedded_signing_url||agency?.signing_url||null,customer?.embedded_signing_url||customer?.signing_url||null,user.id,now,now]);
-  await db.execute("UPDATE clients SET onboarding_stage='contract',updated_at=? WHERE id=?",[now,client.id]);
-  await logAuditEvent(db,user.id,client.id,'ONBOARDING_CONTRACT_SENT','CONTRACT',id,{signwell_document_id:result.id,template_version:template.version},c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,contract_id:id,status:'sent',client_signing_url:customer?.embedded_signing_url||customer?.signing_url||null,agency_signing_url:agency?.embedded_signing_url||agency?.signing_url||null},201);
+  return c.json({success:true,next_stage:'payment'});
 });
 
 // Client-only fixed-price checkout intent. The browser never chooses an amount or plan ID.
@@ -2148,9 +1771,7 @@ app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
   if(!Object.prototype.hasOwnProperty.call(WHOP_PLAN_PRICES,planKey))return c.json({error:'Validation Error',message:'Choose one of the three available plans.'},400);
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
-  if(!client || client.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'Complete the signed agreement before opening checkout.'},409);
-  const contract=await db.queryFirst<any>("SELECT status FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[client.id]);
-  if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before payment.'},409);
+  if(!client || client.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'Complete your business information before opening checkout.'},409);
   const configured=await db.queryFirst<any>('SELECT plan_id FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
   if(!configured?.plan_id)return c.json({error:'Configuration Required',message:'Whop plans have not been provisioned yet.'},503);
   const now=new Date();
@@ -2178,10 +1799,8 @@ app.post('/api/portal/onboarding/payment-skip', requireAuth, async (c) => {
   if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
   if(!TEMPORARY_TEST_PAYMENT_SKIP_ENABLED)return c.json({error:'Not Available'},404);
   const db=getDb(c.env?.DB);
-  const contract=await db.queryFirst<any>("SELECT status FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
   const client=await db.queryFirst<any>('SELECT onboarding_stage,payment_stage,contact_email FROM clients WHERE id=?',[user.client_id]);
   if(String(client?.contact_email||'').trim().toLowerCase()!=='novelwebagency@gmail.com')return c.json({error:'Forbidden',message:'The temporary payment skip is restricted to the designated test client.'},403);
-  if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before skipping payment.'},409);
   if(client?.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'The agreement must be completed before the payment step.'},409);
   const now=new Date().toISOString();
   await db.execute("UPDATE clients SET payment_stage='skipped_test',onboarding_stage='onboarding',updated_at=? WHERE id=?",[now,user.client_id]);
@@ -2193,9 +1812,7 @@ app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
   const user=c.get('user');
   if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
   const db=getDb(c.env?.DB);
-  const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
   const client=await db.queryFirst<any>('SELECT payment_stage,onboarding_stage FROM clients WHERE id=?',[user.client_id]);
-  if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before continuing.'},409);
   if(client?.payment_stage!=='paid')return c.json({error:'Conflict',message:'A verified successful Whop payment is required before continuing.'},409);
   const now=new Date().toISOString();
   await db.execute("UPDATE clients SET onboarding_stage='onboarding',updated_at=? WHERE id=? AND onboarding_stage='payment'",[now,user.client_id]);
@@ -2207,8 +1824,6 @@ app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
   if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
-  const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  if(!client||!contract||contract.status!=='completed'||!['paid','skipped_test'].includes(client.payment_stage)||client.onboarding_stage!=='onboarding')return c.json({error:'Conflict',message:'Complete the signed agreement and payment step before finishing onboarding.'},409);
   const body=await c.req.json().catch(()=>({}));
   let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
   profile.logo_url=boundedText(body.logo_url,1000);

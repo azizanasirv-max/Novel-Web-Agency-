@@ -12,8 +12,6 @@ export interface Env {
     APP_URL?: string;
     ADMIN_PASSWORD?: string;
     ADMIN_EMAIL?: string;
-    SIGNWELL_API_KEY?: string;
-    SIGNWELL_WEBHOOK_SECRET?: string;
     WHOP_API_KEY?: string;
     WHOP_WEBHOOK_SECRET?: string;
     RESEND_API_KEY?: string;
@@ -44,7 +42,6 @@ export async function sessionMiddleware(c: Context<Env>, next: Next) {
   const scope: 'admin' | 'client' | null =
     path.startsWith('/api/admin/') || path === '/api/admin' ? 'admin' :
     path.startsWith('/api/portal/') || path === '/api/portal' ? 'client' :
-    path.startsWith('/api/contracts/') || path === '/api/contracts' ? (requestedScope === 'client' ? 'client' : 'admin') :
     path === '/api/auth/session' || path === '/api/auth/logout' ? (requestedScope === 'client' ? 'client' : requestedScope === 'admin' ? 'admin' : null) :
     null;
 

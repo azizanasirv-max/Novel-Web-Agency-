@@ -5,12 +5,10 @@ import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
 import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
-import { ContractsPage } from './pages/ContractsPage';
 import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
 import { ClientDashboardPage } from './pages/ClientDashboardPage';
 import { ClientLoginPage } from './pages/ClientLoginPage';
-import { ClientContractsPage } from './pages/ClientContractsPage';
-import { BrandLoader } from './components/BrandLoader';
+undefinedimport { BrandLoader } from './components/BrandLoader';
 
 export default function App() {
   const initialPath=window.location.pathname || '/';
@@ -42,7 +40,7 @@ export default function App() {
 
     setLoadingSession(true);
     try {
-      const sessionScope = ['/admin','/admin-login','/website-editor','/contracts'].includes(window.location.pathname) ? 'admin' : ['/portal','/portal/legacy','/welcome','/client-login','/client-contracts'].includes(window.location.pathname) ? 'client' : '';
+      const sessionScope = ['/admin','/admin-login','/website-editor'].includes(window.location.pathname) ? 'admin' : ['/portal','/portal/legacy','/welcome','/client-login'].includes(window.location.pathname) ? 'client' : '';
       const res = await fetch('/api/auth/session' + (sessionScope ? '?scope=' + sessionScope : ''));
       if (res.ok) {
         const data = await res.json();
@@ -52,7 +50,7 @@ export default function App() {
         // Enforce authentication and role-aware route access after restoring the session.
         const requestedPath = window.location.pathname;
         if (((requestedPath === '/admin' || requestedPath === '/admin-login') && activeUser?.role !== 'admin') ||
-            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome' || requestedPath==='/website-editor' || requestedPath === '/client-contracts') && !activeUser)) {
+            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome' || requestedPath==='/website-editor') && !activeUser)) {
           const target = activeUser?.role === 'client' ? '/portal' : '/admin-login';
           if (requestedPath !== target) {
             window.history.replaceState({}, '', target);
@@ -68,7 +66,7 @@ export default function App() {
             if (requestedPath !== onboardingPath) { window.history.replaceState({}, '', onboardingPath); setCurrentPath(onboardingPath); }
           } catch { /* Keep the current authenticated route if lifecycle lookup is unavailable. */ }
         }
-        if (activeUser?.role === 'admin' && ['/portal','/portal/legacy','/welcome','/client-login','/client-contracts'].includes(requestedPath)) {
+        if (activeUser?.role === 'admin' && ['/portal','/portal/legacy','/welcome','/client-login'].includes(requestedPath)) {
           window.history.replaceState({}, '', '/client-login');
           setCurrentPath('/client-login');
         }
@@ -96,7 +94,7 @@ export default function App() {
       } else {
         setUser(null);
         const requestedPath=window.location.pathname;
-        if(['/admin','/admin-login','/website-editor','/contracts'].includes(requestedPath)){
+        if(['/admin','/admin-login','/website-editor'].includes(requestedPath)){
           const target='/admin-login';window.history.replaceState({},'',target);setCurrentPath(target);
         }else if(['/portal','/portal/legacy','/welcome'].includes(requestedPath)){
           const target='/client-login';window.history.replaceState({},'',target);setCurrentPath(target);
@@ -105,7 +103,7 @@ export default function App() {
     } catch (err) {
       setUser(null);
       const requestedPath=window.location.pathname;
-      if(['/admin','/admin-login','/website-editor','/contracts'].includes(requestedPath)){window.history.replaceState({},'','/admin-login');setCurrentPath('/admin-login');}
+      if(['/admin','/admin-login','/website-editor'].includes(requestedPath)){window.history.replaceState({},'','/admin-login');setCurrentPath('/admin-login');}
       else if(['/portal','/portal/legacy','/welcome'].includes(requestedPath)){window.history.replaceState({},'','/client-login');setCurrentPath('/client-login');}
     } finally {
       setLoadingSession(false);
@@ -181,11 +179,7 @@ export default function App() {
           <ClientDashboardPage navigate={navigate} user={user} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
           <ClientDashboardPage navigate={navigate} user={user} />
-            ) : currentPath === '/client-contracts' && user?.role==='client' ? (
-          <ClientContractsPage navigate={navigate}/>
-        ) : currentPath === '/contracts' && user?.role==='admin' ? (
-          <ContractsPage navigate={navigate} user={user} />
-        ) : currentPath === '/website-editor' && user ? (
+            ) : currentPath === '/website-editor' && user ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
         ) : (
           <HomePage navigate={navigate} user={user} />

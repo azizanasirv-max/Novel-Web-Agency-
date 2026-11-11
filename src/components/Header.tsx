@@ -14,7 +14,7 @@ export const Header:React.FC<HeaderProps>=({currentPath,navigate,user,onLogout,i
    <nav aria-label="Main navigation" className="hidden items-center gap-5 text-sm font-medium md:flex">
     {!user&&<><button onClick={()=>navigate('/')} className="hover:text-indigo-600">Home</button><button onClick={()=>navigate('/client-login')} className="hover:text-indigo-600">Client portal</button><button onClick={()=>navigate('/admin-login')} className="hover:text-indigo-600">Administrator</button></>}
     {isClient&&<button onClick={()=>navigate('/portal')} className={`flex items-center gap-2 hover:text-indigo-600 ${currentPath==='/portal'?'text-indigo-600':''}`}><Layout size={16}/>My workspace</button>}
-    {isAdmin&&<><button onClick={()=>navigate('/admin')} className="flex items-center gap-2 hover:text-indigo-600"><Shield size={16}/>Admin dashboard</button><button onClick={()=>navigate('/contracts')} className="hover:text-indigo-600">Contracts</button></>}
+    {isAdmin&&<><button onClick={()=>navigate('/admin')} className="flex items-center gap-2 hover:text-indigo-600"><Shield size={16}/>Admin dashboard</button></>}
    </nav>
    <div className="flex shrink-0 items-center gap-2">
     <button type="button" onClick={toggleDark} aria-label={isDark?'Switch to light theme':'Switch to dark theme'} className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">{isDark?<Sun size={17}/>:<Moon size={17}/>}</button>
