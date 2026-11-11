@@ -12,7 +12,7 @@ export interface Env {
     APP_URL?: string;
     ADMIN_PASSWORD?: string;
     ADMIN_EMAIL?: string;
-    RATE_LIMIT_SECRET?: string;
+    RATE_LIMIT_SECRET?: string;\n    CF_API_TOKEN?: string;\n    CF_SAAS_ZONE_ID?: string;\n    CF_SAAS_ORIGIN?: string;\n    CF_SAAS_TARGET?: string;
   };
   Variables: {
     user: User;
