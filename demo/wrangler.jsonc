@@ -1,0 +1,13 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "nexus-static-d1-test",
+  "main": "src/index.js",
+  "compatibility_date": "2026-11-11",
+  "workers_dev": true,
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "nexus-static-test-db",
+    "database_id": "80ba8081-e25d-4cf5-ae7d-536aa548888f",
+    "migrations_dir": "migrations"
+  }]
+}
