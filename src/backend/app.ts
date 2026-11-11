@@ -1104,6 +1104,12 @@ async function verifyWhopWebhook(rawBody: string, c: any): Promise<{id:string;ti
 }
 
 const WHOP_PLAN_PRICES: Record<string,number> = { setup:49999, essential:9999, growth:14999 };
+function whopMoney(value:any):number {
+  if(typeof value==='number')return value;
+  if(typeof value==='string')return Number(value);
+  if(value && typeof value==='object')return Number(value.amount ?? value.value ?? value.decimal_value ?? 0);
+  return 0;
+}
 
 app.post('/api/webhooks/whop', async (c) => {
   const rawBody = await c.req.text();
@@ -1123,22 +1129,23 @@ app.post('/api/webhooks/whop', async (c) => {
   const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-28'}});
   const payment:any=await paymentResponse.json().catch(()=>({}));
   if(!paymentResponse.ok) return c.json({error:'Whop Verification Failed'},502);
-  if(payment.id!==paymentId || payment.status!=='paid' || payment.substatus!=='succeeded' || payment.refunded_at || Number(payment.refunded_amount||0)>0) {
+  if(payment.id!==paymentId || payment.status!=='paid' || payment.substatus!=='succeeded' || payment.refunded_at || whopMoney(payment.refunded_amount||0)>0) {
     return c.json({received:true,ignored:true,reason:'Payment is not currently paid and successful.'});
   }
-  const companyId=String(payment.company?.id||'');
-  const planId=String(payment.plan?.id||'');
+  const companyId=String(payment.company?.id||payment.company_id||'');
+  const planId=String(payment.plan?.id||payment.plan_id||'');
   const configuredCompany=await db.queryFirst<any>('SELECT company_id FROM whop_company_config WHERE id=?',['primary']);
   if(!configuredCompany || companyId!==configuredCompany.company_id) return c.json({error:'Payment company mismatch'},403);
   const configuredPlan=await db.queryFirst<any>('SELECT plan_key,plan_id FROM whop_plan_config WHERE plan_id=? AND company_id=?',[planId,companyId]);
   if(!configuredPlan) return c.json({error:'Unrecognized plan'},403);
   const expectedAmount=WHOP_PLAN_PRICES[configuredPlan.plan_key];
-  const paidAmount=Math.round(Number(payment.subtotal ?? payment.total ?? 0)*100);
-  if(!expectedAmount || paidAmount!==expectedAmount || String(payment.currency||'').toLowerCase()!=='usd') {
+  const paidAmount=Math.round(whopMoney(payment.subtotal ?? payment.total ?? 0)*100);
+  const paymentCurrency=String(payment.currency||payment.subtotal?.currency||payment.total?.currency||'').toLowerCase();
+  if(!expectedAmount || paidAmount!==expectedAmount || paymentCurrency!=='usd') {
     console.error('[WHOP_PAYMENT_AMOUNT_MISMATCH]',{paymentId,planKey:configuredPlan.plan_key,paidAmount});
     return c.json({error:'Payment amount mismatch'},409);
   }
-  const email=String(payment.user?.email||'').trim().toLowerCase();
+  const email=String(payment.user?.email||payment.user_email||'').trim().toLowerCase();
   if(!email) return c.json({error:'Payment customer email missing'},409);
   const intent=await db.queryFirst<any>(
     `SELECT i.*,cl.contact_email FROM whop_checkout_intents i JOIN clients cl ON cl.id=i.client_id
