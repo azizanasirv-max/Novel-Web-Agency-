@@ -146,8 +146,9 @@ export default function App() {
     } catch (err) {
       console.error('Logout error:', err);
     } finally {
+      const destination=user?.role==='admin'?'/admin-login':'/client-login';
       setUser(null);
-      navigate('/login');
+      navigate(destination);
     }
   };
 
@@ -162,7 +163,8 @@ export default function App() {
         toggleDark={() => setIsDark(!isDark)}
       />}
 
-      <main className="flex-1">
+      <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900">Skip to main content</a>
+      <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
         {loadingSession ? (
           <BrandLoader label="Securing your workspace" fullScreen/>
          ) : currentPath === '/admin-login' ? (
@@ -186,7 +188,7 @@ export default function App() {
         )}
       </main>
 
-      {currentPath !== '/welcome' && <Footer />}
+      {!user && currentPath !== '/welcome' && <Footer />}
     </div>
   );
 }
