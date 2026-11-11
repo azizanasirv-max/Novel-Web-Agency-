@@ -2150,7 +2150,7 @@ app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
   const configured=await db.queryFirst<any>('SELECT plan_id FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
   if(!configured?.plan_id)return c.json({error:'Configuration Required',message:'Whop plans have not been provisioned yet.'},503);
   const now=new Date();
-  const expiresAt=new Date(now.getTime()+30*60*1000).toISOString();
+  const expiresAt=new Date(now.getTime()+24*60*60*1000).toISOString();
   await db.execute("UPDATE whop_checkout_intents SET status='expired',updated_at=? WHERE client_id=? AND status='pending'",[now.toISOString(),client.id]);
   const id='whop-intent-'+crypto.randomUUID();
   await db.execute('INSERT INTO whop_checkout_intents (id,client_id,plan_key,plan_id,amount_cents,status,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
