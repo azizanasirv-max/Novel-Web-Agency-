@@ -7,6 +7,8 @@ import { AdminPage } from './pages/AdminPage';
 import { PortalPage } from './pages/PortalPage';
 import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
 import { ContractsPage } from './pages/ContractsPage';
+import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
+import { ClientDashboardPage } from './pages/ClientDashboardPage';
 
 export default function App() {
   const [currentPath, setCurrentPath] = useState(window.location.pathname || '/');
@@ -46,12 +48,21 @@ export default function App() {
         // Enforce authentication and role-aware route access after restoring the session.
         const requestedPath = window.location.pathname;
         if ((requestedPath === '/admin' && activeUser?.role !== 'admin') ||
-            (requestedPath === '/portal' && !activeUser)) {
+            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome') && !activeUser)) {
           const target = activeUser?.role === 'client' ? '/portal' : '/login';
           if (requestedPath !== target) {
             window.history.replaceState({}, '', target);
             setCurrentPath(target);
           }
+        }
+        if (activeUser?.role === 'client' && ['/portal','/portal/legacy','/welcome'].includes(requestedPath)) {
+          try {
+            const onboardingResponse = await fetch('/api/portal/onboarding');
+            const onboardingData = onboardingResponse.ok ? await onboardingResponse.json() : null;
+            const stage = onboardingData?.client?.onboarding_stage || 'existing';
+            const onboardingPath = stage === 'existing' || stage === 'complete' ? '/portal' : '/welcome';
+            if (requestedPath !== onboardingPath) { window.history.replaceState({}, '', onboardingPath); setCurrentPath(onboardingPath); }
+          } catch { /* Keep the current authenticated route if lifecycle lookup is unavailable. */ }
         }
         if (requestedPath === '/portal' && activeUser?.role === 'admin') {
           window.history.replaceState({}, '', '/admin');
@@ -125,15 +136,15 @@ export default function App() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors">
-      <Header
+    <div className={currentPath === '/welcome' ? "min-h-screen flex flex-col bg-white text-slate-950" : "min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"}>
+      {currentPath !== '/welcome' && <Header
         currentPath={currentPath}
         navigate={navigate}
         user={user}
         onLogout={handleLogout}
         isDark={isDark}
         toggleDark={() => setIsDark(!isDark)}
-      />
+      />}
 
       <main className="flex-1">
         {loadingSession ? (
@@ -142,7 +153,11 @@ export default function App() {
           <LoginPage navigate={navigate} onLoginSuccess={(u) => setUser(u)} />
         ) : currentPath === '/admin' ? (
           <AdminPage navigate={navigate} user={user} />
-        ) : currentPath === '/portal' ? (
+        ) : currentPath === '/welcome' && user?.role === 'client' ? (
+          <ClientCoordinatorPage navigate={navigate} user={user} />
+        ) : currentPath === '/portal' && user?.role === 'client' ? (
+          <ClientDashboardPage navigate={navigate} user={user} />
+        ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
           <PortalPage navigate={navigate} user={user} />
          ) : currentPath === '/contracts' && user ? (
           <ContractsPage navigate={navigate} user={user} />
@@ -153,7 +168,7 @@ export default function App() {
         )}
       </main>
 
-      <Footer />
+      {currentPath !== '/welcome' && <Footer />}
     </div>
   );
 }
