@@ -1808,7 +1808,7 @@ function contractHtml(title: string, body: string) {
 }
 function contractStatus(status: string) {
   const s=(status||'').toLowerCase();
-  if (s==='completed') return 'completed';
+  if (s==='completed' || s==='manually completed' || s==='complete') return 'completed';
   if (s==='declined' || s==='canceled' || s==='cancelled') return 'declined';
   if (s==='expired') return 'expired';
   if (s==='pending' || s==='in_progress') return 'partially_signed';
@@ -1957,7 +1957,11 @@ app.post('/api/contracts/:id/refresh', requireAuth, async (c) => {
   const response=await fetch('https://www.signwell.com/api/v1/documents/'+encodeURIComponent(row.signwell_document_id),{headers:{'X-Api-Key':apiKey}});
   const data:any=await response.json().catch(()=>({}));
   if (!response.ok) return c.json({error:'SignWell Error',message:'Could not refresh document status.'},502);
-  const status=contractStatus(data.status||data.state);
+  // SignWell responses may expose the document at the root or inside a data/document envelope.
+  const document=data.document||data.data?.document||data.data||data;
+  const recipients=Array.isArray(document.recipients)?document.recipients:[];
+  const allRecipientsSigned=recipients.length>0&&recipients.every((recipient:any)=>['signed','completed','complete'].includes(String(recipient.status||'').toLowerCase()));
+  const status=(document.completed===true||allRecipientsSigned)?'completed':contractStatus(document.status||document.state||document.document_status||data.status||data.state);
   const now=new Date().toISOString();
   await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',
     [status,status,now,now,row.id]);
@@ -2182,6 +2186,23 @@ app.get('/api/portal/onboarding/payment-status', requireAuth, async (c) => {
   return c.json({paid:client?.payment_stage==='paid',stage:client?.onboarding_stage,payment_stage:client?.payment_stage,intent:latest||null});
 });
 
+// TEMPORARY TEST-ONLY BYPASS: remove this route and the matching UI before accepting real clients.
+const TEMPORARY_TEST_PAYMENT_SKIP_ENABLED = true;
+app.post('/api/portal/onboarding/payment-skip', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  if(!TEMPORARY_TEST_PAYMENT_SKIP_ENABLED)return c.json({error:'Not Available'},404);
+  const db=getDb(c.env?.DB);
+  const contract=await db.queryFirst<any>("SELECT status FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
+  const client=await db.queryFirst<any>('SELECT onboarding_stage,payment_stage FROM clients WHERE id=?',[user.client_id]);
+  if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before skipping payment.'},409);
+  if(client?.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'The agreement must be completed before the payment step.'},409);
+  const now=new Date().toISOString();
+  await db.execute("UPDATE clients SET payment_stage='skipped_test',onboarding_stage='onboarding',updated_at=? WHERE id=?",[now,user.client_id]);
+  await logAuditEvent(db,user.id,user.client_id,'CLIENT_PAYMENT_SKIPPED_TEST','CLIENT_ONBOARDING',user.client_id,{temporary:true},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,next_stage:'onboarding',payment_status:'skipped_test',temporary:true});
+});
+
 app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
   const user=c.get('user');
   if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
@@ -2190,6 +2211,8 @@ app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
   const client=await db.queryFirst<any>('SELECT payment_stage,onboarding_stage FROM clients WHERE id=?',[user.client_id]);
   if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before continuing.'},409);
   if(client?.payment_stage!=='paid')return c.json({error:'Conflict',message:'A verified successful Whop payment is required before continuing.'},409);
+  const now=new Date().toISOString();
+  await db.execute("UPDATE clients SET onboarding_stage='onboarding',updated_at=? WHERE id=? AND onboarding_stage='payment'",[now,user.client_id]);
   return c.json({success:true,next_stage:'onboarding',payment_status:'paid'});
 });
 
@@ -2199,7 +2222,7 @@ app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
   const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  if(!client||!contract||contract.status!=='completed'||client.payment_stage!=='paid'||client.onboarding_stage!=='onboarding')return c.json({error:'Conflict',message:'Complete the signed agreement and receive verified payment confirmation before finishing onboarding.'},409);
+  if(!client||!contract||contract.status!=='completed'||!['paid','skipped_test'].includes(client.payment_stage)||client.onboarding_stage!=='onboarding')return c.json({error:'Conflict',message:'Complete the signed agreement and payment step before finishing onboarding.'},409);
   const body=await c.req.json().catch(()=>({}));
   let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
   profile.logo_url=boundedText(body.logo_url,1000);
