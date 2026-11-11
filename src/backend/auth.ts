@@ -4,7 +4,9 @@ import { DBAdapter, getDb } from './db';
 import { User, Session, AuthContext } from '../shared/types';
 import crypto from 'node:crypto';
 
-export const SESSION_COOKIE_NAME = 'nexus_session';
+export const SESSION_COOKIE_NAME = 'nexus_session'; // Legacy cookie; role-matched migration only.
+export const ADMIN_SESSION_COOKIE_NAME = 'nexus_admin_session';
+export const CLIENT_SESSION_COOKIE_NAME = 'nexus_client_session';
 
 /** Redact email addresses in security audit metadata. */
 export function maskEmail(email: string): string {
