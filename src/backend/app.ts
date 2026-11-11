@@ -1563,3 +1563,27 @@ app.get('/api/portal/websites/:id/enquiries', requireAuth, async (c) => {
   if (user.role === 'client' && website.client_id !== user.client_id) return c.json({ error: 'Forbidden', message: 'Access denied.' }, 403);
   return c.json({ enquiries: await db.query('SELECT id,name,email,phone,service,message,status,created_at FROM website_enquiries WHERE website_id = ? AND client_id = ? ORDER BY created_at DESC LIMIT 100', [website.id, website.client_id]) });
 });
+
+
+app.post('/api/admin/domains/:id/refresh', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const domain = await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?', [c.req.param('id')]);
+  if (!domain) return c.json({ error: 'Not Found', message: 'Domain request not found.' }, 404);
+  if (!domain.cf_custom_hostname_id || !c.env?.CF_API_TOKEN || !c.env?.CF_SAAS_ZONE_ID) {
+    return c.json({ error: 'Not Ready', message: 'Cloudflare hostname provisioning has not been configured for this domain.' }, 409);
+  }
+  const response = await fetch(\`https://api.cloudflare.com/client/v4/zones/\${encodeURIComponent(c.env.CF_SAAS_ZONE_ID)}/custom_hostnames/\${encodeURIComponent(domain.cf_custom_hostname_id)}\`, {
+    headers: { Authorization: \`Bearer \${c.env.CF_API_TOKEN}\` }
+  });
+  const result: any = await response.json().catch(() => ({}));
+  if (!response.ok || !result.success || !result.result) return c.json({ error: 'Cloudflare Lookup Failed', message: 'Could not refresh the domain status.' }, 502);
+  const item = result.result;
+  const active = item.status === 'active' && item.ssl?.status === 'active';
+  const now = new Date().toISOString();
+  await db.execute('UPDATE domains SET status = ?, cf_ssl_status = ?, dns_instructions_json = ?, last_checked_at = ?, updated_at = ? WHERE id = ?', [
+    active ? 'active' : 'dns_verification', item.ssl?.status || item.status || 'pending',
+    JSON.stringify({ state: item.status, ssl_status: item.ssl?.status, validation_records: item.ssl?.validation_records || [], ownership_verification: item.ownership_verification || null, verification_errors: item.verification_errors || [] }),
+    now, now, domain.id
+  ]);
+  return c.json({ success: true, status: active ? 'active' : 'dns_verification', ssl_status: item.ssl?.status || item.status });
+});
