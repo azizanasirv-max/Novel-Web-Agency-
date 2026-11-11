@@ -57,7 +57,7 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
  if(stage==='existing'||stage==='complete'){navigate('/portal');return null;}
  return <main className="min-h-screen bg-white text-slate-950">
   <header className="border-b border-slate-100"><div className="max-w-5xl mx-auto px-5 py-5 flex justify-between items-center"><div className="font-bold tracking-tight">NOVEL WEB AGENCY</div><div className="text-xs text-slate-500">Private client onboarding</div></div></header>
-  <div className="${stage==='contract'?'w-full max-w-[1500px] px-3 sm:px-5 lg:px-8':'max-w-4xl px-5'} mx-auto py-6 sm:py-10">
+  <div className={(stage==='contract'?'w-full max-w-[1500px] px-3 sm:px-5 lg:px-8':'max-w-4xl px-5')+' mx-auto py-6 sm:py-10'}>
    <div className="flex items-center justify-between text-xs text-slate-500 mb-3"><span>YOUR PROJECT SETUP</span><span>Step {Math.min(step+1,6)} of 6</span></div>
    <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden mb-8"><div className="h-full bg-slate-900 transition-all" style={{width:((step+1)/6*100)+'%'}}/></div>
    <nav className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-10">{titles.map((t,i)=><div key={t} className={'text-[11px] border-b-2 pb-2 '+(i<=step?'border-slate-900 text-slate-950':'border-slate-100 text-slate-400')}>{i+1}. {t}</div>)}</nav>
