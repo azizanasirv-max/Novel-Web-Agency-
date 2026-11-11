@@ -6,7 +6,7 @@ export const ClientContractsPage:React.FC<{navigate:(path:string)=>void}> = ({na
  const [contracts,setContracts]=useState<any[]>([]),[loading,setLoading]=useState(true),[error,setError]=useState('');
  const load=async()=>{
   setLoading(true);setError('');
-  try{const r=await fetch('/api/contracts');const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||'Unable to load your agreements.');setContracts(d.contracts||[]);}
+  try{const r=await fetch('/api/contracts?scope=client');const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.message||'Unable to load your agreements.');setContracts(d.contracts||[]);}
   catch(e:any){setError(e.message||'Unable to load agreements.');}finally{setLoading(false);}
  };
  useEffect(()=>{void load();},[]);
@@ -19,7 +19,7 @@ export const ClientContractsPage:React.FC<{navigate:(path:string)=>void}> = ({na
    const complete=String(contract.status||'').toLowerCase()==='completed';
    return <article key={contract.id} className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
     <div className="flex min-w-0 items-start gap-3"><span className="rounded-xl bg-indigo-50 p-3 text-indigo-600"><FileText size={19}/></span><div className="min-w-0"><h2 className="truncate font-semibold text-slate-950">{contract.title||'Service agreement'}</h2><p className="mt-1 text-xs text-slate-500">Created {contract.created_at?new Date(contract.created_at).toLocaleDateString():'—'}</p><p className="mt-2 inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">{complete?<CheckCircle2 size={14} className="text-emerald-600"/>:<Clock3 size={14}/>}Status: {contract.status||'pending'}</p></div></div>
-    {complete?<a href={'/api/contracts/'+encodeURIComponent(contract.id)+'/pdf'} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"><Download size={15}/>Download signed PDF</a>:<span className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Awaiting signatures</span>}
+    {complete?<a href={'/api/contracts/'+encodeURIComponent(contract.id)+'/pdf?scope=client} className="inline-flex items-center gap-2 rounded-xl bg-slate-950 px-4 py-2.5 text-sm font-semibold text-white hover:bg-slate-800"><Download size={15}/>Download signed PDF</a>:<span className="rounded-full bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-800">Awaiting signatures</span>}
    </article>;
   })}</section>
   <button type="button" onClick={()=>navigate('/portal')} className="text-sm font-semibold text-indigo-600 hover:underline">← Back to my workspace</button>
