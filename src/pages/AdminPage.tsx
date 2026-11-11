@@ -242,10 +242,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     setClientActionMessage(null);
     setInvitationCopied(false);
     try {
-      const res = await fetch(`/api/admin/clients/${client.id}/manual-login-link`, { method: 'POST' });
+      const res = await fetch(`/api/admin/clients/${client.id}/invite`, { method: 'POST' });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Unable to create login link');
-      setInvitation({ name: client.name, email: client.contact_email, url: data.login_url, expiresAt: data.expires_at });
+      if (!res.ok) {
+        if (data.login_url) setInvitation({ name: client.name, email: client.contact_email, url: data.login_url, expiresAt: data.expires_at || '' });
+        throw new Error(data.message || 'Invitation email could not be sent.');
+      }
+      setClientActionMessage(`Invitation email sent to ${client.contact_email}.`);
+      await fetchAllData();
     } catch (err: any) {
       setClientActionMessage(err.message || 'Login link could not be created.');
     }
@@ -644,8 +648,9 @@ Novel Web Agency`;
                   <th className="py-3 px-3">Contact Person</th>
                   <th className="py-3 px-3">Contact Email</th>
                   <th className="py-3 px-3">Websites</th>
-                  <th className="py-3 px-3">Status</th>
-                  <th className="py-3 px-3">Login</th>
+                  <th className="py-3 px-3">Client status</th>
+                  <th className="py-3 px-3">Onboarding stage</th>
+                  <th className="py-3 px-3">Access</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -660,9 +665,8 @@ Novel Web Agency`;
                         <option value="active">Active</option><option value="suspended">Suspended</option><option value="archived">Archived</option>
                       </select>
                     </td>
-                    <td className="py-3 px-3">
-                      <button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Prepare invitation</button>
-                    </td>
+                    <td className="py-3 px-3 text-[11px] font-semibold"><span className={c.onboarding_stage === 'existing' || c.onboarding_stage === 'complete' ? 'text-emerald-700' : 'text-amber-700'}>{({invited:'Invitation sent',portfolio:'Portfolio',business_info:'Business information',contract:'Contract signing',payment:'Payment step',onboarding:'Onboarding',complete:'Onboarded',existing:'Existing client'} as Record<string,string>)[c.onboarding_stage || 'existing'] || 'Existing client'}</span></td>
+                    <td className="py-3 px-3">{c.onboarding_stage === 'existing' || c.onboarding_stage === 'complete' ? <span className="text-xs text-slate-500">Existing client</span> : <button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">{c.invitation_sent_at ? 'Resend invitation email' : 'Send invitation email'}</button>}</td>
                   </tr>
                 ))}
               </tbody>
