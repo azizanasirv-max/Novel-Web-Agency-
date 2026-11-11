@@ -1,5 +1,6 @@
 name: Contract and Client Coordinator CI / Deploy
 on:
+  workflow_dispatch:
   push:
     branches:
       - main
