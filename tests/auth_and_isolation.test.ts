@@ -371,9 +371,9 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         headers: { Cookie: `${clientAToken}` }
       });
 
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(403);
       const json = await res.json();
-      expect(json.error).toBe('Unauthorized');
+      expect(json.error).toBe('Forbidden');
       expect(json.message).toContain('Access denied');
     });
 
@@ -416,9 +416,9 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         }
       });
 
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(401);
       const json = await res.json();
-      expect(json.error).toBe('Forbidden');
+      expect(json.error).toBe('Unauthorized');
     });
 
     it('should verify audit log captures blocked tenant violation attempts', async () => {
