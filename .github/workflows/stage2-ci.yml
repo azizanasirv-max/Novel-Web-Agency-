@@ -47,7 +47,6 @@ jobs:
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-      SIGNWELL_API_KEY: ${{ secrets.SIGNWELL_API_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -67,13 +66,9 @@ jobs:
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || (echo 'Missing CLOUDFLARE_API_TOKEN repository secret' && exit 1)
           test -n "$CLOUDFLARE_ACCOUNT_ID" || (echo 'Missing CLOUDFLARE_ACCOUNT_ID repository secret' && exit 1)
-          test -n "$SIGNWELL_API_KEY" || (echo 'Missing SIGNWELL_API_KEY repository secret' && exit 1)
 
       - name: Apply pending D1 migrations
         run: bunx wrangler d1 migrations apply nexus_agency_db --remote
-
-      - name: Configure SignWell API key on production Worker
-        run: printf '%s' "$SIGNWELL_API_KEY" | bunx wrangler secret put SIGNWELL_API_KEY --name novel-web-agency
 
       - name: Deploy production Worker and static assets
         run: bunx wrangler deploy
@@ -86,8 +81,8 @@ jobs:
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/portal/websites")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/clients")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/payments")" = "401"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/contracts")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/portal/onboarding")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/portal/onboarding/checkout-intent")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"type":"payment.succeeded","data":{"id":"pay_smoke_test"}}' "$BASE/api/webhooks/whop")" = "401"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/webhooks/signwell")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/contracts")" = "404"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/webhooks/signwell")" = "404"
