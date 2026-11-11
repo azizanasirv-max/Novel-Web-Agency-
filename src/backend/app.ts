@@ -671,10 +671,12 @@ app.post('/api/portal/domains', requireAuth, async (c) => {
 
   const user = c.get('user');
   const db = getDb(c.env?.DB);
-  const { website_id, client_id, domain_name, is_primary } = parse.data;
+  const { website_id, domain_name, is_primary } = parse.data;
+  const client_id = user.role === 'client' ? user.client_id : parse.data.client_id;
+  if (!client_id) return c.json({ error: 'Validation Error', message: 'Client tenant is required.' }, 400);
 
-  // CRITICAL MULTI-TENANT CHECK: Client user cannot specify a client_id different from their own!
-  if (user.role === 'client' && client_id !== user.client_id) {
+  // Client identity is derived from the authenticated session, never trusted from the browser.
+  if (user.role === 'client' && parse.data.client_id !== user.client_id) {
     await logAuditEvent(
       db,
       user.id,
@@ -1487,21 +1489,7 @@ app.post('/api/admin/websites/:id/assets', requireAdmin, async (c) => {
   await logAuditEvent(db,c.get('user').id,website.client_id,'WEBSITE_ASSET_UPLOADED','WEBSITE_ASSET',id,{content_type:match[1],byte_size:bytes.byteLength},c.req.header('cf-connecting-ip')||null);
   return c.json({ success:true, asset:{ id,file_name:fileName,content_type:match[1],byte_size:bytes.byteLength,url:\`/media/\${id}\` } },201);
 });
-app.get('/api/portal/domains', requireAuth, async (c) => {
-  const user = c.get('user'); const db = getDb(c.env?.DB); const websiteId = c.req.query('website_id');
-  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
-  if (websiteId) {
-    const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [websiteId]);
-    if (!website) return c.json({error:'Not Found',message:'Website not found.'},404);
-    if (user.role === 'client' && website.client_id !== user.client_id) return c.json({error:'Forbidden',message:'Access denied.'},403);
-    clientId = website.client_id;
-  }
-  if (!clientId) return c.json({domains:[]});
-  const params: any[]=[clientId]; let sql='SELECT * FROM domains WHERE client_id = ?';
-  if (websiteId) { sql+=' AND website_id = ?'; params.push(websiteId); }
-  sql+=' ORDER BY created_at DESC';
-  return c.json({domains:await db.query<Domain>(sql,params)});
-});
+
 app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
   const db=getDb(c.env?.DB); const domain=await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?',[c.req.param('id')]);
   if (!domain) return c.json({error:'Not Found',message:'Domain request not found.'},404);
