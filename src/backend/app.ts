@@ -1491,33 +1491,90 @@ app.post('/api/admin/websites/:id/assets', requireAdmin, async (c) => {
 });
 
 app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
-  const db=getDb(c.env?.DB); const domain=await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?',[c.req.param('id')]);
-  if (!domain) return c.json({error:'Not Found',message:'Domain request not found.'},404);
-  const token=c.env?.CF_API_TOKEN, zoneId=c.env?.CF_SAAS_ZONE_ID, origin=c.env?.CF_SAAS_ORIGIN, target=c.env?.CF_SAAS_TARGET;
-  if (!token || !zoneId || !origin || !target) {
-    const instructions={state:'configuration_required',message:'Cloudflare for SaaS is not configured yet.',required:['CF_API_TOKEN','CF_SAAS_ZONE_ID','CF_SAAS_ORIGIN','CF_SAAS_TARGET']};
-    await db.execute('UPDATE domains SET status=?,dns_instructions_json=?,updated_at=? WHERE id=?',['dns_verification',JSON.stringify(instructions),new Date().toISOString(),domain.id]);
-    return c.json({error:'Configuration Required',instructions},409);
+  const db = getDb(c.env?.DB);
+  const domain = await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?', [c.req.param('id')]);
+  if (!domain) return c.json({ error: 'Not Found', message: 'Domain request not found.' }, 404);
+
+  const token = c.env?.CF_API_TOKEN;
+  const zoneId = c.env?.CF_SAAS_ZONE_ID;
+  const origin = (c.env?.CF_SAAS_ORIGIN || '').trim().toLowerCase();
+  const workerName = 'novel-web-agency';
+  if (!token || !zoneId || !origin) {
+    const instructions = {
+      state: 'configuration_required',
+      message: 'Configure a dedicated Cloudflare for SaaS zone and its fallback hostname before provisioning customer domains.',
+      required: ['CF_API_TOKEN', 'CF_SAAS_ZONE_ID', 'CF_SAAS_ORIGIN']
+    };
+    await db.execute('UPDATE domains SET status = ?, dns_instructions_json = ?, updated_at = ? WHERE id = ?', ['dns_verification', JSON.stringify(instructions), new Date().toISOString(), domain.id]);
+    return c.json({ error: 'Configuration Required', instructions }, 409);
   }
-  const response=await fetch(`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/custom_hostnames`,{
-    method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
-    body:JSON.stringify({hostname:domain.domain_name,custom_origin_server:origin,ssl:{method:'http',type:'dv',settings:{min_tls_version:'1.2'}},custom_metadata:{website_id:domain.website_id,client_id:domain.client_id}})
-  });
-  const result:any=await response.json().catch(()=>({}));
-  if(!response.ok||!result.success||!result.result?.id){
-    const detail=Array.isArray(result.errors)?result.errors.map((e:any)=>e.message).join('; '):'Cloudflare rejected the custom hostname request.';
-    await db.execute('UPDATE domains SET status=?,dns_instructions_json=?,updated_at=? WHERE id=?',['failed',JSON.stringify({state:'failed',message:detail}),new Date().toISOString(),domain.id]);
-    return c.json({error:'Cloudflare Provisioning Failed',message:detail},502);
+
+  const cf = async (path: string, method = 'GET', body?: any) => {
+    const response = await fetch('https://api.cloudflare.com/client/v4' + path, {
+      method,
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: body ? JSON.stringify(body) : undefined
+    });
+    const result: any = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) {
+      const detail = Array.isArray(result.errors) ? result.errors.map((item: any) => item.message).join('; ') : 'Cloudflare API request failed.';
+      throw new Error(detail);
+    }
+    return result.result;
+  };
+
+  try {
+    // The SaaS fallback hostname must be a proxied originless AAAA record.
+    const dnsRows = await cf('/zones/' + encodeURIComponent(zoneId) + '/dns_records?type=AAAA&name=' + encodeURIComponent(origin));
+    if (!Array.isArray(dnsRows) || dnsRows.length === 0) {
+      await cf('/zones/' + encodeURIComponent(zoneId) + '/dns_records', 'POST', {
+        type: 'AAAA', name: origin, content: '100::', proxied: true, ttl: 1
+      });
+    } else if (dnsRows[0].content !== '100::' || dnsRows[0].proxied !== true) {
+      return c.json({ error: 'Fallback DNS Conflict', message: 'The configured SaaS fallback hostname already has a different DNS record. Use a dedicated hostname with a proxied AAAA record pointing to 100::; existing records were not changed.' }, 409);
+    }
+
+    await cf('/zones/' + encodeURIComponent(zoneId) + '/custom_hostnames/fallback_origin', 'PUT', { origin });
+
+    // Route all hostnames in the dedicated SaaS zone through this Worker.
+    const routes = await cf('/zones/' + encodeURIComponent(zoneId) + '/workers/routes');
+    const wildcard = Array.isArray(routes) ? routes.find((route: any) => route.pattern === '*/*') : null;
+    if (wildcard && wildcard.script !== workerName) {
+      return c.json({ error: 'Worker Route Conflict', message: 'The dedicated SaaS zone already has a wildcard Worker route assigned to another script. No existing route was replaced.' }, 409);
+    }
+    if (!wildcard) {
+      await cf('/zones/' + encodeURIComponent(zoneId) + '/workers/routes', 'POST', { pattern: '*/*', script: workerName });
+    }
+
+    const hostname = await cf('/zones/' + encodeURIComponent(zoneId) + '/custom_hostnames', 'POST', {
+      hostname: domain.domain_name,
+      ssl: { method: 'http', type: 'dv', settings: { min_tls_version: '1.2' } },
+      custom_metadata: { website_id: domain.website_id, client_id: domain.client_id }
+    });
+    if (!hostname?.id) throw new Error('Cloudflare did not return a custom hostname ID.');
+
+    const records = [
+      { type: 'CNAME', name: domain.domain_name, content: origin, proxied: true },
+      ...(hostname.ownership_verification ? [{ type: 'TXT', name: hostname.ownership_verification.name, content: hostname.ownership_verification.value, proxied: false }] : [])
+    ];
+    const instructions = {
+      state: hostname.status,
+      fallback_origin: origin,
+      records,
+      ssl_validation: hostname.ssl?.validation_records || [],
+      message: 'Add the listed DNS records at the customer domain provider. Cloudflare will activate the hostname and TLS certificate after validation. The SaaS zone wildcard route sends customer traffic to this Worker.'
+    };
+    await db.execute(
+      'UPDATE domains SET cf_custom_hostname_id = ?, cf_ssl_status = ?, status = ?, dns_instructions_json = ?, updated_at = ? WHERE id = ?',
+      [hostname.id, hostname.ssl?.status || 'pending_validation', 'dns_verification', JSON.stringify(instructions), new Date().toISOString(), domain.id]
+    );
+    await logAuditEvent(db, c.get('user').id, domain.client_id, 'DOMAIN_CLOUDFLARE_PROVISION_REQUESTED', 'DOMAIN', domain.id, { hostname: domain.domain_name, cloudflare_hostname_id: hostname.id }, c.req.header('cf-connecting-ip') || null);
+    return c.json({ success: true, domain: await db.queryFirst('SELECT * FROM domains WHERE id = ?', [domain.id]), instructions });
+  } catch (error: any) {
+    const message = String(error?.message || 'Cloudflare domain provisioning failed.');
+    await db.execute('UPDATE domains SET status = ?, dns_instructions_json = ?, updated_at = ? WHERE id = ?', ['failed', JSON.stringify({ state: 'failed', message }), new Date().toISOString(), domain.id]);
+    return c.json({ error: 'Cloudflare Provisioning Failed', message }, 502);
   }
-  const hostname=result.result;
-  const records=[
-    {type:'CNAME',name:domain.domain_name,content:target,proxied:true},
-    ...(hostname.ownership_verification?[{type:'TXT',name:hostname.ownership_verification.name,content:hostname.ownership_verification.value,proxied:false}]:[])
-  ];
-  const instructions={state:hostname.status,target,records,ssl_validation:hostname.ssl?.validation_records||[],message:'Add the listed DNS records at the domain DNS provider. Certificate and hostname activation complete after DNS validation.'};
-  await db.execute('UPDATE domains SET cf_custom_hostname_id=?,cf_ssl_status=?,status=?,dns_instructions_json=?,updated_at=? WHERE id=?',[hostname.id,hostname.ssl?.status||'pending_validation','dns_verification',JSON.stringify(instructions),new Date().toISOString(),domain.id]);
-  await logAuditEvent(db,c.get('user').id,domain.client_id,'DOMAIN_CLOUDFLARE_PROVISION_REQUESTED','DOMAIN',domain.id,{hostname:domain.domain_name,cloudflare_hostname_id:hostname.id},c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,domain:await db.queryFirst('SELECT * FROM domains WHERE id=?',[domain.id]),instructions});
 });
 
 
