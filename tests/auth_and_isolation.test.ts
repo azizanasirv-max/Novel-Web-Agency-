@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
+import { createHmac } from 'node:crypto';
 import { app } from '../src/backend/app';
 import { getLocalSqliteDb, resetLocalDb } from '../src/backend/db.local';
 import { hashToken, verifyMagicLink, MAGIC_LINK_EXPIRY_MINUTES } from '../src/backend/auth';
