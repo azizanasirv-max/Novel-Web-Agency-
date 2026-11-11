@@ -1899,12 +1899,15 @@ app.get('/api/contracts/:id/pdf', requireAuth, async (c) => {
 });
 
 app.post('/api/webhooks/signwell', async (c) => {
-  const secret=c.env?.SIGNWELL_WEBHOOK_SECRET || (typeof process!=='undefined'?process.env?.SIGNWELL_WEBHOOK_SECRET:undefined);
+  const db=getDb(c.env?.DB);
+  const webhookConfig=await db.queryFirst<any>('SELECT callback_url FROM contract_webhook_config WHERE id = ?',['signwell']);
+  let expectedSecret='';
+  try{expectedSecret=new URL(webhookConfig?.callback_url||'').searchParams.get('secret')||'';}catch{}
+  const secret=c.env?.SIGNWELL_WEBHOOK_SECRET || expectedSecret;
   if (!secret || c.req.query('secret')!==secret) return c.json({error:'Unauthorized'},401);
   const event:any=await c.req.json().catch(()=>({}));
   const documentId=event.data?.object?.id || event.document?.id || event.document_id || event.id;
   if (!documentId) return c.json({received:true});
-  const db=getDb(c.env?.DB);
   const row=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE signwell_document_id = ?',[String(documentId)]);
   if (!row) return c.json({received:true});
   const eventName=String(event.event?.type||event.event||event.event_type||event.type||'').toLowerCase();
@@ -1953,6 +1956,18 @@ app.get('/api/portal/onboarding', requireAuth, async (c) => {
   let profile:Record<string,any>={};
   try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
   return c.json({client:{id:client.id,name:client.name,company:client.company,contact_email:client.contact_email,onboarding_stage:client.onboarding_stage||'existing',payment_stage:client.payment_stage||'not_started',profile},contract});
+});
+
+
+app.post('/api/portal/onboarding/portfolio-continue', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT onboarding_stage FROM clients WHERE id=?',[user.client_id]);
+  if(!client)return c.json({error:'Not Found'},404);
+  if(!['invited','portfolio'].includes(client.onboarding_stage||'invited'))return c.json({error:'Conflict',message:'Portfolio introduction has already been completed.'},409);
+  await db.execute("UPDATE clients SET onboarding_stage='business_info',updated_at=? WHERE id=?",[new Date().toISOString(),user.client_id]);
+  return c.json({success:true,next_stage:'business_info'});
 });
 
 app.put('/api/portal/onboarding/business-profile', requireAuth, async (c) => {
