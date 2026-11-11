@@ -1408,3 +1408,126 @@ app.post('/api/portal/websites/:id/approve', requireAuth, async (c) => {
   await logAuditEvent(db, user.id, user.client_id, 'WEBSITE_PREVIEW_APPROVED', 'WEBSITE', website.id, null, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]) });
 });
+
+
+// ----------------------------------------------------
+// Stage 7: Tenant website editor, media and domain provisioning
+// ----------------------------------------------------
+function parseWebsiteContent(raw: string): any {
+  try { const value = JSON.parse(raw || '{}'); return value && typeof value === 'object' && !Array.isArray(value) ? value : {}; }
+  catch { return {}; }
+}
+function boundedText(value: unknown, max: number): string {
+  return typeof value === 'string' ? value.trim().slice(0, max) : '';
+}
+app.get('/api/portal/websites/:id/content', requireAuth, async (c) => {
+  const user = c.get('user'); const db = getDb(c.env?.DB);
+  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
+  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  if (user.role === 'client' && website.client_id !== user.client_id) {
+    await logAuditEvent(db, user.id, user.client_id, 'TENANT_ISOLATION_VIOLATION_BLOCKED', 'WEBSITE_CONTENT', website.id, null, c.req.header('cf-connecting-ip') || null);
+    return c.json({ error: 'Forbidden', message: 'Access denied.' }, 403);
+  }
+  return c.json({ content: parseWebsiteContent(website.config_json) });
+});
+app.put('/api/portal/websites/:id/content', requireAuth, async (c) => {
+  const user = c.get('user'); const db = getDb(c.env?.DB);
+  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
+  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  if (user.role === 'client' && website.client_id !== user.client_id) {
+    await logAuditEvent(db, user.id, user.client_id, 'TENANT_ISOLATION_VIOLATION_BLOCKED', 'WEBSITE_CONTENT', website.id, null, c.req.header('cf-connecting-ip') || null);
+    return c.json({ error: 'Forbidden', message: 'Access denied.' }, 403);
+  }
+  const body = await c.req.json().catch(() => ({}));
+  const current = parseWebsiteContent(website.config_json);
+  const content = body && typeof body === 'object' && body.content && typeof body.content === 'object' ? body.content : body;
+  const next = { ...current };
+  const fields = ['business_name','tagline','intro','about','phone','email','address'];
+  for (const field of fields) next[field] = boundedText(content[field], field === 'about' || field === 'intro' ? 3000 : 240);
+  if (Array.isArray(content.services)) {
+    if (content.services.length > 20) return c.json({ error: 'Validation Error', message: 'A website can have up to 20 services.' }, 400);
+    next.services = content.services.map((item: any) => ({ name: boundedText(item?.name,100), description: boundedText(item?.description,600), price: boundedText(item?.price,100) })).filter((item: any) => item.name);
+  }
+  if (user.role === 'admin') {
+    if (typeof content.primary_color === 'string' && /^#[0-9a-fA-F]{6}$/.test(content.primary_color)) next.primary_color = content.primary_color;
+    if (content.hero_asset_id === null || typeof content.hero_asset_id === 'string') {
+      if (content.hero_asset_id) {
+        const asset = await db.queryFirst('SELECT id FROM website_assets WHERE id = ? AND website_id = ? AND client_id = ?', [content.hero_asset_id, website.id, website.client_id]);
+        if (!asset) return c.json({ error: 'Validation Error', message: 'Image does not belong to this website.' }, 400);
+      }
+      next.hero_asset_id = content.hero_asset_id;
+    }
+  }
+  const now = new Date().toISOString();
+  await db.execute('UPDATE websites SET config_json = ?, updated_at = ? WHERE id = ?', [JSON.stringify(next), now, website.id]);
+  await logAuditEvent(db, user.id, website.client_id, 'WEBSITE_CONTENT_UPDATED', 'WEBSITE', website.id, { fields: fields.filter(f => content[f] !== undefined) }, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, content: next, updated_at: now });
+});
+app.post('/api/admin/websites/:id/assets', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
+  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  const body = await c.req.json().catch(() => ({}));
+  const dataUrl = typeof body.data_url === 'string' ? body.data_url : '';
+  const match = dataUrl.match(/^data:(image\/(?:jpeg|png|webp|avif));base64,([A-Za-z0-9+/=]+)$/);
+  if (!match) return c.json({ error: 'Validation Error', message: 'Upload a JPG, PNG, WebP or AVIF image.' }, 400);
+  const binary = atob(match[2]); const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0));
+  if (!bytes.byteLength || bytes.byteLength > 5 * 1024 * 1024) return c.json({ error: 'Validation Error', message: 'Images must be smaller than 5 MB.' }, 400);
+  const id = 'asset-' + crypto.randomUUID(); const fileName = boundedText(body.file_name,160) || 'website-image';
+  const storage = c.env?.STORAGE; let objectKey: string | null = null; let dataBase64: string | null = null;
+  if (storage && typeof storage.put === 'function') {
+    objectKey = \`\${website.client_id}/\${website.id}/\${id}\`;
+    await storage.put(objectKey, bytes, { httpMetadata: { contentType: match[1] } });
+  } else {
+    if (bytes.byteLength > 600 * 1024) return c.json({ error: 'Storage Not Configured', message: 'Connect the R2 STORAGE binding to upload images larger than 600 KB.' }, 413);
+    dataBase64 = match[2];
+  }
+  const now = new Date().toISOString();
+  await db.execute('INSERT INTO website_assets (id, website_id, client_id, file_name, content_type, byte_size, object_key, data_base64, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id,website.id,website.client_id,fileName,match[1],bytes.byteLength,objectKey,dataBase64,now]);
+  await logAuditEvent(db,c.get('user').id,website.client_id,'WEBSITE_ASSET_UPLOADED','WEBSITE_ASSET',id,{content_type:match[1],byte_size:bytes.byteLength},c.req.header('cf-connecting-ip')||null);
+  return c.json({ success:true, asset:{ id,file_name:fileName,content_type:match[1],byte_size:bytes.byteLength,url:\`/media/\${id}\` } },201);
+});
+app.get('/api/portal/domains', requireAuth, async (c) => {
+  const user = c.get('user'); const db = getDb(c.env?.DB); const websiteId = c.req.query('website_id');
+  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (websiteId) {
+    const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [websiteId]);
+    if (!website) return c.json({error:'Not Found',message:'Website not found.'},404);
+    if (user.role === 'client' && website.client_id !== user.client_id) return c.json({error:'Forbidden',message:'Access denied.'},403);
+    clientId = website.client_id;
+  }
+  if (!clientId) return c.json({domains:[]});
+  const params: any[]=[clientId]; let sql='SELECT * FROM domains WHERE client_id = ?';
+  if (websiteId) { sql+=' AND website_id = ?'; params.push(websiteId); }
+  sql+=' ORDER BY created_at DESC';
+  return c.json({domains:await db.query<Domain>(sql,params)});
+});
+app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
+  const db=getDb(c.env?.DB); const domain=await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?',[c.req.param('id')]);
+  if (!domain) return c.json({error:'Not Found',message:'Domain request not found.'},404);
+  const token=c.env?.CF_API_TOKEN, zoneId=c.env?.CF_SAAS_ZONE_ID, origin=c.env?.CF_SAAS_ORIGIN, target=c.env?.CF_SAAS_TARGET;
+  if (!token || !zoneId || !origin || !target) {
+    const instructions={state:'configuration_required',message:'Cloudflare for SaaS is not configured yet.',required:['CF_API_TOKEN','CF_SAAS_ZONE_ID','CF_SAAS_ORIGIN','CF_SAAS_TARGET']};
+    await db.execute('UPDATE domains SET status=?,dns_instructions_json=?,updated_at=? WHERE id=?',['dns_verification',JSON.stringify(instructions),new Date().toISOString(),domain.id]);
+    return c.json({error:'Configuration Required',instructions},409);
+  }
+  const response=await fetch(\`https://api.cloudflare.com/client/v4/zones/\${encodeURIComponent(zoneId)}/custom_hostnames\`,{
+    method:'POST',headers:{Authorization:\`Bearer \${token}\`,'Content-Type':'application/json'},
+    body:JSON.stringify({hostname:domain.domain_name,custom_origin_server:origin,ssl:{method:'http',type:'dv',settings:{min_tls_version:'1.2'}},custom_metadata:{website_id:domain.website_id,client_id:domain.client_id}})
+  });
+  const result:any=await response.json().catch(()=>({}));
+  if(!response.ok||!result.success||!result.result?.id){
+    const detail=Array.isArray(result.errors)?result.errors.map((e:any)=>e.message).join('; '):'Cloudflare rejected the custom hostname request.';
+    await db.execute('UPDATE domains SET status=?,dns_instructions_json=?,updated_at=? WHERE id=?',['failed',JSON.stringify({state:'failed',message:detail}),new Date().toISOString(),domain.id]);
+    return c.json({error:'Cloudflare Provisioning Failed',message:detail},502);
+  }
+  const hostname=result.result;
+  const records=[
+    {type:'CNAME',name:domain.domain_name,content:target,proxied:true},
+    ...(hostname.ownership_verification?[{type:'TXT',name:hostname.ownership_verification.name,content:hostname.ownership_verification.value,proxied:false}]:[])
+  ];
+  const instructions={state:hostname.status,target,records,ssl_validation:hostname.ssl?.validation_records||[],message:'Add the listed DNS records at the domain DNS provider. Certificate and hostname activation complete after DNS validation.'};
+  await db.execute('UPDATE domains SET cf_custom_hostname_id=?,cf_ssl_status=?,status=?,dns_instructions_json=?,updated_at=? WHERE id=?',[hostname.id,hostname.ssl?.status||'pending_validation','dns_verification',JSON.stringify(instructions),new Date().toISOString(),domain.id]);
+  await logAuditEvent(db,c.get('user').id,domain.client_id,'DOMAIN_CLOUDFLARE_PROVISION_REQUESTED','DOMAIN',domain.id,{hostname:domain.domain_name,cloudflare_hostname_id:hostname.id},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,domain:await db.queryFirst('SELECT * FROM domains WHERE id=?',[domain.id]),instructions});
+});
