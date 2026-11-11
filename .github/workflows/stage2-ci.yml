@@ -4,9 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths-ignore:
-      - 'demo/**'
-      - '.github/workflows/demo-cloudflare-deploy.yml'
   pull_request:
     branches: [main]
 
