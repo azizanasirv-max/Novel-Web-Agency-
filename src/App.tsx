@@ -8,7 +8,7 @@ import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
 import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
 import { ClientDashboardPage } from './pages/ClientDashboardPage';
 import { ClientLoginPage } from './pages/ClientLoginPage';
-undefinedimport { BrandLoader } from './components/BrandLoader';
+import { BrandLoader } from './components/BrandLoader';
 
 export default function App() {
   const initialPath=window.location.pathname || '/';
