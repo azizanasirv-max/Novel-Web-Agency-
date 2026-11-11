@@ -1865,13 +1865,13 @@ app.post('/api/contracts', requireAdmin, async (c) => {
 });
 
 app.get('/api/contracts/:id', requireAuth, async (c) => {
-  const row=await getContractForUser(getDb(c.env?.DB),c.req.param('id'),c.get('user'));
+  const row=await getContractForUser(getDb(c.env?.DB),c.req.param('id') || '',c.get('user'));
   if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
   return c.json({contract:row});
 });
 
 app.post('/api/contracts/:id/refresh', requireAuth, async (c) => {
-  const db=getDb(c.env?.DB); const row=await getContractForUser(db,c.req.param('id'),c.get('user'));
+  const db=getDb(c.env?.DB); const row=await getContractForUser(db,c.req.param('id') || '',c.get('user'));
   if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
   const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
   if (!apiKey || !row.signwell_document_id) return c.json({error:'Not Ready',message:'SignWell document is not configured.'},409);
