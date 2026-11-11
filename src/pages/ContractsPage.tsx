@@ -19,9 +19,7 @@ Effective date: [DATE]
 The Service Provider will provide the website design, development, publishing and maintenance services listed in the Project Scope below. Only expressly listed services are included.
 
 3. FEES AND PAYMENT
-Initial setup fee: USD $499.
-Monthly maintenance: USD $149 per month.
-The setup fee is due before development begins. Monthly maintenance begins after the website is published and approved by the Client. Additional work requires written approval and may incur additional fees.
+The Client will select one fixed-price option at checkout: Website Launch at USD $499.99 one-time; Essential Website Care at USD $99.99 per month; or Growth Website Care at USD $149.99 per month. The selected Whop plan and its payment receipt form the fee schedule for this Agreement. The one-time launch fee is due before development begins. Monthly care renews every 30 days and may be cancelled before the next billing period under the terms below. Additional work requires written approval and may incur additional fees.
 
 4. PROJECT TIMELINE
 Work begins after this Agreement is signed, the setup payment is confirmed, and the Client supplies required materials. Estimated delivery: [ESTIMATED DELIVERY DATE]. Delays caused by missing information, late approvals or third-party services may extend this estimate.
