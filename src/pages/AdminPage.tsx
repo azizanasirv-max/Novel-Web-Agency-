@@ -15,7 +15,8 @@ import {
   Clock,
   Send,
   Trash2,
-  ArrowRight
+  ArrowRight,
+  Settings
 } from 'lucide-react';
 import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
 
@@ -25,7 +26,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'services' | 'websites' | 'projects' | 'payments' | 'requests'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -81,6 +82,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [paymentType, setPaymentType] = useState<'setup' | 'maintenance_subscription'>('setup');
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'succeeded' | 'failed'>('succeeded');
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
+  const [whopCheckoutLinks, setWhopCheckoutLinks] = useState({ setup: '', growth: '', essential: '' });
+  const [whopLinksMessage, setWhopLinksMessage] = useState<string | null>(null);
+  const [savingWhopLinks, setSavingWhopLinks] = useState(false);
 
 
 
@@ -93,14 +97,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes] = await Promise.all([
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes] = await Promise.all([
         fetch('/api/admin/overview'),
         fetch('/api/admin/clients'),
         fetch('/api/admin/websites'),
         fetch('/api/admin/prospects'),
         fetch('/api/admin/projects'),
         fetch('/api/admin/payments'),
-        fetch('/api/admin/client-requests')
+        fetch('/api/admin/client-requests'),
+        fetch('/api/admin/whop-checkout-links')
       ]);
 
       if (ovRes.ok) {
@@ -130,6 +135,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       if (reqRes.ok) {
         const d = await reqRes.json();
         setRequests(d.requests || []);
+      }
+      if (whopLinksRes.ok) {
+        const d = await whopLinksRes.json();
+        const values = Object.fromEntries((d.links || []).map((item: any) => [item.plan_key, item.checkout_url || '']));
+        setWhopCheckoutLinks({ setup: values.setup || '', growth: values.growth || '', essential: values.essential || '' });
       }
       const serviceRes = await fetch('/api/admin/services');
       if (serviceRes.ok) { const d = await serviceRes.json(); setServices(d.services || []); }
@@ -314,6 +324,18 @@ Novel Web Agency`;
     }
   };
 
+  const saveWhopCheckoutLinks = async (e: React.FormEvent) => {
+    e.preventDefault(); setWhopLinksMessage(null); setSavingWhopLinks(true);
+    try {
+      const res = await fetch('/api/admin/whop-checkout-links', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ links: whopCheckoutLinks }) });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Could not save Whop checkout links.');
+      setWhopLinksMessage('All three Whop checkout links were saved to the database.');
+      await fetchAllData();
+    } catch (err: any) { setWhopLinksMessage(err.message || 'Could not save Whop checkout links.'); }
+    finally { setSavingWhopLinks(false); }
+  };
+
   const handleCreatePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     setPaymentMessage(null);
@@ -487,6 +509,7 @@ Novel Web Agency`;
           { id: 'projects', label: `Projects (${projects.length})`, icon: Briefcase },
           { id: 'payments', label: `Payments (${payments.length})`, icon: DollarSign },
           { id: 'requests', label: `Revision Requests (${requests.length})`, icon: Send },
+          { id: 'settings', label: 'Payment Settings', icon: Settings },
         ].map(tab => {
           const Icon = tab.icon;
           const active = activeTab === tab.id;
@@ -832,6 +855,29 @@ Novel Web Agency`;
               </tbody>
             </table>
           </div>
+        </div>
+      )}
+
+      {activeTab === 'settings' && (
+        <div className="max-w-3xl rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-5">
+          <div>
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Whop hosted checkout links</h3>
+            <p className="mt-1 text-sm text-slate-500">These URLs are stored in Cloudflare D1. Update them here if you replace a checkout link in Whop. Each link must match its configured plan ID.</p>
+          </div>
+          <form onSubmit={saveWhopCheckoutLinks} className="space-y-4">
+            {([
+              ['setup', 'Website Launch', '$499.99 · one-time'],
+              ['growth', 'Growth Website Care', '$149.99 · monthly'],
+              ['essential', 'Essential Website Care', '$99.99 · monthly']
+            ] as const).map(([key, label, price]) => (
+              <label key={key} className="block text-sm font-medium text-slate-700 dark:text-slate-200">
+                <span className="flex items-center justify-between gap-3"><span>{label}</span><span className="text-xs font-normal text-slate-500">{price}</span></span>
+                <input type="url" required value={whopCheckoutLinks[key]} onChange={e => setWhopCheckoutLinks(v => ({ ...v, [key]: e.target.value }))} placeholder="https://whop.com/checkout/plan_…" className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-sm font-normal text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
+              </label>
+            ))}
+            <button type="submit" disabled={savingWhopLinks} className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">{savingWhopLinks ? 'Saving…' : 'Save checkout links'}</button>
+          </form>
+          {whopLinksMessage && <p role="status" className="rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-800">{whopLinksMessage}</p>}
         </div>
       )}
 

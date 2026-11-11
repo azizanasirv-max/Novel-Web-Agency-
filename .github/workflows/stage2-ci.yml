@@ -62,8 +62,10 @@ jobs:
       - name: Build production assets for deployment
         run: bun run build
 
-      - name: Verify checkout diagnostics are included in the production bundle
-        run: grep -R -q 'Checkout diagnostics' dist/assets
+      - name: Verify hosted checkout redirect is included and embedded loader is removed
+        run: |
+          grep -R -q 'payment_return' dist/assets
+          ! grep -R -q 'js.whop.com/static/checkout/loader.js' dist/assets
 
       - name: Verify deployment and administrator secrets
         run: |

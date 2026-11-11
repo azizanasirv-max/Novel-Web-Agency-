@@ -1025,6 +1025,42 @@ app.get('/api/portal/projects', requireAuth, async (c) => {
 /**
  * Payments API & Whop Webhook
  */
+app.get('/api/admin/whop-checkout-links', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const links = await db.query<any>(
+    'SELECT plan_key, plan_id, checkout_url FROM whop_plan_config WHERE company_id=(SELECT company_id FROM whop_company_config WHERE id=?) ORDER BY plan_key',
+    ['primary']
+  );
+  return c.json({ links });
+});
+
+app.put('/api/admin/whop-checkout-links', requireAdmin, async (c) => {
+  const body = await c.req.json().catch(() => ({}));
+  const submitted = body?.links || {};
+  const keys = ['setup', 'growth', 'essential'] as const;
+  const db = getDb(c.env?.DB);
+  const validated: Array<{ plan_key: string; checkout_url: string }> = [];
+  for (const key of keys) {
+    const raw = typeof submitted[key] === 'string' ? submitted[key].trim() : '';
+    let parsed: URL;
+    try { parsed = new URL(raw); } catch { return c.json({ error: 'Validation Error', message: 'Enter a valid Whop checkout URL for every plan.' }, 400); }
+    const match = parsed.pathname.match(/^\/checkout\/(plan_[A-Za-z0-9]+)\/?$/);
+    if (parsed.protocol !== 'https:' || !['whop.com', 'www.whop.com'].includes(parsed.hostname.toLowerCase()) || !match || parsed.search || parsed.hash) {
+      return c.json({ error: 'Validation Error', message: 'Each URL must be a direct https://whop.com/checkout/plan_… link.' }, 400);
+    }
+    const configured = await db.queryFirst<any>('SELECT plan_id,checkout_url FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)', [key, 'primary']);
+    if (!configured?.plan_id || configured.plan_id !== match[1]) {
+      return c.json({ error: 'Plan Mismatch', message: 'The checkout URL does not match the Whop plan configured for ' + key + '.' }, 409);
+    }
+    validated.push({ plan_key: key, checkout_url: 'https://whop.com/checkout/' + match[1] });
+  }
+  for (const item of validated) {
+    await db.execute('UPDATE whop_plan_config SET checkout_url=? WHERE plan_key=?', [item.checkout_url, item.plan_key]);
+  }
+  await logAuditEvent(db, c.get('user').id, null, 'WHOP_CHECKOUT_LINKS_UPDATED', 'PAYMENT_CONFIGURATION', 'whop-primary', { plans: validated.map(x => x.plan_key) }, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, links: validated });
+});
+
 app.get('/api/admin/payments', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const payments = await db.query<Payment & { client_company?: string }>(
@@ -1786,14 +1822,14 @@ app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
   if(!client || client.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'Complete your business information before opening checkout.'},409);
   const configured=await db.queryFirst<any>('SELECT plan_id FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
-  if(!configured?.plan_id)return c.json({error:'Configuration Required',message:'Whop plans have not been provisioned yet.'},503);
+  if(!configured?.plan_id || !configured?.checkout_url)return c.json({error:'Configuration Required',message:'The Whop checkout link for this plan has not been configured.'},503);
   const now=new Date();
   const expiresAt=new Date(now.getTime()+24*60*60*1000).toISOString();
   await db.execute("UPDATE whop_checkout_intents SET status='expired',updated_at=? WHERE client_id=? AND status='pending'",[now.toISOString(),client.id]);
   const id='whop-intent-'+crypto.randomUUID();
   await db.execute('INSERT INTO whop_checkout_intents (id,client_id,plan_key,plan_id,amount_cents,status,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
     [id,client.id,planKey,configured.plan_id,WHOP_PLAN_PRICES[planKey],'pending',expiresAt,now.toISOString(),now.toISOString()]);
-  return c.json({success:true,intent_id:id,plan_id:configured.plan_id,expires_at:expiresAt,customer:{name:client.name,email:client.contact_email}});
+  return c.json({success:true,intent_id:id,plan_id:configured.plan_id,checkout_url:configured.checkout_url,expires_at:expiresAt,customer:{name:client.name,email:client.contact_email}});
 });
 
 app.get('/api/portal/onboarding/payment-status', requireAuth, async (c) => {
