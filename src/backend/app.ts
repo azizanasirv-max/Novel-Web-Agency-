@@ -260,6 +260,12 @@ app.post('/api/auth/verify-invitation', async (c) => {
     );
   }
 
+  // Invitation redemption is exclusively for client accounts. Administrator
+  // authentication must use the separate password-protected admin endpoint.
+  if (authResult.user.role !== 'client') {
+    return c.json({ error: 'Forbidden', message: 'This invitation is not a client access credential.' }, 403);
+  }
+
   // F-05: Set HTTP-only Cookie with production flag derived from c.env.ENVIRONMENT
   setCookie(c, SESSION_COOKIE_NAME, authResult.cookieValue, {
     httpOnly: true,
