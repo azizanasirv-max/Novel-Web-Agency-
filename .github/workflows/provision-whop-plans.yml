@@ -51,7 +51,7 @@ jobs:
           }
 
           const product = await request('/products', 'POST', {
-            company_id: companyId,
+            account_id: companyId,
             title: 'Website Design & Care',
             description: 'Professional website design, development, launch, and ongoing website care by Novel Web Agency.',
             headline: 'A professional website, supported as your business grows.',
@@ -76,7 +76,7 @@ jobs:
               description: 'Monthly website care and ongoing support for your business website.',
               plan_type: 'renewal',
               billing_period: 30,
-              initial_price: 0,
+              initial_price: 99.99,
               renewal_price: 99.99,
             },
             {
@@ -85,7 +85,7 @@ jobs:
               description: 'Monthly website care and expanded ongoing support for your business website.',
               plan_type: 'renewal',
               billing_period: 30,
-              initial_price: 0,
+              initial_price: 149.99,
               renewal_price: 149.99,
             },
           ];
