@@ -9,9 +9,12 @@ import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
 import { ContractsPage } from './pages/ContractsPage';
 import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
 import { ClientDashboardPage } from './pages/ClientDashboardPage';
+import { ClientLoginPage } from './pages/ClientLoginPage';
+import { BrandLoader } from './components/BrandLoader';
 
 export default function App() {
-  const [currentPath, setCurrentPath] = useState(window.location.pathname || '/');
+  const initialPath=window.location.pathname || '/';
+  const [currentPath, setCurrentPath] = useState(initialPath==='/login'?'/client-login':initialPath);
   const [user, setUser] = useState<any | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
   const [isDark, setIsDark] = useState(false);
@@ -47,9 +50,9 @@ export default function App() {
 
         // Enforce authentication and role-aware route access after restoring the session.
         const requestedPath = window.location.pathname;
-        if ((requestedPath === '/admin' && activeUser?.role !== 'admin') ||
-            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome') && !activeUser)) {
-          const target = activeUser?.role === 'client' ? '/portal' : '/login';
+        if (((requestedPath === '/admin' || requestedPath === '/admin-login') && activeUser?.role !== 'admin') ||
+            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome' || requestedPath==='/website-editor') && !activeUser)) {
+          const target = activeUser?.role === 'client' ? '/portal' : '/admin-login';
           if (requestedPath !== target) {
             window.history.replaceState({}, '', target);
             setCurrentPath(target);
@@ -64,9 +67,13 @@ export default function App() {
             if (requestedPath !== onboardingPath) { window.history.replaceState({}, '', onboardingPath); setCurrentPath(onboardingPath); }
           } catch { /* Keep the current authenticated route if lifecycle lookup is unavailable. */ }
         }
-        if (requestedPath === '/portal' && activeUser?.role === 'admin') {
+        if (activeUser?.role === 'admin' && ['/portal','/portal/legacy','/welcome','/client-login'].includes(requestedPath)) {
           window.history.replaceState({}, '', '/admin');
           setCurrentPath('/admin');
+        }
+        if (activeUser?.role === 'client' && ['/admin','/admin-login'].includes(requestedPath)) {
+          window.history.replaceState({}, '', '/portal');
+          setCurrentPath('/portal');
         }
 
         // A one-time invitation takes precedence over any existing browser session.
@@ -80,7 +87,7 @@ export default function App() {
 
         // Auto-redirect authenticated users visiting /login only when this is
         // an ordinary login visit, not a client invitation redemption.
-        if (activeUser && window.location.pathname === '/login' && !hasPendingInvitation) {
+        if (activeUser && ['/login','/client-login','/admin-login'].includes(window.location.pathname) && !hasPendingInvitation) {
           const target = activeUser.role === 'admin' ? '/admin' : '/portal';
           window.history.replaceState({}, '', target);
           setCurrentPath(target);
@@ -99,9 +106,9 @@ export default function App() {
     // Magic-link credentials are normally carried in the URL fragment. Support legacy query links too.
     const params = new URLSearchParams(window.location.search);
     const fragmentParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
-    if ((params.get('token') || fragmentParams.get('token')) && window.location.pathname !== '/login') {
+    if ((params.get('token') || fragmentParams.get('token')) && window.location.pathname !== '/client-login') {
       const tokenSuffix = params.get('token') ? window.location.search : window.location.hash;
-      const tokenUrl = `/login${tokenSuffix}`;
+      const tokenUrl = `/client-login${tokenSuffix}`;
       window.history.replaceState({}, '', tokenUrl);
       setCurrentPath('/login');
     }
@@ -148,10 +155,12 @@ export default function App() {
 
       <main className="flex-1">
         {loadingSession ? (
-          <div className="flex min-h-[55vh] items-center justify-center text-sm text-slate-500">Loading secure workspace…</div>
-        ) : currentPath === '/login' ? (
-          <LoginPage navigate={navigate} onLoginSuccess={(u) => setUser(u)} />
-        ) : currentPath === '/admin' ? (
+          <BrandLoader label="Securing your workspace" fullScreen/>
+         ) : currentPath === '/admin-login' ? (
+          user?.role==='admin' ? <AdminPage navigate={navigate} user={user}/> : <LoginPage navigate={navigate} onLoginSuccess={(u) => setUser(u)} />
+        ) : currentPath === '/client-login' ? (
+          <ClientLoginPage navigate={navigate} onLoginSuccess={(u)=>setUser(u)}/>
+        ) : currentPath === '/admin' && user?.role==='admin' ? (
           <AdminPage navigate={navigate} user={user} />
         ) : currentPath === '/welcome' && user?.role === 'client' ? (
           <ClientCoordinatorPage navigate={navigate} user={user} />
@@ -159,7 +168,7 @@ export default function App() {
           <ClientDashboardPage navigate={navigate} user={user} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
           <PortalPage navigate={navigate} user={user} />
-         ) : currentPath === '/contracts' && user ? (
+          ) : currentPath === '/contracts' && (user?.role==='admin'||user?.role==='client') ? (
           <ContractsPage navigate={navigate} user={user} />
         ) : currentPath === '/website-editor' && user ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
