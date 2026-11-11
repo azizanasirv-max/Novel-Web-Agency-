@@ -85,3 +85,9 @@ jobs:
           curl --fail --silent "$BASE/website-editor" | grep -q 'id="root"'
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/portal/websites")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/clients")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/payments")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/contracts")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/portal/onboarding")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/portal/onboarding/checkout-intent")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"type":"payment.succeeded","data":{"id":"pay_smoke_test"}}' "$BASE/api/webhooks/whop")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/webhooks/signwell")" = "401"
