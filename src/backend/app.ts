@@ -642,20 +642,20 @@ app.get('/api/portal/websites/:id', requireAuth, async (c) => {
 app.get('/api/portal/domains', requireAuth, async (c) => {
   const user = c.get('user');
   const db = getDb(c.env?.DB);
-
-  let clientId: string | null = null;
-  if (user.role === 'client') {
-    clientId = user.client_id;
-  } else if (user.role === 'admin') {
-    clientId = c.req.query('client_id') || null;
+  const websiteId = c.req.query('website_id');
+  let clientId = user.role === 'client' ? user.client_id : c.req.query('client_id');
+  if (websiteId) {
+    const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [websiteId]);
+    if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+    if (user.role === 'client' && website.client_id !== user.client_id) return c.json({ error: 'Forbidden', message: 'Access denied.' }, 403);
+    clientId = website.client_id;
   }
-
-  if (!clientId) {
-    return c.json({ domains: [] });
-  }
-
-  const domains = await db.query<Domain>('SELECT * FROM domains WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
-  return c.json({ domains });
+  if (!clientId) return c.json({ domains: [] });
+  const params: any[] = [clientId];
+  let sql = 'SELECT * FROM domains WHERE client_id = ?';
+  if (websiteId) { sql += ' AND website_id = ?'; params.push(websiteId); }
+  sql += ' ORDER BY created_at DESC';
+  return c.json({ domains: await db.query<Domain>(sql, params) });
 });
 
 /**
