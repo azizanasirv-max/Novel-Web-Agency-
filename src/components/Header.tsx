@@ -91,7 +91,8 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
 
           {user ? (
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-2">
+              <button onClick={() => navigate('/website-editor')} className="px-3 py-2 text-xs font-semibold rounded-lg bg-indigo-600 text-white">Website editor</button>
               <div className="hidden sm:flex flex-col text-right">
                 <span className="text-xs font-semibold text-slate-900 dark:text-white truncate max-w-[140px]">
                   {user.name}
