@@ -2,26 +2,100 @@ import { app } from './backend/app';
 import { getDb } from './backend/db';
 import { cleanupExpiredRateLimits } from './backend/rateLimiter';
 
-/**
- * Cloudflare Worker Entry Point
- * Handles HTTP fetch requests and scheduled background maintenance tasks.
- */
+const escapeHtml = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
+  '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+}[ch] || ch));
+
+function renderWebsite(website: any): Response {
+  let content: any = {};
+  try { content = JSON.parse(website.config_json || '{}'); } catch { content = {}; }
+  const name = escapeHtml(content.business_name || website.name);
+  const tagline = escapeHtml(content.tagline || 'A better way to serve your customers.');
+  const intro = escapeHtml(content.intro || '');
+  const about = escapeHtml(content.about || '');
+  const phone = escapeHtml(content.phone || '');
+  const email = escapeHtml(content.email || '');
+  const address = escapeHtml(content.address || '');
+  const color = /^#[0-9a-fA-F]{6}$/.test(content.primary_color || '') ? content.primary_color : '#315f4b';
+  const hero = content.hero_asset_id ? '<img class="hero-image" src="/media/' + encodeURIComponent(content.hero_asset_id) + '" alt="' + name + '">' : '';
+  const services = Array.isArray(content.services) ? content.services.slice(0, 20).map((service: any) =>
+    '<article class="service"><h3>' + escapeHtml(service.name) + '</h3><p>' + escapeHtml(service.description) + '</p><strong>' + escapeHtml(service.price) + '</strong></article>'
+  ).join('') : '';
+  const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="${intro.slice(0,155)}"><title>${name}</title>
+<style>
+:root{--brand:${color};--ink:#1e2c25;--muted:#68766e;--paper:#f7f8f5}*{box-sizing:border-box}body{margin:0;color:var(--ink);font:16px/1.65 Inter,ui-sans-serif,system-ui,sans-serif;background:white}.wrap{max-width:1120px;margin:auto;padding:22px}.nav{display:flex;justify-content:space-between;align-items:center;padding:14px 0}.brand{font-weight:800;font-size:18px}.nav a,.cta{background:var(--brand);color:white;padding:10px 16px;border-radius:8px;text-decoration:none;font-weight:700}.hero{margin:26px 0 52px;padding:clamp(32px,7vw,76px);background:var(--paper);border-radius:20px}.hero h1{font-size:clamp(36px,6vw,66px);line-height:1.08;max-width:800px;margin:0 0 18px}.hero p{max-width:690px;color:var(--muted)}.hero-image{display:block;width:100%;max-height:390px;object-fit:cover;border-radius:14px;margin-top:24px}.section{padding:16px 0 48px}.services{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}.service{border:1px solid #e4e9e3;border-radius:14px;padding:22px}.service h3{margin:0 0 8px}.service p{color:var(--muted)}.service strong{color:var(--brand)}.about{max-width:760px}.contact{background:var(--paper);padding:28px;border-radius:16px}.contact form{max-width:620px}.contact input,.contact textarea{width:100%;padding:13px;border:1px solid #dce3dc;border-radius:8px;font:inherit;margin:6px 0 12px}.contact textarea{min-height:120px}.contact button{border:0;border-radius:8px;padding:13px 20px;background:var(--brand);color:white;font-weight:700}.foot{border-top:1px solid #e5eae4;margin-top:55px;padding:20px 0;color:var(--muted)}@media(max-width:720px){.services{grid-template-columns:1fr}.wrap{padding:14px}.hero{margin-top:18px}}
+</style></head><body><main class="wrap"><header class="nav"><div class="brand">${name}</div><a href="#contact">Contact</a></header>
+<section class="hero"><h1>${tagline}</h1><p>${intro}</p>${hero}<p><a class="cta" href="#services">Explore services</a></p></section>
+<section id="services" class="section"><h2>Services</h2><div class="services">${services || '<p>Contact us to learn more about our services.</p>'}</div></section>
+<section class="section about"><h2>About</h2><p>${about}</p></section>
+<section id="contact" class="section contact"><h2>Contact ${name}</h2><p>${phone}${email ? ' · ' + email : ''}${address ? ' · ' + address : ''}</p>
+<form id="enquiry"><label>Your name<input name="name" maxlength="100" required></label><label>Phone<input name="phone" maxlength="50" required></label><label>Email (optional)<input name="email" type="email" maxlength="180"></label><label>Service<input name="service" maxlength="120"></label><label>Message<textarea name="message" minlength="8" maxlength="2000" required></textarea></label><input name="website_url" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px"><button type="submit">Send enquiry</button> <span id="result" role="status"></span></form></section>
+<footer class="foot">© ${new Date().getFullYear()} ${name}</footer></main>
+<script>document.getElementById('enquiry').addEventListener('submit',async function(ev){ev.preventDefault();const form=ev.currentTarget;const result=document.getElementById('result');result.textContent='Sending…';try{const response=await fetch('/api/public/websites/${encodeURIComponent(website.id)}/enquiries',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.fromEntries(new FormData(form)))});const data=await response.json();if(!response.ok)throw new Error(data.message||'Could not send enquiry');result.textContent='Thank you. Your enquiry has been sent.';form.reset()}catch(error){result.textContent=error.message||'Please try again.'}});</script></body></html>`;
+  return new Response(html, {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'cache-control': 'public, max-age=60',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'strict-origin-when-cross-origin',
+      'content-security-policy': "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+    }
+  });
+}
+
 export default {
   async fetch(request: Request, env: any, ctx: any): Promise<Response> {
-    const pathname = new URL(request.url).pathname;
-    if (pathname.startsWith('/api/')) {
-      return app.fetch(request, env, ctx);
+    const url = new URL(request.url);
+    const pathname = url.pathname;
+    if (pathname.startsWith('/api/')) return app.fetch(request, env, ctx);
+
+    if (pathname.startsWith('/media/')) {
+      const id = decodeURIComponent(pathname.slice('/media/'.length));
+      try {
+        const db = getDb(env?.DB);
+        const asset = await db.queryFirst<any>('SELECT content_type, object_key, data_base64 FROM website_assets WHERE id = ?', [id]);
+        if (!asset) return new Response('Not found', { status: 404 });
+        if (asset.object_key && env?.STORAGE) {
+          const object = await env.STORAGE.get(asset.object_key);
+          if (!object) return new Response('Not found', { status: 404 });
+          return new Response(object.body, { headers: { 'content-type': asset.content_type, 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' } });
+        }
+        if (asset.data_base64) {
+          const bytes = Uint8Array.from(atob(asset.data_base64), ch => ch.charCodeAt(0));
+          return new Response(bytes, { headers: { 'content-type': asset.content_type, 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' } });
+        }
+      } catch (error) {
+        console.error('[ASSET_READ]', error);
+        return new Response('Asset unavailable', { status: 503 });
+      }
+      return new Response('Not found', { status: 404 });
     }
-    if (env?.ASSETS) {
-      return env.ASSETS.fetch(request);
+
+    const hostname = url.hostname.toLowerCase();
+    const isPreviewPath = pathname.startsWith('/site/');
+    try {
+      const db = getDb(env?.DB);
+      let website: any = null;
+      if (isPreviewPath) {
+        const slug = decodeURIComponent(pathname.slice('/site/'.length)).replace(/\/$/, '');
+        website = await db.queryFirst<any>("SELECT * FROM websites WHERE slug = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1", [slug]);
+      } else {
+        website = await db.queryFirst<any>(
+          "SELECT w.* FROM domains d JOIN websites w ON w.id = d.website_id WHERE LOWER(d.domain_name) = ? AND d.status = 'active' AND w.status = 'active' LIMIT 1",
+          [hostname]
+        );
+      }
+      if (website) return renderWebsite(website);
+    } catch (error) {
+      console.error('[PUBLIC_WEBSITE]', error);
+      return new Response('Website temporarily unavailable', { status: 503 });
     }
+
+    if (env?.ASSETS) return env.ASSETS.fetch(request);
     return app.fetch(request, env, ctx);
   },
 
-  /**
-   * Scheduled cron trigger handler for background database maintenance.
-   * Cleans up expired rate-limit records to maintain optimal D1 query performance.
-   */
   async scheduled(event: any, env: any, ctx: any): Promise<void> {
     if (env?.DB) {
       try {
