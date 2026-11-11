@@ -68,7 +68,7 @@ jobs:
             if(!plan) plan=await request('/plans','POST',payload);
             else {
               const mismatch=plan.plan_type!==spec.plan_type||Number(plan.initial_price)!==spec.initial_price||Number(plan.renewal_price)!==spec.renewal_price||(spec.billing_period&&Number(plan.billing_period)!==spec.billing_period)||String(plan.currency).toLowerCase()!=='usd';
-              if(mismatch) plan=await request('/plans/'+encodeURIComponent(plan.id),'PATCH',payload);
+              if(mismatch) { const patch={title:spec.title,description:spec.description,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})}; plan=await request('/plans/'+encodeURIComponent(plan.id),'PATCH',patch); }
             }
             if(!plan.id?.startsWith('plan_')||!plan.purchase_url)throw new Error('Whop did not return a complete plan for '+spec.title+'.');
             planResults[spec.key]=plan;
