@@ -393,8 +393,8 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   const clientId = 'client-' + crypto.randomUUID();
   const userId = existingUser?.id || 'user-client-' + crypto.randomUUID();
   await db.execute(
-    'INSERT INTO clients (id, name, company, contact_email, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-    [clientId, name, company, email, 'active', now, now]
+    'INSERT INTO clients (id, name, company, contact_email, status, onboarding_stage, payment_stage, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [clientId, name, company, email, 'active', 'invited', 'not_started', now, now]
   );
   if (existingUser) {
     await db.execute('UPDATE users SET name = ?, client_id = ?, updated_at = ? WHERE id = ? AND role = ? AND client_id IS NULL',
@@ -1841,6 +1841,8 @@ app.post('/api/contracts', requireAdmin, async (c) => {
         {id:'1',placeholder_name:'Agency',name:adminName,email:adminEmail},
         {id:'2',placeholder_name:'Client',name:client.name,email:client.contact_email}
       ],
+      draft:false,
+      text_tags:true,
       with_signature_page:true,
       embedded_signing:true,
       embedded_signing_notifications:true,
@@ -1881,6 +1883,7 @@ app.post('/api/contracts/:id/refresh', requireAuth, async (c) => {
   const now=new Date().toISOString();
   await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',
     [status,status,now,now,row.id]);
+  if(status==='completed') await db.execute(\"UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=? AND onboarding_stage IN ('contract','business_info')\",[now,row.client_id]);
   return c.json({success:true,status});
 });
 
@@ -1908,5 +1911,169 @@ app.post('/api/webhooks/signwell', async (c) => {
   const status=eventName.includes('completed')?'completed':eventName.includes('declined')||eventName.includes('canceled')?'declined':eventName.includes('expired')?'expired':eventName.includes('signed')||eventName.includes('in_progress')?'partially_signed':eventName.includes('viewed')?'viewed':row.status;
   const now=new Date().toISOString();
   await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',[status,status,now,now,row.id]);
+  if(status==='completed') await db.execute(\"UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=? AND onboarding_stage IN ('contract','business_info')\",[now,row.client_id]);
   return c.json({received:true});
 });
+
+
+// ----------------------------------------------------
+// Client onboarding coordinator: invitation -> profile -> contract -> payment -> dashboard
+// ----------------------------------------------------
+function safeJsonObject(value: unknown): Record<string, any> {
+  if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, any>;
+  return {};
+}
+function onboardingStageLabel(stage: string): string {
+  return ({invited:'Invitation sent',portfolio:'Portfolio introduction',business_info:'Business information',contract:'Contract signing',payment:'Payment step',onboarding:'Onboarding',complete:'Onboarding complete',existing:'Existing client'} as Record<string,string>)[stage] || stage;
+}
+async function ensureSignWellWebhook(db: ReturnType<typeof getDb>, apiKey: string, appUrl: string) {
+  const existing=await db.queryFirst<any>('SELECT * FROM contract_webhook_config WHERE id = ?',['signwell']);
+  if (existing) return;
+  const secret=crypto.randomBytes(32).toString('hex');
+  const callbackUrl=appUrl.replace(/\/+$/,'')+'/api/webhooks/signwell?secret='+secret;
+  const listResponse=await fetch('https://www.signwell.com/api/v1/hooks',{headers:{'X-Api-Key':apiKey}});
+  if (!listResponse.ok) throw new Error('Could not inspect SignWell webhook registrations.');
+  const list:any=await listResponse.json().catch(()=>({}));
+  const hooks=Array.isArray(list)?list:(list.hooks||list.data||list.results||[]);
+  const matching=hooks.find((hook:any)=>hook.callback_url===callbackUrl);
+  if (!matching) {
+    const created=await fetch('https://www.signwell.com/api/v1/hooks',{method:'POST',headers:{'X-Api-Key':apiKey,'Content-Type':'application/json'},body:JSON.stringify({callback_url:callbackUrl})});
+    if (!created.ok) throw new Error('Could not register the SignWell completion webhook.');
+  }
+  await db.execute('INSERT INTO contract_webhook_config (id,callback_url,created_at) VALUES (?,?,?)',['signwell',callbackUrl,new Date().toISOString()]);
+}
+
+app.get('/api/portal/onboarding', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id) return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id = ?',[user.client_id]);
+  if(!client) return c.json({error:'Not Found'},404);
+  const contract=await db.queryFirst<any>('SELECT id,title,status,client_signing_url,template_version,created_at FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 1',[client.id]);
+  let profile:Record<string,any>={};
+  try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
+  return c.json({client:{id:client.id,name:client.name,company:client.company,contact_email:client.contact_email,onboarding_stage:client.onboarding_stage||'existing',payment_stage:client.payment_stage||'not_started',profile},contract});
+});
+
+app.put('/api/portal/onboarding/business-profile', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id) return c.json({error:'Forbidden'},403);
+  const body=await c.req.json().catch(()=>({}));
+  const company=boundedText(body.company,160);
+  const category=boundedText(body.category,120);
+  const phone=boundedText(body.phone,50);
+  const email=boundedText(body.email,180).toLowerCase();
+  const address=boundedText(body.address,300);
+  const about=boundedText(body.about,3000);
+  const services=boundedText(body.services,2000);
+  const website=boundedText(body.website,300);
+  const contactName=boundedText(body.contact_name,120);
+  if(company.length<2||category.length<2||phone.length<5||!/^\S+@\S+\.\S+$/.test(email)||address.length<4||about.length<20){
+    return c.json({error:'Validation Error',message:'Complete the required business name, category, phone, email, address and business description.'},400);
+  }
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id = ?',[user.client_id]);
+  if(!client)return c.json({error:'Not Found'},404);
+  const profile={company,category,phone,email,address,about,services,website,contact_name:contactName};
+  const now=new Date().toISOString();
+  await db.execute("UPDATE clients SET name=?,company=?,business_profile_json=?,onboarding_stage='contract',updated_at=? WHERE id=?",[contactName||client.name,company,JSON.stringify(profile),now,client.id]);
+  await logAuditEvent(db,user.id,client.id,'CLIENT_BUSINESS_PROFILE_SAVED','CLIENT_ONBOARDING',client.id,{fields:['company','category','phone','email','address','about']},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,next_stage:'contract'});
+});
+
+app.post('/api/portal/onboarding/contract', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id = ?',[user.client_id]);
+  if(!client)return c.json({error:'Not Found'},404);
+  let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
+  if(!profile.company||!profile.category||!profile.phone||!profile.address||!profile.about)return c.json({error:'Conflict',message:'Complete business information before generating the contract.'},409);
+  const latest=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 1',[client.id]);
+  if(latest && latest.status!=='declined' && latest.status!=='expired')return c.json({success:true,contract_id:latest.id,status:latest.status,client_signing_url:latest.client_signing_url});
+  const apiKey=c.env?.SIGNWELL_API_KEY;
+  if(!apiKey)return c.json({error:'Configuration Required',message:'SignWell API key is not configured on the Worker.'},503);
+  const adminEmail=(c.env?.ADMIN_EMAIL||'aziza.nasir.v@gmail.com').trim().toLowerCase();
+  let template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
+  if(!template){
+    const now=new Date().toISOString();
+    await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',['contract-master','Website Design, Development & Maintenance Agreement',DEFAULT_CONTRACT_BODY,1,user.id,now]);
+    template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
+    await db.execute('INSERT OR IGNORE INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)',['contract-version-1','contract-master',1,template.title,template.body,user.id,now]);
+  }
+  const id='contract-'+crypto.randomUUID(); const now=new Date().toISOString();
+  const title=template.title+' — '+profile.company;
+  const issuedBody=template.body
+    .replaceAll('[CLIENT FULL NAME]',client.name)
+    .replaceAll('[CLIENT BUSINESS NAME]',profile.company)
+    .replaceAll('[CLIENT EMAIL]',profile.email||client.contact_email)
+    .replaceAll('[CLIENT ADDRESS]',profile.address)
+    .replaceAll('[CLIENT PHONE]',profile.phone)
+    .replaceAll('[AGENCY EMAIL]',adminEmail)
+    .replaceAll('[DATE]',now.slice(0,10))
+    .replaceAll('[BUSINESS CATEGORY]',profile.category)
+    .replaceAll('[BUSINESS DESCRIPTION]',profile.about)
+    .replaceAll('[BUSINESS SERVICES]',profile.services||'As agreed in the project scope');
+  const html=contractHtml(title,issuedBody);
+  const fileBase64=btoa(unescape(encodeURIComponent(html)));
+  const origin=(c.env?.APP_URL||getPublicOrigin(c)).replace(/\/+$/,'');
+  try{await ensureSignWellWebhook(db,apiKey,origin);}catch(err){console.error('[SIGNWELL_WEBHOOK_SETUP]',err);}
+  const response=await fetch('https://www.signwell.com/api/v1/documents',{
+    method:'POST',headers:{'X-Api-Key':apiKey,'Content-Type':'application/json'},
+    body:JSON.stringify({
+      test_mode:false,draft:false,text_tags:true,name:title,
+      subject:'Please review and sign your Novel Web Agency agreement',
+      message:'Please review the service agreement and complete your electronic signature.',
+      files:[{name:'service-agreement.html',file_base64:fileBase64}],
+      recipients:[
+        {id:'1',placeholder_name:'Agency',name:'Novel Web Agency',email:adminEmail},
+        {id:'2',placeholder_name:'Client',name:client.name,email:profile.email||client.contact_email}
+      ],
+      with_signature_page:true,embedded_signing:true,embedded_signing_notifications:true,
+      apply_signing_order:false,reminders:true,
+      redirect_url:origin+'/welcome?step=contract-complete',
+      metadata:{nexus_contract_id:id,client_id:client.id,template_version:String(template.version)}
+    })
+  });
+  const result:any=await response.json().catch(()=>({}));
+  if(!response.ok||!result.id){console.error('[SIGNWELL_CREATE_FAILED]',response.status,result);return c.json({error:'SignWell Error',message:'SignWell could not create the agreement. Check API access and account document quota.'},502);}
+  const recipients=Array.isArray(result.recipients)?result.recipients:[];
+  const agency=recipients.find((r:any)=>String(r.id)==='1')||recipients[0];
+  const customer=recipients.find((r:any)=>String(r.id)==='2')||recipients[1];
+  await db.execute('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,signwell_document_id,agency_signing_url,client_signing_url,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    [id,client.id,template.version,title,issuedBody,'sent',result.id,agency?.embedded_signing_url||agency?.signing_url||null,customer?.embedded_signing_url||customer?.signing_url||null,user.id,now,now]);
+  await db.execute("UPDATE clients SET onboarding_stage='contract',updated_at=? WHERE id=?",[now,client.id]);
+  await logAuditEvent(db,user.id,client.id,'ONBOARDING_CONTRACT_SENT','CONTRACT',id,{signwell_document_id:result.id,template_version:template.version},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,contract_id:id,status:'sent',client_signing_url:customer?.embedded_signing_url||customer?.signing_url||null,agency_signing_url:agency?.embedded_signing_url||agency?.signing_url||null},201);
+});
+
+app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB);
+  const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
+  if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before continuing.'},409);
+  const now=new Date().toISOString();
+  await db.execute("UPDATE clients SET onboarding_stage='payment',payment_stage='awaiting_gateway',updated_at=? WHERE id=?",[now,user.client_id]);
+  return c.json({success:true,next_stage:'payment',payment_status:'awaiting_gateway'});
+});
+
+app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
+  const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
+  if(!client||!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'A completed agreement is required.'},409);
+  const body=await c.req.json().catch(()=>({}));
+  let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
+  profile.logo_url=boundedText(body.logo_url,1000);
+  profile.brand_assets=boundedText(body.brand_assets,2000);
+  profile.website_goals=boundedText(body.website_goals,2000);
+  profile.additional_notes=boundedText(body.additional_notes,3000);
+  const now=new Date().toISOString();
+  await db.execute("UPDATE clients SET business_profile_json=?,onboarding_stage='complete',onboarding_completed_at=?,updated_at=? WHERE id=?",[JSON.stringify(profile),now,now,user.client_id]);
+  await logAuditEvent(db,user.id,user.client_id,'CLIENT_ONBOARDING_COMPLETED','CLIENT_ONBOARDING',user.client_id,null,c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,next:'/portal'});
+});
+
