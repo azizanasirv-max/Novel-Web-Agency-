@@ -1145,7 +1145,7 @@ app.post('/api/webhooks/whop', async (c) => {
     console.error('[WHOP_PAYMENT_AMOUNT_MISMATCH]',{paymentId,planKey:configuredPlan.plan_key,paidAmount});
     return c.json({error:'Payment amount mismatch'},409);
   }
-  const email=String(payment.user?.email||payment.user_email||'').trim().toLowerCase();
+  const email=String(payment.customer_email||payment.user?.email||payment.user_email||'').trim().toLowerCase();
   if(!email) return c.json({error:'Payment customer email missing'},409);
   const intent=await db.queryFirst<any>(
     `SELECT i.*,cl.contact_email FROM whop_checkout_intents i JOIN clients cl ON cl.id=i.client_id
