@@ -31,7 +31,8 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const [assetUrl, setAssetUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [tab, setTab] = useState<'content' | 'domains'>('content');
+  const [tab, setTab] = useState<'content' | 'domains' | 'enquiries'>('content');
+  const [enquiries, setEnquiries] = useState<any[]>([]);
 
   const call = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, init);
@@ -65,14 +66,16 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     setSelected(website.id);
     setBusy(true); setMessage('');
     try {
-      const [detail, domainData] = await Promise.all([
+      const [detail, domainData, enquiryData] = await Promise.all([
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/content'),
-        call('/api/portal/domains?website_id=' + encodeURIComponent(website.id))
+        call('/api/portal/domains?website_id=' + encodeURIComponent(website.id)),
+        call('/api/portal/websites/' + encodeURIComponent(website.id) + '/enquiries')
       ]);
       const next = { ...emptyContent, ...(detail.content || {}) };
       setContent(next);
       setAssetUrl(next.hero_asset_id ? '/media/' + next.hero_asset_id : '');
       setDomains(domainData.domains || []);
+      setEnquiries(enquiryData.enquiries || []);
     } catch (e: any) { setMessage(e.message); }
     finally { setBusy(false); }
   };
@@ -185,7 +188,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       {current && <a className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm" target="_blank" rel="noreferrer" href={'/site/' + encodeURIComponent(current.slug)}>Preview website <ExternalLink size={15}/></a>}
     </div>
     {isAdmin && <div className="rounded-xl border bg-white dark:bg-slate-900 p-4"><label className="block text-xs font-semibold mb-2">Choose client website</label><select className="w-full rounded-lg border p-2.5 bg-transparent" value={current?.id || ''} onChange={e => { const w = websites.find(x => x.id === e.target.value); if (w) void loadCurrent(w); }}><option value="">Select website</option>{websites.map(w => <option key={w.id} value={w.id}>{w.name} · {w.slug}</option>)}</select></div>}
-    <div className="flex gap-2 border-b"><button onClick={() => setTab('content')} className={'px-4 py-3 text-sm '+(tab==='content'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Website editor</button><button onClick={() => setTab('domains')} className={'px-4 py-3 text-sm '+(tab==='domains'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Domain</button></div>
+    <div className="flex gap-2 border-b"><button onClick={() => setTab('content')} className={'px-4 py-3 text-sm '+(tab==='content'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Website editor</button><button onClick={() => setTab('domains')} className={'px-4 py-3 text-sm '+(tab==='domains'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Domain</button><button onClick={() => setTab('enquiries')} className={'px-4 py-3 text-sm '+(tab==='enquiries'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Enquiries ({enquiries.length})</button></div>
     {message && <div role="status" className="rounded-lg border p-3 text-sm flex items-center gap-2"><AlertCircle size={16}/>{message}</div>}
     {tab==='content' && <div className="grid lg:grid-cols-[1fr_320px] gap-5">
       <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4">
@@ -203,6 +206,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
         <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5"><h2 className="font-semibold">Publishing</h2><p className="text-sm text-slate-500 mt-2">Website: {current?.name}</p><p className="text-sm text-slate-500 break-all mt-1">/site/{current?.slug}</p><p className="text-xs text-slate-500 mt-3">Status: {current?.status} · Approval: {current?.approval_status || 'not reviewed'}</p>{isAdmin&&<button disabled={busy} onClick={()=>void publish()} className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Publish website</button>}</section>
       </aside>
     </div>}
+    {tab==='enquiries' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-3"><div><h2 className="font-semibold">Website enquiries</h2><p className="text-sm text-slate-500">Messages submitted through this website's contact form.</p></div>{enquiries.length===0?<p className="text-sm text-slate-500 py-5">No enquiries received yet.</p>:enquiries.map(item=><article key={item.id} className="rounded-xl border p-4"><div className="flex flex-wrap justify-between gap-2"><b>{item.name}</b><span className="text-xs text-slate-500">{new Date(item.created_at).toLocaleString()}</span></div><p className="text-sm mt-2">{item.message}</p><p className="text-xs text-slate-500 mt-2">{item.phone}{item.email?' · '+item.email:''}{item.service?' · '+item.service:''}</p></article>)}</section>}
     {tab==='domains' && <div className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4"><div><h2 className="font-semibold">Custom domain</h2><p className="text-sm text-slate-500 mt-1">Connect a domain you own to this website. DNS and certificate status will be tracked here.</p></div>{<form onSubmit={addDomain} className="flex flex-col sm:flex-row gap-2"><input required placeholder="www.example.com" value={domainInput} onChange={e=>setDomainInput(e.target.value)} className="flex-1 rounded-lg border p-3 bg-transparent"/><button disabled={busy} className="rounded-lg bg-indigo-600 text-white px-4 py-3 text-sm">Add domain</button></form>}{domains.length===0?<p className="text-sm text-slate-500">No custom domain connected.</p>:domains.map(d=>{let instructions:any={};try{instructions=JSON.parse(d.dns_instructions_json||'{}')}catch{}return <div key={d.id} className="rounded-xl border p-4"><div className="flex items-center justify-between gap-2"><b>{d.domain_name}</b><span className="text-xs rounded-full bg-amber-100 text-amber-900 px-2 py-1">{d.status}</span></div><p className="text-xs text-slate-500 mt-2">SSL: {d.cf_ssl_status || 'Not provisioned'}</p>{instructions.records?.map((record:any,i:number)=><div key={i} className="mt-2 rounded-lg bg-slate-50 dark:bg-slate-800 p-3 text-xs font-mono break-all">{record.type} · {record.name} → {record.content}</div>)}{instructions.message&&<p className="text-xs text-slate-500 mt-2">{instructions.message}</p>}{isAdmin&&<button disabled={busy} onClick={()=>void provisionDomain(d.id)} className="mt-3 rounded-lg bg-indigo-600 text-white px-3 py-2 text-xs">Provision / refresh DNS setup</button>}</div>})}</div>}
   </div>;
 };
