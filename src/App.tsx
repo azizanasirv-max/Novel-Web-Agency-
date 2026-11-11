@@ -4,7 +4,6 @@ import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
 import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
-import { PortalPage } from './pages/PortalPage';
 import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
 import { ContractsPage } from './pages/ContractsPage';
 import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
@@ -179,7 +178,7 @@ export default function App() {
         ) : currentPath === '/portal' && user?.role === 'client' ? (
           <ClientDashboardPage navigate={navigate} user={user} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
-          <PortalPage navigate={navigate} user={user} />
+          <ClientDashboardPage navigate={navigate} user={user} />
            ) : currentPath === '/contracts' && user?.role==='admin' ? (
           <ContractsPage navigate={navigate} user={user} />
         ) : currentPath === '/website-editor' && user ? (
