@@ -47,7 +47,7 @@ jobs:
           const companyId=process.env.WHOP_COMPANY_ID;
           const baseUrl='https://novel-web-agency.aziza-naser-et.workers.dev/api/webhooks/whop';
           async function request(path,method='GET',payload) {
-            const response=await fetch(api+path,{method,headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},...(payload?{body:JSON.stringify(payload)}:{})});
+            const response=await fetch(api+path,{method,headers:{Authorization:'Bearer '+key,'Api-Version-Date':'2026-10-28','Content-Type':'application/json'},...(payload?{body:JSON.stringify(payload)}:{})});
             const raw=await response.text(); let data={}; try{data=raw?JSON.parse(raw):{};}catch{data={message:raw.slice(0,400)};}
             if(!response.ok)throw new Error(method+' '+path+' returned HTTP '+response.status+': '+(data?.error?.message||data?.message||'Whop API request failed'));
             return data;
