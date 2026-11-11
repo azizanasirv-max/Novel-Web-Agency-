@@ -107,7 +107,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const provisionDomain = async (id: string) => {
     setBusy(true); setMessage('');
     try {
-      const result = await call('/api/admin/domains/' + encodeURIComponent(id) + '/provision', { method: 'POST' });
+      const record = domains.find((item: any) => item.id === id);\n      const action = record?.cf_custom_hostname_id ? 'refresh' : 'provision';\n      const result = await call('/api/admin/domains/' + encodeURIComponent(id) + '/' + action, { method: 'POST' });
       setMessage(JSON.stringify(result.instructions || result.domain?.dns_instructions_json || result));
       if (current) {
         const data = await call('/api/portal/domains?website_id=' + encodeURIComponent(current.id));
