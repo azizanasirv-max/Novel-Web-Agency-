@@ -1824,6 +1824,7 @@ app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
   if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
+  if(!client || !['paid','skipped_test'].includes(client.payment_stage) || client.onboarding_stage!=='onboarding') return c.json({error:'Conflict',message:'A verified payment or the designated test-only skip is required before finishing onboarding.'},409);
   const body=await c.req.json().catch(()=>({}));
   let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
   profile.logo_url=boundedText(body.logo_url,1000);
