@@ -1874,6 +1874,8 @@ app.post('/api/contracts', requireAdmin, async (c) => {
   if (!adminEmail) return c.json({error:'Configuration Required',message:'ADMIN_EMAIL must be configured before sending contracts.'},503);
   const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
   if (!apiKey) return c.json({error:'Configuration Required',message:'SIGNWELL_API_KEY is not configured on this Worker.'},503);
+  const origin=(c.env?.APP_URL||getPublicOrigin(c)).replace(/\\/+$/,'');
+  try { await ensureSignWellWebhook(db,apiKey,origin); } catch(err) { console.error('[SIGNWELL_WEBHOOK_SETUP]',err); }
   let template=await db.queryFirst<any>('SELECT * FROM contract_templates ORDER BY updated_at DESC LIMIT 1');
   if (!template) {
     const now=new Date().toISOString();
@@ -1884,10 +1886,16 @@ app.post('/api/contracts', requireAdmin, async (c) => {
   }
   const id='contract-'+crypto.randomUUID(); const now=new Date().toISOString();
   const title=template.title+' — '+(client.company||client.name);
+  let profile:Record<string,any>={};try{profile=JSON.parse((client as any).business_profile_json||'{}');}catch{}
   const issuedBody=template.body
     .replaceAll('[CLIENT FULL NAME]',client.name)
     .replaceAll('[CLIENT BUSINESS NAME]',client.company||client.name)
     .replaceAll('[CLIENT EMAIL]',client.contact_email)
+    .replaceAll('[CLIENT ADDRESS]',profile.address||'[CLIENT ADDRESS]')
+    .replaceAll('[CLIENT PHONE]',profile.phone||'[CLIENT PHONE]')
+    .replaceAll('[BUSINESS CATEGORY]',profile.category||'[BUSINESS CATEGORY]')
+    .replaceAll('[BUSINESS DESCRIPTION]',profile.about||'[BUSINESS DESCRIPTION]')
+    .replaceAll('[BUSINESS SERVICES]',profile.services||'[BUSINESS SERVICES]')
     .replaceAll('[AGENCY EMAIL]',adminEmail)
     .replaceAll('[DATE]',new Date().toISOString().slice(0,10));
   const html=contractHtml(title,issuedBody);
@@ -1923,9 +1931,9 @@ app.post('/api/contracts', requireAdmin, async (c) => {
   const agency=recipients.find((r:any)=>String(r.id)==='1')||recipients[0];
   const customer=recipients.find((r:any)=>String(r.id)==='2')||recipients[1];
   await db.execute('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,signwell_document_id,agency_signing_url,client_signing_url,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-    [id,client.id,template.version,title,issuedBody,'sent',result.id,agency?.signing_url||agency?.embedded_signing_url||null,customer?.signing_url||customer?.embedded_signing_url||null,c.get('user').id,now,now]);
+    [id,client.id,template.version,title,issuedBody,'sent',result.id,agency?.embedded_signing_url||agency?.signing_url||null,customer?.embedded_signing_url||customer?.signing_url||null,c.get('user').id,now,now]);
   await logAuditEvent(db,c.get('user').id,client.id,'CONTRACT_SENT','CONTRACT',id,{signwell_document_id:result.id,template_version:template.version},c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,contract_id:id,signwell_document_id:result.id,status:'sent',agency_signing_url:agency?.signing_url||agency?.embedded_signing_url||null},201);
+  return c.json({success:true,contract_id:id,signwell_document_id:result.id,status:'sent',agency_signing_url:agency?.embedded_signing_url||agency?.signing_url||null},201);
 });
 
 app.get('/api/contracts/:id', requireAuth, async (c) => {
