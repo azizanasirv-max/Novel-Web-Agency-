@@ -1085,13 +1085,79 @@ app.get('/api/portal/payments', requireAuth, async (c) => {
 });
 
 /**
- * Whop Webhook Listener (Payment success & subscription events)
+ * Verify Whop Standard Webhooks signatures. Whop signs "{webhook-id}.{timestamp}.{raw body}"
+ * with HMAC-SHA256 and the webhook secret; signatures are base64 encoded.
  */
-app.post('/api/webhooks/whop', (c) => {
-  return c.json({
-    error: 'Webhook Disabled',
-    message: 'Payment provider webhook processing is disabled until signature verification is configured.'
-  }, 503);
+async function verifyWhopWebhook(rawBody: string, c: any): Promise<{id:string;timestamp:string}|null> {
+  const secret = c.env?.WHOP_WEBHOOK_SECRET || (typeof process !== 'undefined' ? process.env?.WHOP_WEBHOOK_SECRET : undefined);
+  const id = c.req.header('webhook-id') || '';
+  const timestamp = c.req.header('webhook-timestamp') || '';
+  const signatureHeader = c.req.header('webhook-signature') || '';
+  if (!secret || !id || !timestamp || !signatureHeader) return null;
+  const seconds = Number(timestamp);
+  if (!Number.isFinite(seconds) || Math.abs(Date.now()/1000-seconds)>300) return null;
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
+  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(id+'.'+timestamp+'.'+rawBody));
+  const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
+  const candidates = signatureHeader.split(' ').flatMap(part=>part.split(',')).filter(part=>part.startsWith('v1,')).map(part=>part.slice(3));
+  return candidates.some(candidate=>candidate.length===expected.length && secureHashEquals(candidate,expected)) ? {id,timestamp} : null;
+}
+
+const WHOP_PLAN_PRICES: Record<string,number> = { setup:49999, essential:9999, growth:14999 };
+
+app.post('/api/webhooks/whop', async (c) => {
+  const rawBody = await c.req.text();
+  const verified = await verifyWhopWebhook(rawBody,c);
+  if (!verified) return c.json({error:'Unauthorized',message:'Invalid Whop webhook signature.'},401);
+  let event:any;
+  try { event=JSON.parse(rawBody); } catch { return c.json({error:'Bad Request'},400); }
+  const eventType=String(event.type||'');
+  if (eventType!=='payment.succeeded') return c.json({received:true,ignored:true});
+  const paymentId=String(event.data?.id||'');
+  if (!paymentId.startsWith('pay_')) return c.json({error:'Invalid payment event'},400);
+  const db=getDb(c.env?.DB);
+  const already=await db.queryFirst<any>('SELECT id FROM whop_webhook_events WHERE id=?',[verified.id]);
+  if(already) return c.json({received:true,duplicate:true});
+  const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
+  if(!apiKey) return c.json({error:'Configuration Required'},503);
+  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey}});
+  const payment:any=await paymentResponse.json().catch(()=>({}));
+  if(!paymentResponse.ok) return c.json({error:'Whop Verification Failed'},502);
+  if(payment.id!==paymentId || payment.status!=='paid' || payment.substatus!=='succeeded' || payment.refunded_at || Number(payment.refunded_amount||0)>0) {
+    return c.json({received:true,ignored:true,reason:'Payment is not currently paid and successful.'});
+  }
+  const companyId=String(payment.company?.id||'');
+  const planId=String(payment.plan?.id||'');
+  const configuredCompany=await db.queryFirst<any>('SELECT company_id FROM whop_company_config WHERE id=?',['primary']);
+  if(!configuredCompany || companyId!==configuredCompany.company_id) return c.json({error:'Payment company mismatch'},403);
+  const configuredPlan=await db.queryFirst<any>('SELECT plan_key,plan_id FROM whop_plan_config WHERE plan_id=? AND company_id=?',[planId,companyId]);
+  if(!configuredPlan) return c.json({error:'Unrecognized plan'},403);
+  const expectedAmount=WHOP_PLAN_PRICES[configuredPlan.plan_key];
+  const paidAmount=Math.round(Number(payment.total ?? payment.subtotal ?? 0)*100);
+  if(!expectedAmount || paidAmount!==expectedAmount || String(payment.currency||'').toLowerCase()!=='usd') {
+    console.error('[WHOP_PAYMENT_AMOUNT_MISMATCH]',{paymentId,planKey:configuredPlan.plan_key,paidAmount});
+    return c.json({error:'Payment amount mismatch'},409);
+  }
+  const email=String(payment.user?.email||'').trim().toLowerCase();
+  if(!email) return c.json({error:'Payment customer email missing'},409);
+  const intent=await db.queryFirst<any>(
+    `SELECT i.*,cl.contact_email FROM whop_checkout_intents i JOIN clients cl ON cl.id=i.client_id
+     WHERE i.plan_id=? AND LOWER(cl.contact_email)=? AND i.status='pending' AND i.expires_at>?
+     ORDER BY i.created_at DESC LIMIT 1`,
+    [planId,email,new Date().toISOString()]
+  );
+  if(!intent) return c.json({received:true,ignored:true,reason:'No active client checkout intent matched this payment.'});
+  const now=new Date().toISOString();
+  await db.execute('INSERT INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
+  const paymentType=configuredPlan.plan_key==='setup'?'setup':'maintenance_subscription';
+  await db.execute(
+    'INSERT OR IGNORE INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+    ['pay-'+paymentId,intent.client_id,null,paidAmount,'USD',paymentType,'succeeded',paymentId,now,now]
+  );
+  await db.execute("UPDATE whop_checkout_intents SET status='paid',updated_at=? WHERE id=? AND status='pending'",[now,intent.id]);
+  await db.execute("UPDATE clients SET onboarding_stage='onboarding',payment_stage='paid',updated_at=? WHERE id=? AND onboarding_stage='payment'",[now,intent.client_id]);
+  await logAuditEvent(db,null,intent.client_id,'WHOP_PAYMENT_VERIFIED','PAYMENT',paymentId,{plan_key:configuredPlan.plan_key,amount_cents:paidAmount,webhook_id:verified.id},null);
+  return c.json({received:true,processed:true});
 });
 
 /**
@@ -2071,15 +2137,47 @@ app.post('/api/portal/onboarding/contract', requireAuth, async (c) => {
   return c.json({success:true,contract_id:id,status:'sent',client_signing_url:customer?.embedded_signing_url||customer?.signing_url||null,agency_signing_url:agency?.embedded_signing_url||agency?.signing_url||null},201);
 });
 
+// Client-only fixed-price checkout intent. The browser never chooses an amount or plan ID.
+app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const body=await c.req.json().catch(()=>({}));
+  const planKey=String(body.plan_key||'');
+  if(!Object.prototype.hasOwnProperty.call(WHOP_PLAN_PRICES,planKey))return c.json({error:'Validation Error',message:'Choose one of the three available plans.'},400);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
+  if(!client || client.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'Complete the signed agreement before opening checkout.'},409);
+  const contract=await db.queryFirst<any>("SELECT status FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[client.id]);
+  if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before payment.'},409);
+  const configured=await db.queryFirst<any>('SELECT plan_id FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
+  if(!configured?.plan_id)return c.json({error:'Configuration Required',message:'Whop plans have not been provisioned yet.'},503);
+  const now=new Date();
+  const expiresAt=new Date(now.getTime()+30*60*1000).toISOString();
+  await db.execute("UPDATE whop_checkout_intents SET status='expired',updated_at=? WHERE client_id=? AND status='pending'",[now.toISOString(),client.id]);
+  const id='whop-intent-'+crypto.randomUUID();
+  await db.execute('INSERT INTO whop_checkout_intents (id,client_id,plan_key,plan_id,amount_cents,status,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
+    [id,client.id,planKey,configured.plan_id,WHOP_PLAN_PRICES[planKey],'pending',expiresAt,now.toISOString(),now.toISOString()]);
+  return c.json({success:true,intent_id:id,plan_id:configured.plan_id,expires_at:expiresAt,customer:{name:client.name,email:client.contact_email}});
+});
+
+app.get('/api/portal/onboarding/payment-status', requireAuth, async (c) => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT onboarding_stage,payment_stage FROM clients WHERE id=?',[user.client_id]);
+  const latest=await db.queryFirst<any>('SELECT plan_key,status,expires_at FROM whop_checkout_intents WHERE client_id=? ORDER BY created_at DESC LIMIT 1',[user.client_id]);
+  return c.json({paid:client?.payment_stage==='paid',stage:client?.onboarding_stage,payment_stage:client?.payment_stage,intent:latest||null});
+});
+
 app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
   const user=c.get('user');
   if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
   const db=getDb(c.env?.DB);
   const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
+  const client=await db.queryFirst<any>('SELECT payment_stage,onboarding_stage FROM clients WHERE id=?',[user.client_id]);
   if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before continuing.'},409);
-  const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET onboarding_stage='onboarding',payment_stage='awaiting_gateway',updated_at=? WHERE id=?",[now,user.client_id]);
-  return c.json({success:true,next_stage:'onboarding',payment_status:'awaiting_gateway'});
+  if(client?.payment_stage!=='paid')return c.json({error:'Conflict',message:'A verified successful Whop payment is required before continuing.'},409);
+  return c.json({success:true,next_stage:'onboarding',payment_status:'paid'});
 });
 
 app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
@@ -2088,7 +2186,7 @@ app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
   const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  if(!client||!contract||contract.status!=='completed'||client.onboarding_stage!=='onboarding')return c.json({error:'Conflict',message:'Complete the signed agreement and payment continuation step before finishing onboarding.'},409);
+  if(!client||!contract||contract.status!=='completed'||client.payment_stage!=='paid'||client.onboarding_stage!=='onboarding')return c.json({error:'Conflict',message:'Complete the signed agreement and receive verified payment confirmation before finishing onboarding.'},409);
   const body=await c.req.json().catch(()=>({}));
   let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
   profile.logo_url=boundedText(body.logo_url,1000);
