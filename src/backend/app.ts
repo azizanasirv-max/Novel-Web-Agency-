@@ -1519,3 +1519,47 @@ app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
   await logAuditEvent(db,c.get('user').id,domain.client_id,'DOMAIN_CLOUDFLARE_PROVISION_REQUESTED','DOMAIN',domain.id,{hostname:domain.domain_name,cloudflare_hostname_id:hostname.id},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,domain:await db.queryFirst('SELECT * FROM domains WHERE id=?',[domain.id]),instructions});
 });
+
+
+// Publish an approved website to its stable public URL.
+app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
+  const db = getDb(c.env?.DB);
+  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
+  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  const now = new Date().toISOString();
+  await db.execute("UPDATE websites SET status = 'active', updated_at = ? WHERE id = ?", [now, website.id]);
+  await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug }, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]), public_url: '/site/' + website.slug });
+});
+
+app.post('/api/public/websites/:id/enquiries', async (c) => {
+  const db = getDb(c.env?.DB);
+  const website = await db.queryFirst<Website>("SELECT * FROM websites WHERE id = ? AND status = 'active'", [c.req.param('id')]);
+  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  const body = await c.req.json().catch(() => ({}));
+  if (boundedText(body.website_url, 200)) return c.json({ success: true });
+  const name = boundedText(body.name, 100);
+  const phone = boundedText(body.phone, 50);
+  const email = boundedText(body.email, 180).toLowerCase();
+  const service = boundedText(body.service, 120);
+  const message = boundedText(body.message, 2000);
+  if (!name || !phone || message.length < 8 || (email && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email))) {
+    return c.json({ error: 'Validation Error', message: 'Enter your name, phone and a message of at least 8 characters.' }, 400);
+  }
+  const ip = c.req.header('cf-connecting-ip') || 'unknown';
+  const limitKey = 'public_enquiry:' + hashToken(ip + ':' + website.id).slice(0, 48);
+  const now = Date.now();
+  const limit = await checkRateLimit(db, 'public_enquiry', limitKey, 6, 60 * 60 * 1000, { secret: c.env?.RATE_LIMIT_SECRET, isProduction: isProductionEnv(c) });
+  if (!limit.allowed) return c.json({ error: 'Too Many Requests', message: 'Please wait before sending another enquiry.' }, 429);
+  const id = 'enq-' + crypto.randomUUID();
+  await db.execute('INSERT INTO website_enquiries (id, client_id, website_id, name, email, phone, service, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.client_id, website.id, name, email || null, phone, service || null, message, new Date(now).toISOString()]);
+  return c.json({ success: true, message: 'Your enquiry has been sent.' }, 201);
+});
+
+app.get('/api/portal/websites/:id/enquiries', requireAuth, async (c) => {
+  const user = c.get('user'); const db = getDb(c.env?.DB);
+  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
+  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  if (user.role === 'client' && website.client_id !== user.client_id) return c.json({ error: 'Forbidden', message: 'Access denied.' }, 403);
+  return c.json({ enquiries: await db.query('SELECT id,name,email,phone,service,message,status,created_at FROM website_enquiries WHERE website_id = ? AND client_id = ? ORDER BY created_at DESC LIMIT 100', [website.id, website.client_id]) });
+});
