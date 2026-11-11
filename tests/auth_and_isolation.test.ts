@@ -151,7 +151,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       const invite = await signInClient('sarah@acme.com');
       expect(invite.status).toBe(200);
       const cookie = invite.headers.get('set-cookie')!.split(';')[0];
-      const session = await app.request('/api/auth/session?scope=admin', { headers: { Cookie: cookie } });
+      const session = await app.request('/api/auth/session?scope=client', { headers: { Cookie: cookie } });
       expect(session.status).toBe(200);
       const reuse = await app.request('/api/auth/verify-invitation', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -659,7 +659,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(stored.token).toBe(hashToken(rawSessionToken));
       expect(stored.token).not.toBe(rawSessionToken);
 
-      const session = await app.request('/api/auth/session', { headers: { Cookie: cookie } });
+      const session = await app.request('/api/auth/session?scope=admin', { headers: { Cookie: cookie } });
       const sessionJson = await session.json();
       expect(sessionJson.session.token).toBeUndefined();
     });
