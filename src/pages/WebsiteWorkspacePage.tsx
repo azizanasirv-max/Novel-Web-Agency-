@@ -1,0 +1,161 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { ArrowLeft, Globe, ImagePlus, Save, ExternalLink, RefreshCw, Plus, Trash2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Website } from '../shared/types';
+
+type Content = {
+  business_name: string;
+  tagline: string;
+  intro: string;
+  about: string;
+  phone: string;
+  email: string;
+  address: string;
+  hero_asset_id: string | null;
+  services: { name: string; description: string; price: string }[];
+  primary_color: string;
+};
+
+const emptyContent: Content = {
+  business_name: '', tagline: '', intro: '', about: '', phone: '', email: '', address: '',
+  hero_asset_id: null, services: [], primary_color: '#315f4b'
+};
+
+export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string) => void }> = ({ user, navigate }) => {
+  const isAdmin = user?.role === 'admin';
+  const [websites, setWebsites] = useState<Website[]>([]);
+  const [clients, setClients] = useState<any[]>([]);
+  const [selected, setSelected] = useState('');
+  const [content, setContent] = useState<Content>(emptyContent);
+  const [domains, setDomains] = useState<any[]>([]);
+  const [domainInput, setDomainInput] = useState('');
+  const [assetUrl, setAssetUrl] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [tab, setTab] = useState<'content' | 'domains'>('content');
+
+  const call = async (url: string, init?: RequestInit) => {
+    const response = await fetch(url, init);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.message || data.error || 'Request failed');
+    return data;
+  };
+
+  const refresh = async () => {
+    setBusy(true); setMessage('');
+    try {
+      if (isAdmin) {
+        const [clientData, websiteData] = await Promise.all([
+          call('/api/admin/clients'), call('/api/admin/websites')
+        ]);
+        setClients(clientData.clients || []);
+        setWebsites(websiteData.websites || []);
+      } else {
+        const websiteData = await call('/api/portal/websites');
+        setWebsites(websiteData.websites || []);
+      }
+    } catch (e: any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+
+  useEffect(() => { void refresh(); }, [user?.id]);
+
+  const current = useMemo(() => websites.find(w => w.id === selected) || websites[0], [websites, selected]);
+
+  const loadCurrent = async (website: Website) => {
+    setSelected(website.id);
+    setBusy(true); setMessage('');
+    try {
+      const [detail, domainData] = await Promise.all([
+        call('/api/portal/websites/' + encodeURIComponent(website.id) + '/content'),
+        call('/api/portal/domains?website_id=' + encodeURIComponent(website.id))
+      ]);
+      const next = { ...emptyContent, ...(detail.content || {}) };
+      setContent(next);
+      setAssetUrl(next.hero_asset_id ? '/media/' + next.hero_asset_id : '');
+      setDomains(domainData.domains || []);
+    } catch (e: any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+
+  useEffect(() => { if (current) void loadCurrent(current); }, [current?.id]);
+
+  const update = (key: keyof Content, value: any) => setContent(old => ({ ...old, [key]: value }));
+
+  const save = async () => {
+    if (!current) return;
+    setBusy(true); setMessage('');
+    try {
+      await call('/api/portal/websites/' + encodeURIComponent(current.id) + '/content', {
+        method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(content)
+      });
+      setMessage('Website changes saved.');
+    } catch (e: any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const upload = async (file?: File) => {
+    if (!file || !current) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
+      setMessage('Choose a JPG, PNG or WebP image under 5 MB.'); return;
+    }
+    setBusy(true); setMessage('');
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file);
+      });
+      const result = await call('/api/admin/websites/' + encodeURIComponent(current.id) + '/assets', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file_name: file.name, content_type: file.type, data_url: dataUrl })
+      });
+      update('hero_asset_id', result.asset.id);
+      setAssetUrl(result.asset.url);
+      setMessage('Image uploaded. Save to publish the new image.');
+    } catch (e: any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const addDomain = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!current) return;
+    setBusy(true); setMessage('');
+    try {
+      await call('/api/portal/domains', {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ website_id: current.id, client_id: user.client_id, domain_name: domainInput.trim().toLowerCase(), is_primary: true })
+      });
+      setDomainInput('');
+      const data = await call('/api/portal/domains?website_id=' + encodeURIComponent(current.id));
+      setDomains(data.domains || []);
+      setMessage('Domain request saved. Follow the DNS instructions shown below.');
+    } catch (e: any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+
+  if (!websites.length) return <div className="max-w-5xl mx-auto px-4 py-10"><button onClick={() => navigate(isAdmin ? '/admin' : '/portal')} className="text-sm text-indigo-600">← Back to dashboard</button><div className="mt-8 rounded-2xl border bg-white dark:bg-slate-900 p-8"><h1 className="text-xl font-bold">Website workspace</h1><p className="mt-2 text-sm text-slate-500">No website is assigned yet. The agency will create your website here.</p></div></div>;
+
+  return <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div><button onClick={() => navigate(isAdmin ? '/admin' : '/portal')} className="text-sm text-indigo-600 inline-flex items-center gap-1"><ArrowLeft size={15}/> Dashboard</button><h1 className="text-2xl font-bold mt-2">Website workspace</h1><p className="text-sm text-slate-500">Edit your website content and manage its domain.</p></div>
+      {current && <a className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm" target="_blank" rel="noreferrer" href={'/site/' + encodeURIComponent(current.slug)}>Preview website <ExternalLink size={15}/></a>}
+    </div>
+    {isAdmin && <div className="rounded-xl border bg-white dark:bg-slate-900 p-4"><label className="block text-xs font-semibold mb-2">Choose client website</label><select className="w-full rounded-lg border p-2.5 bg-transparent" value={current?.id || ''} onChange={e => { const w = websites.find(x => x.id === e.target.value); if (w) void loadCurrent(w); }}><option value="">Select website</option>{websites.map(w => <option key={w.id} value={w.id}>{w.name} · {w.slug}</option>)}</select></div>}
+    <div className="flex gap-2 border-b"><button onClick={() => setTab('content')} className={'px-4 py-3 text-sm '+(tab==='content'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Website editor</button><button onClick={() => setTab('domains')} className={'px-4 py-3 text-sm '+(tab==='domains'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Domain</button></div>
+    {message && <div role="status" className="rounded-lg border p-3 text-sm flex items-center gap-2"><AlertCircle size={16}/>{message}</div>}
+    {tab==='content' && <div className="grid lg:grid-cols-[1fr_320px] gap-5">
+      <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4">
+        <h2 className="font-semibold">Business information</h2>
+        {([
+          ['business_name','Business name'],['tagline','Main headline'],['intro','Short introduction'],['about','About the business'],['phone','Phone'],['email','Public email'],['address','Address']
+        ] as [keyof Content,string][]).map(([key,label]) => <label key={key} className="block text-sm font-medium">{label}{['intro','about'].includes(key) ? <textarea rows={key==='about'?5:3} className="mt-1 w-full rounded-lg border p-3 bg-transparent" value={String(content[key] || '')} onChange={e=>update(key,e.target.value)}/> : <input className="mt-1 w-full rounded-lg border p-3 bg-transparent" value={String(content[key] || '')} onChange={e=>update(key,e.target.value)}/>}</label>)}
+        <div className="flex items-center gap-3"><label className="text-sm font-medium">Brand colour</label><input type="color" value={content.primary_color} onChange={e=>update('primary_color',e.target.value)} className="h-9 w-14"/></div>
+        <div className="flex items-center justify-between"><h2 className="font-semibold">Services and fees</h2><button onClick={()=>update('services',[...content.services,{name:'',description:'',price:''}])} className="inline-flex items-center gap-1 text-sm text-indigo-600"><Plus size={15}/> Add service</button></div>
+        {content.services.map((service,index)=><div key={index} className="rounded-xl border p-3 space-y-2"><div className="flex gap-2"><input aria-label="Service name" placeholder="Service name" className="min-w-0 flex-1 rounded-lg border p-2 bg-transparent" value={service.name} onChange={e=>update('services',content.services.map((s,i)=>i===index?{...s,name:e.target.value}:s))}/><button aria-label="Remove service" onClick={()=>update('services',content.services.filter((_,i)=>i!==index))} className="p-2 text-red-500"><Trash2 size={16}/></button></div><input placeholder="Price / fee" className="w-full rounded-lg border p-2 bg-transparent" value={service.price} onChange={e=>update('services',content.services.map((s,i)=>i===index?{...s,price:e.target.value}:s))}/><textarea placeholder="Service description" className="w-full rounded-lg border p-2 bg-transparent" rows={2} value={service.description} onChange={e=>update('services',content.services.map((s,i)=>i===index?{...s,description:e.target.value}:s))}/></div>)}
+        <button disabled={busy} onClick={()=>void save()} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"><Save size={16}/> Save website</button>
+      </section>
+      <aside className="space-y-4">
+        {isAdmin && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-3"><h2 className="font-semibold inline-flex gap-2 items-center"><ImagePlus size={17}/> Website images</h2>{assetUrl && <img src={assetUrl} alt="Website hero" className="w-full rounded-xl object-cover max-h-48"/>}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>void upload(e.target.files?.[0])} className="w-full text-xs"/><p className="text-xs text-slate-500">JPG, PNG or WebP, up to 5 MB.</p></section>}
+        <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5"><h2 className="font-semibold">Publishing</h2><p className="text-sm text-slate-500 mt-2">Website: {current?.name}</p><p className="text-sm text-slate-500 break-all mt-1">/site/{current?.slug}</p><p className="text-xs text-slate-500 mt-3">Changes are saved to this client's website record.</p></section>
+      </aside>
+    </div>}
+    {tab==='domains' && <div className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4"><div><h2 className="font-semibold">Custom domain</h2><p className="text-sm text-slate-500 mt-1">Connect a domain you own to this website. DNS and certificate status will be tracked here.</p></div>{isAdmin && <form onSubmit={addDomain} className="flex flex-col sm:flex-row gap-2"><input required placeholder="www.example.com" value={domainInput} onChange={e=>setDomainInput(e.target.value)} className="flex-1 rounded-lg border p-3 bg-transparent"/><button disabled={busy} className="rounded-lg bg-indigo-600 text-white px-4 py-3 text-sm">Add domain</button></form>}{domains.length===0?<p className="text-sm text-slate-500">No custom domain connected.</p>:domains.map(d=><div key={d.id} className="rounded-xl border p-4"><div className="flex items-center justify-between gap-2"><b>{d.domain_name}</b><span className="text-xs rounded-full bg-amber-100 text-amber-900 px-2 py-1">{d.status}</span></div><p className="text-xs text-slate-500 mt-2">DNS instructions: {d.dns_instructions_json || 'Awaiting domain routing configuration.'}</p><p className="text-xs text-slate-500 mt-1">SSL: {d.cf_ssl_status || 'Not provisioned'}</p></div>)}</div>}
+  </div>;
+};
