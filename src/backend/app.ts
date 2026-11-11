@@ -1650,3 +1650,242 @@ app.post('/api/admin/domains/:id/refresh', requireAdmin, async (c) => {
   ]);
   return c.json({ success: true, status: active ? 'active' : 'dns_verification', ssl_status: item.ssl?.status || item.status });
 });
+
+
+/* ----------------------------------------------------
+ * Contract management — versioned master and immutable client snapshots
+ * ---------------------------------------------------- */
+const DEFAULT_CONTRACT_BODY = `WEBSITE DESIGN, DEVELOPMENT & MAINTENANCE AGREEMENT
+
+1. PARTIES
+Service Provider: Novel Web Agency
+Agency legal name: [AGENCY LEGAL NAME]
+Agency address: [AGENCY ADDRESS]
+Agency email: [AGENCY EMAIL]
+Client legal name: [CLIENT FULL NAME]
+Business name: [CLIENT BUSINESS NAME]
+Client address: [CLIENT ADDRESS]
+Client email: [CLIENT EMAIL]
+Effective date: [DATE]
+
+2. SERVICES AND SCOPE
+The Service Provider will provide only the website design, development, publishing and maintenance services expressly listed in the Project Scope.
+
+3. FEES AND PAYMENT
+Initial setup fee: USD $499.
+Monthly maintenance: USD $149 per month.
+The setup fee is due before development begins. Monthly maintenance begins after publication and Client approval. Additional work requires written approval and may incur additional fees.
+
+4. TIMELINE
+Work begins after signature, confirmed setup payment and receipt of required materials. Estimated delivery: [DELIVERY DATE]. Client delays and third-party dependencies may extend this estimate.
+
+5. CLIENT RESPONSIBILITIES
+The Client will provide accurate business information, lawful content and images, timely feedback, and required access.
+
+6. REVISIONS AND APPROVAL
+Included revision rounds: [NUMBER]. Revisions must remain within the agreed scope. New features require a written change agreement. Client approval is required before publication.
+
+7. OWNERSHIP AND HANDOVER
+After all amounts due are paid, the Client owns the final custom website materials specifically created and paid for, excluding third-party materials, pre-existing tools and reusable components. Client-supplied content remains Client property. Domain ownership should remain with the Client wherever practicable. The Service Provider will provide the agreed handover after completion and payment.
+
+8. HOSTING AND MAINTENANCE
+Maintenance includes only the routine updates, reasonable content corrections and troubleshooting specified in the scope. Domain registration, premium licenses, third-party services and external costs are excluded unless listed. Uninterrupted availability is not guaranteed.
+
+9. THIRD-PARTY SERVICES AND RESULTS
+Third-party services remain subject to their own terms and availability. No search ranking, traffic, lead, sales or revenue outcome is guaranteed unless expressly agreed in writing.
+
+10. CONFIDENTIALITY
+Each Party will reasonably protect confidential information received during this engagement and use it only for this Agreement.
+
+11. CANCELLATION AND REFUNDS
+Either Party may request termination by written notice. Client remains responsible for work performed and approved expenses. Refunds are assessed according to work completed, applicable law and mandatory consumer rights. Outstanding amounts remain payable.
+
+12. LIMITATION OF LIABILITY
+To the extent permitted by law, neither Party is liable for indirect or consequential losses. Nothing excludes liability that cannot legally be excluded.
+
+13. GOVERNING LAW AND DISPUTES
+The Parties will first attempt good-faith resolution. Governing law and venue: [COUNTRY / STATE / JURISDICTION].
+
+14. ELECTRONIC SIGNATURES
+The Parties agree to electronic signing. This Agreement takes effect when both required signers have completed signing, subject to applicable law.
+
+15. ENTIRE AGREEMENT
+This Agreement and the Project Scope form the entire agreement. Changes must be recorded in writing and accepted by both Parties.
+
+PROJECT SCOPE
+Project: [PROJECT NAME]
+Website type: [WEBSITE TYPE]
+Deliverables: [DELIVERABLES]
+Exclusions: [EXCLUSIONS]
+Start date: [START DATE]
+Delivery date: [DELIVERY DATE]
+Revision rounds: [NUMBER]
+Setup fee: [SETUP FEE]
+Monthly maintenance: [MONTHLY FEE]
+Additional terms: [ADDITIONAL TERMS]
+
+SIGNATURES
+SERVICE PROVIDER — Novel Web Agency
+Authorized representative: [AGENCY REPRESENTATIVE]
+CLIENT
+Full legal name: [CLIENT FULL NAME]
+Authorized representative: [CLIENT REPRESENTATIVE]`;
+
+function contractHtml(title: string, body: string) {
+  const escape = (v: string) => v.replace(/[&<>"]/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch] as string));
+  return '<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;color:#17212b;font-size:12pt;line-height:1.55;margin:48px}h1{font-size:20pt}pre{white-space:pre-wrap;font:inherit;overflow-wrap:anywhere}</style></head><body><h1>'+escape(title)+'</h1><pre>'+escape(body)+'</pre></body></html>';
+}
+function contractStatus(status: string) {
+  const s=(status||'').toLowerCase();
+  if (s==='completed') return 'completed';
+  if (s==='declined' || s==='canceled' || s==='cancelled') return 'declined';
+  if (s==='expired') return 'expired';
+  if (s==='pending' || s==='in_progress') return 'partially_signed';
+  if (s==='sent' || s==='viewed' || s==='bounced') return s;
+  return 'sent';
+}
+async function getContractForUser(db: ReturnType<typeof getDb>, id: string, user: User) {
+  const row=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE id = ?', [id]);
+  if (!row) return null;
+  if (user.role==='client' && row.client_id!==user.client_id) return null;
+  return row;
+}
+
+app.get('/api/contracts/template', requireAdmin, async (c) => {
+  const db=getDb(c.env?.DB);
+  let template=await db.queryFirst<any>('SELECT * FROM contract_templates ORDER BY updated_at DESC LIMIT 1');
+  if (!template) {
+    const now=new Date().toISOString();
+    await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',
+      ['contract-master', 'Website Design, Development & Maintenance Agreement', DEFAULT_CONTRACT_BODY, 1, c.get('user').id, now]);
+    template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?', ['contract-master']);
+  }
+  return c.json({template});
+});
+
+app.put('/api/contracts/template', requireAdmin, async (c) => {
+  const body=await c.req.json().catch(()=>({}));
+  const title=boundedText(body.title,160) || 'Service Agreement';
+  const text=typeof body.body==='string' ? body.body : '';
+  if (text.trim().length<100 || text.length>60000) return c.json({error:'Validation Error',message:'Contract text must be between 100 and 60,000 characters.'},400);
+  const db=getDb(c.env?.DB); const now=new Date().toISOString();
+  const current=await db.queryFirst<any>('SELECT * FROM contract_templates ORDER BY updated_at DESC LIMIT 1');
+  const version=(current?.version||0)+1;
+  const id='contract-master';
+  await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,version=excluded.version,updated_by=excluded.updated_by,updated_at=excluded.updated_at',
+    [id,title,text,version,c.get('user').id,now]);
+  await logAuditEvent(db,c.get('user').id,null,'CONTRACT_TEMPLATE_UPDATED','CONTRACT_TEMPLATE',id,{version},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,template:{id,title,body:text,version,updated_at:now}});
+});
+
+app.get('/api/contracts', requireAuth, async (c) => {
+  const user=c.get('user'); const db=getDb(c.env?.DB);
+  const rows=user.role==='admin'
+    ? await db.query<any>('SELECT cc.*, cl.name AS client_name, cl.company AS client_company, cl.contact_email FROM client_contracts cc JOIN clients cl ON cl.id=cc.client_id ORDER BY cc.created_at DESC LIMIT 200')
+    : await db.query<any>('SELECT * FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 100',[user.client_id]);
+  return c.json({contracts:rows});
+});
+
+app.post('/api/contracts', requireAdmin, async (c) => {
+  const body=await c.req.json().catch(()=>({}));
+  const clientId=boundedText(body.client_id,100);
+  if (!clientId) return c.json({error:'Validation Error',message:'Select a client.'},400);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ? AND status = ?', [clientId,'active']);
+  if (!client) return c.json({error:'Not Found',message:'Active client not found.'},404);
+  const adminEmail=(c.env?.ADMIN_EMAIL || (typeof process!=='undefined'?process.env?.ADMIN_EMAIL:undefined) || '').trim().toLowerCase();
+  const adminName='Novel Web Agency';
+  if (!adminEmail) return c.json({error:'Configuration Required',message:'ADMIN_EMAIL must be configured before sending contracts.'},503);
+  const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
+  if (!apiKey) return c.json({error:'Configuration Required',message:'SIGNWELL_API_KEY is not configured on this Worker.'},503);
+  let template=await db.queryFirst<any>('SELECT * FROM contract_templates ORDER BY updated_at DESC LIMIT 1');
+  if (!template) {
+    const now=new Date().toISOString();
+    await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',
+      ['contract-master','Website Design, Development & Maintenance Agreement',DEFAULT_CONTRACT_BODY,1,c.get('user').id,now]);
+    template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
+  }
+  const id='contract-'+crypto.randomUUID(); const now=new Date().toISOString();
+  const title=template.title+' — '+(client.company||client.name);
+  const html=contractHtml(title,template.body);
+  const base64=btoa(unescape(encodeURIComponent(html)));
+  const response=await fetch('https://www.signwell.com/api/v1/documents', {
+    method:'POST',
+    headers:{'X-Api-Key':apiKey,'Content-Type':'application/json'},
+    body:JSON.stringify({
+      test_mode:false,
+      name:title,
+      subject:'Please review and sign your service agreement',
+      message:'Please review the attached service agreement and complete your electronic signature.',
+      files:[{name:'service-agreement.html',file_base64:base64}],
+      recipients:[
+        {id:'1',placeholder_name:'Agency',name:adminName,email:adminEmail},
+        {id:'2',placeholder_name:'Client',name:client.name,email:client.contact_email}
+      ],
+      with_signature_page:true,
+      apply_signing_order:false,
+      reminders:true,
+      metadata:{nexus_contract_id:id,client_id:client.id,template_version:String(template.version)}
+    })
+  });
+  const result:any=await response.json().catch(()=>({}));
+  if (!response.ok || !result.id) {
+    console.error('[SIGNWELL_CREATE_FAILED]',response.status,result);
+    return c.json({error:'SignWell Error',message:'SignWell could not create the signature request. Check the API key, account quota and SignWell response.'},502);
+  }
+  const recipients=Array.isArray(result.recipients)?result.recipients:[];
+  const agency=recipients.find((r:any)=>String(r.id)==='1')||recipients[0];
+  const customer=recipients.find((r:any)=>String(r.id)==='2')||recipients[1];
+  await db.execute('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,signwell_document_id,agency_signing_url,client_signing_url,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
+    [id,client.id,template.version,title,template.body,'sent',result.id,agency?.signing_url||agency?.embedded_signing_url||null,customer?.signing_url||customer?.embedded_signing_url||null,c.get('user').id,now,now]);
+  await logAuditEvent(db,c.get('user').id,client.id,'CONTRACT_SENT','CONTRACT',id,{signwell_document_id:result.id,template_version:template.version},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,contract_id:id,signwell_document_id:result.id,status:'sent',agency_signing_url:agency?.signing_url||agency?.embedded_signing_url||null},201);
+});
+
+app.get('/api/contracts/:id', requireAuth, async (c) => {
+  const row=await getContractForUser(getDb(c.env?.DB),c.req.param('id'),c.get('user'));
+  if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
+  return c.json({contract:row});
+});
+
+app.post('/api/contracts/:id/refresh', requireAuth, async (c) => {
+  const db=getDb(c.env?.DB); const row=await getContractForUser(db,c.req.param('id'),c.get('user'));
+  if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
+  const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
+  if (!apiKey || !row.signwell_document_id) return c.json({error:'Not Ready',message:'SignWell document is not configured.'},409);
+  const response=await fetch('https://www.signwell.com/api/v1/documents/'+encodeURIComponent(row.signwell_document_id),{headers:{'X-Api-Key':apiKey}});
+  const data:any=await response.json().catch(()=>({}));
+  if (!response.ok) return c.json({error:'SignWell Error',message:'Could not refresh document status.'},502);
+  const status=contractStatus(data.status||data.state);
+  const now=new Date().toISOString();
+  await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',
+    [status,status,now,now,row.id]);
+  return c.json({success:true,status});
+});
+
+app.get('/api/contracts/:id/pdf', requireAuth, async (c) => {
+  const row=await getContractForUser(getDb(c.env?.DB),c.req.param('id'),c.get('user'));
+  if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
+  if (row.status!=='completed') return c.json({error:'Not Ready',message:'The signed PDF is available after all required signers complete the agreement.'},409);
+  const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
+  if (!apiKey || !row.signwell_document_id) return c.json({error:'Not Ready',message:'SignWell document is not configured.'},409);
+  const response=await fetch('https://www.signwell.com/api/v1/documents/'+encodeURIComponent(row.signwell_document_id)+'/completed_pdf',{headers:{'X-Api-Key':apiKey}});
+  if (!response.ok) return c.json({error:'SignWell Error',message:'Could not retrieve the completed contract PDF.'},502);
+  return new Response(response.body,{status:200,headers:{'Content-Type':'application/pdf','Content-Disposition':'attachment; filename="signed-contract.pdf"','Cache-Control':'private, no-store'}});
+});
+
+app.post('/api/webhooks/signwell', async (c) => {
+  const secret=c.env?.SIGNWELL_WEBHOOK_SECRET || (typeof process!=='undefined'?process.env?.SIGNWELL_WEBHOOK_SECRET:undefined);
+  if (!secret || c.req.query('secret')!==secret) return c.json({error:'Unauthorized'},401);
+  const event:any=await c.req.json().catch(()=>({}));
+  const documentId=event.document?.id || event.document_id || event.id;
+  if (!documentId) return c.json({received:true});
+  const db=getDb(c.env?.DB);
+  const row=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE signwell_document_id = ?',[String(documentId)]);
+  if (!row) return c.json({received:true});
+  const eventName=String(event.event||event.event_type||event.type||'').toLowerCase();
+  const status=eventName.includes('completed')?'completed':eventName.includes('declined')||eventName.includes('canceled')?'declined':eventName.includes('expired')?'expired':eventName.includes('signed')||eventName.includes('in_progress')?'partially_signed':eventName.includes('viewed')?'viewed':row.status;
+  const now=new Date().toISOString();
+  await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',[status,status,now,now,row.id]);
+  return c.json({received:true});
+});
