@@ -23,7 +23,7 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
               <p className="max-w-xl text-base leading-8 text-slate-300 sm:text-lg">Novel Web Agency creates professional websites and provides ongoing digital support for businesses that want to earn trust and turn more visitors into customers.</p>
             </div>
             <div className="flex flex-wrap gap-3">
-              <button onClick={() => navigate('/login')} className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:bg-indigo-400">Client sign in <ArrowRight className="h-4 w-4" /></button>
+              <button onClick={() => navigate('/client-login')} className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:bg-indigo-400">Client sign in <ArrowRight className="h-4 w-4" /></button>
               <a href="#services" className="rounded-xl border border-white/20 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10">Explore services</a>
             </div>
             <div className="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-xs text-slate-400">
