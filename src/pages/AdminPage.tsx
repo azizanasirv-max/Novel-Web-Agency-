@@ -448,6 +448,7 @@ Novel Web Agency`;
         </div>
 
         <div className="flex items-center gap-3">
+          <button onClick={() => navigate('/contracts')} className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg">Contracts</button>
           <button
             onClick={fetchAllData}
             disabled={loading}
