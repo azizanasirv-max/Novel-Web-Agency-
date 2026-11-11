@@ -78,7 +78,7 @@ export default {
       const db = getDb(env?.DB);
       let website: any = null;
       if (isPreviewPath) {
-        const slug = decodeURIComponent(pathname.slice('/site/'.length)).replace(/\/$/, '');
+        const slug = decodeURIComponent(pathname.slice('/site/'.length)).replaceAll('/', '');
         website = await db.queryFirst<any>("SELECT * FROM websites WHERE slug = ? AND status = 'active' ORDER BY created_at DESC LIMIT 1", [slug]);
       } else {
         website = await db.queryFirst<any>(
