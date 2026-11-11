@@ -45,6 +45,10 @@ export interface Domain {
   domain_name: string;
   is_primary: number;
   status: 'pending' | 'active' | 'failed' | 'dns_verification';
+  cf_custom_hostname_id?: string | null;
+  cf_ssl_status?: string | null;
+  dns_instructions_json?: string | null;
+  last_checked_at?: string | null;
   created_at: string;
   updated_at: string;
 }
