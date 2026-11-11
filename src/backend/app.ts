@@ -1126,13 +1126,13 @@ app.post('/api/webhooks/whop', async (c) => {
   if(already) return c.json({received:true,duplicate:true});
   const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
   if(!apiKey) return c.json({error:'Configuration Required'},503);
-  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-28'}});
+  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1'}});
   const payment:any=await paymentResponse.json().catch(()=>({}));
   if(!paymentResponse.ok) return c.json({error:'Whop Verification Failed'},502);
   if(payment.id!==paymentId || payment.status!=='paid' || payment.substatus!=='succeeded' || payment.refunded_at || whopMoney(payment.refunded_amount||0)>0) {
     return c.json({received:true,ignored:true,reason:'Payment is not currently paid and successful.'});
   }
-  const companyId=String(payment.company?.id||payment.company_id||'');
+  const companyId=String(payment.account?.id||payment.company?.id||payment.account_id||payment.company_id||'');
   const planId=String(payment.plan?.id||payment.plan_id||'');
   const configuredCompany=await db.queryFirst<any>('SELECT company_id FROM whop_company_config WHERE id=?',['primary']);
   if(!configuredCompany || companyId!==configuredCompany.company_id) return c.json({error:'Payment company mismatch'},403);
