@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState } from 'react';
 import { Mail, Lock, ArrowRight, AlertCircle, RefreshCw, ShieldCheck } from 'lucide-react';
 
 interface LoginPageProps {
@@ -75,9 +75,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
         <div className="w-12 h-12 rounded-xl bg-indigo-600 text-white flex items-center justify-center mx-auto shadow-md">
           <ShieldCheck className="w-6 h-6" />
         </div>
-        <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">Sign in to Novel Web Agency</h1>
+        <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white">Administrator sign-in</h1>
         <p className="text-sm text-slate-600 dark:text-slate-400">
-          Administrator? Sign in with your email and password. Client? Open the private invitation link sent by the agency.
+          This secure area is reserved for the agency administrator. Client accounts cannot sign in here.
         </p>
       </div>
 
@@ -116,8 +116,8 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
         </form>
 
         <div className="border-t border-slate-200 dark:border-slate-800 pt-4 text-center text-xs text-slate-500">
-          <p className="font-medium text-slate-700 dark:text-slate-300">Client access is simpler</p>
-          <p className="mt-1">Open the secure, one-time invitation link from your agency. You will be taken directly to your client portal—no password setup required.</p>
+          <p className="font-medium text-slate-700 dark:text-slate-300">Client portal access</p>
+          <p className="mt-1">Clients must use their separate invitation-only portal sign-in.</p>
         </div>
       </div>
     </div>
