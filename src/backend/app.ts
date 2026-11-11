@@ -1535,6 +1535,12 @@ app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
     }
 
     await cf('/zones/' + encodeURIComponent(zoneId) + '/custom_hostnames/fallback_origin', 'PUT', { origin });
+    const fallbackState = await cf('/zones/' + encodeURIComponent(zoneId) + '/custom_hostnames/fallback_origin');
+    if (fallbackState?.status !== 'active') {
+      const instructions = { state: fallbackState?.status || 'pending', fallback_origin: origin, errors: fallbackState?.errors || [], message: 'Cloudflare is still activating the SaaS fallback origin. Retry domain provisioning after its status becomes active.' };
+      await db.execute('UPDATE domains SET status = ?, dns_instructions_json = ?, updated_at = ? WHERE id = ?', ['dns_verification', JSON.stringify(instructions), new Date().toISOString(), domain.id]);
+      return c.json({ error: 'Fallback Origin Not Ready', instructions }, 409);
+    }
 
     // Route all hostnames in the dedicated SaaS zone through this Worker.
     const routes = await cf('/zones/' + encodeURIComponent(zoneId) + '/workers/routes');
