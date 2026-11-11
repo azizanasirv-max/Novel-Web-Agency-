@@ -2194,7 +2194,8 @@ app.post('/api/portal/onboarding/payment-skip', requireAuth, async (c) => {
   if(!TEMPORARY_TEST_PAYMENT_SKIP_ENABLED)return c.json({error:'Not Available'},404);
   const db=getDb(c.env?.DB);
   const contract=await db.queryFirst<any>("SELECT status FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  const client=await db.queryFirst<any>('SELECT onboarding_stage,payment_stage FROM clients WHERE id=?',[user.client_id]);
+  const client=await db.queryFirst<any>('SELECT onboarding_stage,payment_stage,contact_email FROM clients WHERE id=?',[user.client_id]);
+  if(String(client?.contact_email||'').trim().toLowerCase()!=='novelwebagency@gmail.com')return c.json({error:'Forbidden',message:'The temporary payment skip is restricted to the designated test client.'},403);
   if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before skipping payment.'},409);
   if(client?.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'The agreement must be completed before the payment step.'},409);
   const now=new Date().toISOString();
