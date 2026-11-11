@@ -7,6 +7,8 @@ import {
   logAuditEvent,
   maskEmail,
   SESSION_COOKIE_NAME,
+  ADMIN_SESSION_COOKIE_NAME,
+  CLIENT_SESSION_COOKIE_NAME,
   generateToken,
   hashToken,
   MAGIC_LINK_EXPIRY_MINUTES,
@@ -202,7 +204,7 @@ app.post('/api/auth/admin-login', async (c) => {
     [sessionId, user.id, hashToken(sessionToken), expiresAt, clientIp, c.req.header('user-agent') || null, now]
   );
 
-  setCookie(c, SESSION_COOKIE_NAME, sessionToken, {
+  setCookie(c, ADMIN_SESSION_COOKIE_NAME, sessionToken, {
     httpOnly: true,
     secure: isProd || getPublicOrigin(c).startsWith('https://'),
     sameSite: 'Lax',
@@ -267,7 +269,7 @@ app.post('/api/auth/verify-invitation', async (c) => {
   }
 
   // F-05: Set HTTP-only Cookie with production flag derived from c.env.ENVIRONMENT
-  setCookie(c, SESSION_COOKIE_NAME, authResult.cookieValue, {
+  setCookie(c, CLIENT_SESSION_COOKIE_NAME, authResult.cookieValue, {
     httpOnly: true,
     secure: isProd || getPublicOrigin(c).startsWith('https://'),
     sameSite: 'Lax',
@@ -323,35 +325,12 @@ app.get('/api/auth/session', requireAuth, async (c) => {
  * Logout Session
  */
 app.post('/api/auth/logout', requireAuth, async (c) => {
-  const session = c.get('session');
-  const user = c.get('user');
-  const db = getDb(c.env?.DB);
-
-  if (session) {
-    await revokeSession(db, session.token);
-  }
-
-  // F-05: Delete cookie using matching path and security attributes
-  const isProd = isProductionEnv(c);
-  deleteCookie(c, SESSION_COOKIE_NAME, {
-    path: '/',
-    secure: isProd || getPublicOrigin(c).startsWith('https://')
-  });
-
-  if (user) {
-    await logAuditEvent(
-      db,
-      user.id,
-      user.client_id,
-      'USER_LOGGED_OUT',
-      'SESSION',
-      session?.id || null,
-      null,
-      c.req.header('cf-connecting-ip') || null
-    );
-  }
-
-  return c.json({ success: true, message: 'Logged out successfully' });
+  const session = c.get('session'); const user = c.get('user'); const db = getDb(c.env?.DB);
+  if (session) await revokeSession(db, session.token);
+  const secure = isProductionEnv(c) || getPublicOrigin(c).startsWith('https://');
+  deleteCookie(c, user.role === 'admin' ? ADMIN_SESSION_COOKIE_NAME : CLIENT_SESSION_COOKIE_NAME, { path: '/', secure });
+  await logAuditEvent(db, user.id, user.client_id, 'USER_LOGGED_OUT', 'SESSION', session?.id || null, null, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, message: 'Logged out successfully', role: user.role });
 });
 
 // ----------------------------------------------------
