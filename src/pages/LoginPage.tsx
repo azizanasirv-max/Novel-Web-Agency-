@@ -34,7 +34,10 @@ export const LoginPage: React.FC<LoginPageProps> = ({ navigate, onLoginSuccess }
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message || data.error || 'This invitation is invalid or expired.');
       onLoginSuccess(data.user);
-      const destination = data.user.role === 'admin' ? '/admin' : '/portal';
+      let destination = data.user.role === 'admin' ? '/admin' : '/portal';
+      if (data.user.role === 'client') {
+        try { const onboarding = await fetch('/api/portal/onboarding'); const state = onboarding.ok ? await onboarding.json() : null; const stage = state?.client?.onboarding_stage || 'existing'; if (stage !== 'existing' && stage !== 'complete') destination = '/welcome'; } catch { /* Existing portal remains the safe fallback. */ }
+      }
       window.history.replaceState({}, '', destination);
       navigate(destination);
     } catch (err: any) {
