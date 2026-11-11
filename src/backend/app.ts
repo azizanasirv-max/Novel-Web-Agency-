@@ -1753,7 +1753,7 @@ async function getContractForUser(db: ReturnType<typeof getDb>, id: string, user
 
 app.get('/api/contracts/template', requireAdmin, async (c) => {
   const db=getDb(c.env?.DB);
-  let template=await db.queryFirst<any>('SELECT * FROM contract_templates ORDER BY updated_at DESC LIMIT 1');
+  let template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?', ['contract-master']);
   if (!template) {
     const now=new Date().toISOString();
     await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',
@@ -1761,8 +1761,9 @@ app.get('/api/contracts/template', requireAdmin, async (c) => {
     template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?', ['contract-master']);
     await db.execute('INSERT OR IGNORE INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)', ['contract-version-1','contract-master',1,template.title,template.body,c.get('user').id,now]);
   }
+  const draft=await db.queryFirst<any>('SELECT * FROM contract_template_drafts WHERE id = ?', ['contract-master']);
   const versions=await db.query<any>('SELECT version,title,updated_by,created_at FROM contract_template_versions WHERE template_id = ? ORDER BY version DESC LIMIT 30',['contract-master']);
-  return c.json({template,versions});
+  return c.json({template,draft:draft||null,versions});
 });
 
 app.put('/api/contracts/template', requireAdmin, async (c) => {
@@ -1771,14 +1772,22 @@ app.put('/api/contracts/template', requireAdmin, async (c) => {
   const text=typeof body.body==='string' ? body.body : '';
   if (text.trim().length<100 || text.length>60000) return c.json({error:'Validation Error',message:'Contract text must be between 100 and 60,000 characters.'},400);
   const db=getDb(c.env?.DB); const now=new Date().toISOString();
-  const current=await db.queryFirst<any>('SELECT * FROM contract_templates ORDER BY updated_at DESC LIMIT 1');
-  const version=(current?.version||0)+1;
-  const id='contract-master';
-  await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,version=excluded.version,updated_by=excluded.updated_by,updated_at=excluded.updated_at',
-    [id,title,text,version,c.get('user').id,now]);
-  await db.execute('INSERT INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)', ['contract-version-'+version,id,version,title,text,c.get('user').id,now]);
-  await logAuditEvent(db,c.get('user').id,null,'CONTRACT_TEMPLATE_UPDATED','CONTRACT_TEMPLATE',id,{version},c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,template:{id,title,body:text,version,updated_at:now}});
+  await db.execute('INSERT INTO contract_template_drafts (id,title,body,updated_by,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,updated_by=excluded.updated_by,updated_at=excluded.updated_at',
+    ['contract-master',title,text,c.get('user').id,now]);
+  await logAuditEvent(db,c.get('user').id,null,'CONTRACT_TEMPLATE_DRAFT_SAVED','CONTRACT_TEMPLATE','contract-master',null,c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,draft:{id:'contract-master',title,body:text,updated_at:now}});
+});
+
+app.post('/api/contracts/template/publish', requireAdmin, async (c) => {
+  const db=getDb(c.env?.DB); const draft=await db.queryFirst<any>('SELECT * FROM contract_template_drafts WHERE id = ?',['contract-master']);
+  if (!draft) return c.json({error:'Not Found',message:'Save a contract draft before publishing.'},409);
+  const current=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
+  const version=(current?.version||0)+1; const now=new Date().toISOString();
+  await db.execute('UPDATE contract_templates SET title=?,body=?,version=?,updated_by=?,updated_at=? WHERE id=?',[draft.title,draft.body,version,c.get('user').id,now,'contract-master']);
+  await db.execute('INSERT INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)',['contract-version-'+version,'contract-master',version,draft.title,draft.body,c.get('user').id,now]);
+  await db.execute('DELETE FROM contract_template_drafts WHERE id = ?',['contract-master']);
+  await logAuditEvent(db,c.get('user').id,null,'CONTRACT_TEMPLATE_PUBLISHED','CONTRACT_TEMPLATE','contract-master',{version},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,template:{id:'contract-master',title:draft.title,body:draft.body,version,updated_at:now}});
 });
 
 app.get('/api/contracts', requireAuth, async (c) => {
