@@ -34,7 +34,7 @@ SET body = replace(
   'Initial setup fee: USD $499.
 Monthly maintenance: USD $149 per month.
 The setup fee is due before development begins. Monthly maintenance begins after publication and Client approval. Additional work requires written approval and may incur additional fees.',
-  'The Client will select one fixed-price option at checkout: Website Launch at USD $499.99 one-time; Essential Website Care at USD $99.99 per month; or Growth Website Care at USD $149.99 per month. The selected Whop plan and its payment receipt form the fee schedule for this Agreement. The one-time launch fee is due before development begins. Monthly care renews every 30 days and may be cancelled before the next billing period under the terms below. Additional work requires written approval and may incur additional fees.'
+  'The Client will select one fixed-price option at checkout: Website Launch at USD $499.99 one-time; Essential Website Care at USD $99.99 per month; or Growth Website Care at USD $149.99 per month. The selected Whop plan and its payment receipt form the fee schedule for this Agreement. The applicable selected-plan charge must be successfully paid before development begins. Monthly subscriptions renew every 30 days and may be cancelled before the next billing period under the terms below. Additional work requires written approval and may incur additional fees.'
 ),
 version = version + 1,
 updated_at = datetime('now')
