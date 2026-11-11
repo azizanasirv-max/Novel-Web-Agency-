@@ -64,8 +64,8 @@ jobs:
           if(!product.id?.startsWith('prod_'))throw new Error('Whop did not return a valid product ID.');
 
           const plansSpec=[
-            {key:'essential',title:'Essential Website Care',description:'Monthly website care and ongoing support for your business website.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:99.99},
-            {key:'growth',title:'Growth Website Care',description:'Monthly website care and expanded ongoing support for your business website.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:149.99},
+            {key:'essential',title:'Essential Website Care',description:'Monthly website care and ongoing support for your business website.',plan_type:'renewal',billing_period:30,initial_price:99.99,renewal_price:99.99},
+            {key:'growth',title:'Growth Website Care',description:'Monthly website care and expanded ongoing support for your business website.',plan_type:'renewal',billing_period:30,initial_price:149.99,renewal_price:149.99},
             {key:'setup',title:'Website Launch',description:'One-time website design, development, and launch setup fee.',plan_type:'one_time',initial_price:499.99,renewal_price:0},
           ];
           const plansData=await request('/plans?account_id='+encodeURIComponent(companyId)+'&first=100');
@@ -114,7 +114,7 @@ jobs:
             '| Growth Website Care | $149.99/month | '+planResults.growth.id+' |',
             '',
             '- Webhook: '+hook.id+' (payment events enabled)',
-            '- Product and plans are reused on subsequent runs; monthly plans use zero additional initial charge and the intended renewal price.'
+            '- Product and plans are reused on subsequent runs; monthly plans charge the selected monthly price immediately and renew at the same price every 30 days.'
           ].join('\n');
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
           console.log('::add-mask::'+hook.webhook_secret);
