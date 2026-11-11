@@ -2077,3 +2077,31 @@ app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
   return c.json({success:true,next:'/portal'});
 });
 
+
+
+app.post('/api/admin/clients/:id/invite', requireAdmin, async (c) => {
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<Client>('SELECT * FROM clients WHERE id=?',[c.req.param('id')]);
+  if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
+  if((client as any).onboarding_stage==='existing'||(client as any).onboarding_stage==='complete')return c.json({error:'Conflict',message:'This client is already onboarded. Use the existing client portal instead.'},409);
+  const user=await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email)=?',[client.contact_email.toLowerCase()]);
+  if(!user||user.role!=='client'||user.client_id!==client.id)return c.json({error:'Conflict',message:'Client login is not correctly linked.'},409);
+  await db.execute("UPDATE access_tokens SET used=1 WHERE email=? AND type='magic_link' AND used=0",[user.email.toLowerCase()]);
+  const rawToken=generateToken(); const now=new Date(); const expiresAt=new Date(now.getTime()+MAGIC_LINK_EXPIRY_MINUTES*60*1000).toISOString();
+  await db.execute('INSERT INTO access_tokens (id,email,token_hash,type,expires_at,used,created_at) VALUES (?,?,?,?,?,0,?)',['tok-'+crypto.randomUUID(),user.email.toLowerCase(),hashToken(rawToken),'magic_link',expiresAt,now.toISOString()]);
+  const origin=(c.env?.APP_URL||getPublicOrigin(c)).replace(/\/+$/,'');
+  const loginUrl=origin+'/login#token='+rawToken;
+  const apiKey=c.env?.RESEND_API_KEY;
+  const from=c.env?.RESEND_FROM_EMAIL;
+  if(!apiKey||!from)return c.json({error:'Email Configuration Required',message:'Set RESEND_API_KEY and RESEND_FROM_EMAIL on the Worker before sending automatic invitations.',login_url:loginUrl,expires_at:expiresAt},503);
+  const safeName=client.name.replace(/[&<>"]/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[ch] as string));
+  const sent=await fetch('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({
+    from,to:[client.contact_email],subject:'Your Novel Web Agency client onboarding invitation',
+    html:'<div style="font-family:Arial,sans-serif;max-width:560px;margin:auto;color:#17212b;line-height:1.6"><h2>Welcome to Novel Web Agency</h2><p>Hello '+safeName+',</p><p>Your private client workspace is ready. Open your secure invitation to review our portfolio, provide your business details, sign your service agreement and continue onboarding.</p><p style="margin:28px 0"><a href="'+loginUrl+'" style="background:#111827;color:#fff;padding:14px 22px;border-radius:8px;text-decoration:none;font-weight:700">Continue to your onboarding</a></p><p style="font-size:13px;color:#64748b">This one-time link expires in 12 hours.</p><p>Novel Web Agency</p></div>'
+  })});
+  const sentBody:any=await sent.json().catch(()=>({}));
+  if(!sent.ok){console.error('[RESEND_INVITE_FAILED]',sent.status,sentBody);return c.json({error:'Email Delivery Failed',message:'The invitation could not be delivered. Check the Resend sender domain and API key.',login_url:loginUrl},502);}
+  await db.execute("UPDATE clients SET onboarding_stage='invited',invitation_sent_at=?,updated_at=? WHERE id=?",[now.toISOString(),now.toISOString(),client.id]);
+  await logAuditEvent(db,c.get('user').id,client.id,'CLIENT_INVITATION_EMAIL_SENT','AUTH',user.id,{recipient:maskEmail(client.contact_email)},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,email_sent:true,recipient:maskEmail(client.contact_email),expires_at:expiresAt});
+});
