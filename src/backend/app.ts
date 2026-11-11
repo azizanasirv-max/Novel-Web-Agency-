@@ -1796,7 +1796,7 @@ app.post('/api/contracts', requireAdmin, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ? AND status = ?', [clientId,'active']);
   if (!client) return c.json({error:'Not Found',message:'Active client not found.'},404);
-  const adminEmail=(c.env?.ADMIN_EMAIL || (typeof process!=='undefined'?process.env?.ADMIN_EMAIL:undefined) || '').trim().toLowerCase();
+  const adminEmail=(c.env?.ADMIN_EMAIL || (typeof process!=='undefined'?process.env?.ADMIN_EMAIL:undefined) || 'aziza.nasir.v@gmail.com').trim().toLowerCase();
   const adminName='Novel Web Agency';
   if (!adminEmail) return c.json({error:'Configuration Required',message:'ADMIN_EMAIL must be configured before sending contracts.'},503);
   const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
@@ -1890,12 +1890,12 @@ app.post('/api/webhooks/signwell', async (c) => {
   const secret=c.env?.SIGNWELL_WEBHOOK_SECRET || (typeof process!=='undefined'?process.env?.SIGNWELL_WEBHOOK_SECRET:undefined);
   if (!secret || c.req.query('secret')!==secret) return c.json({error:'Unauthorized'},401);
   const event:any=await c.req.json().catch(()=>({}));
-  const documentId=event.document?.id || event.document_id || event.id;
+  const documentId=event.data?.object?.id || event.document?.id || event.document_id || event.id;
   if (!documentId) return c.json({received:true});
   const db=getDb(c.env?.DB);
   const row=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE signwell_document_id = ?',[String(documentId)]);
   if (!row) return c.json({received:true});
-  const eventName=String(event.event||event.event_type||event.type||'').toLowerCase();
+  const eventName=String(event.event?.type||event.event||event.event_type||event.type||'').toLowerCase();
   const status=eventName.includes('completed')?'completed':eventName.includes('declined')||eventName.includes('canceled')?'declined':eventName.includes('expired')?'expired':eventName.includes('signed')||eventName.includes('in_progress')?'partially_signed':eventName.includes('viewed')?'viewed':row.status;
   const now=new Date().toISOString();
   await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',[status,status,now,now,row.id]);
