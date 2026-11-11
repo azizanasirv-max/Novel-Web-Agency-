@@ -1099,8 +1099,8 @@ async function verifyWhopWebhook(rawBody: string, c: any): Promise<{id:string;ti
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
   const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(id+'.'+timestamp+'.'+rawBody));
   const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
-  const candidates = signatureHeader.split(' ').flatMap(part=>part.split(',')).filter(part=>part.startsWith('v1,')).map(part=>part.slice(3));
-  return candidates.some(candidate=>candidate.length===expected.length && secureHashEquals(candidate,expected)) ? {id,timestamp} : null;
+  const candidates = signatureHeader.split(' ').flatMap((part:string)=>part.split(',')).filter((part:string)=>part.startsWith('v1,')).map((part:string)=>part.slice(3));
+  return candidates.some((candidate:string)=>candidate.length===expected.length && secureHashEquals(candidate,expected)) ? {id,timestamp} : null;
 }
 
 const WHOP_PLAN_PRICES: Record<string,number> = { setup:49999, essential:9999, growth:14999 };
