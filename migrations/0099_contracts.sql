@@ -42,3 +42,9 @@ CREATE TABLE IF NOT EXISTS contract_template_drafts (
   updated_by TEXT,
   updated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS contract_webhook_config (
+  id TEXT PRIMARY KEY,
+  callback_url TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
