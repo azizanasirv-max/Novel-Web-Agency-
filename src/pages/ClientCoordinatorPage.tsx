@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import { SignWellSigningEmbed } from '../components/SignWellSigningEmbed';
+import { BrandLoader } from '../components/BrandLoader';
 
 type OnboardingData={client:any;contract:any};
 const stages=['portfolio','business_info','contract','payment','onboarding','complete'];
@@ -11,6 +12,7 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
  const [error,setError]=useState('');
  const [message,setMessage]=useState('');
  const [checkout,setCheckout]=useState<any>(null);
+ const [checkoutLoader,setCheckoutLoader]=useState<'idle'|'loading'|'ready'|'error'>('idle');
  const [profile,setProfile]=useState({contact_name:user?.name||'',company:'',category:'',phone:'',email:user?.email||'',address:'',about:'',services:'',website:''});
  const [extra,setExtra]=useState({logo_url:'',brand_assets:'',website_goals:'',additional_notes:''});
  const load=async()=>{
@@ -22,16 +24,37 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
  };
  useEffect(()=>{void load();},[]);
  const startCheckout=async(planKey:string)=>{
-  setBusy(true);setError('');setCheckout(null);
-  try{const r=await fetch('/api/portal/onboarding/checkout-intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan_key:planKey})});const d=await r.json();if(!r.ok)throw new Error(d.message||'Could not prepare secure checkout.');setCheckout(d);}
-  catch(e:any){setError(e.message);}finally{setBusy(false);}
+  setBusy(true);setError('');setCheckout(null);setCheckoutLoader('loading');
+  const controller=new AbortController();const timeout=window.setTimeout(()=>controller.abort(),15000);
+  try{
+   const r=await fetch('/api/portal/onboarding/checkout-intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan_key:planKey}),signal:controller.signal});
+   const d=await r.json().catch(()=>({}));
+   if(!r.ok)throw new Error(d.message||'Checkout could not be prepared. Please retry.');
+   if(!d.plan_id||!d.intent_id)throw new Error('Checkout configuration is incomplete. Please retry or contact the agency.');
+   setCheckout(d);
+  }catch(e:any){setCheckoutLoader('error');setError(e.name==='AbortError'?'Checkout setup timed out. Your account was not charged. Please retry.':e.message||'Could not prepare secure checkout.');}
+  finally{window.clearTimeout(timeout);setBusy(false);}
  };
  useEffect(()=>{
   if(!checkout?.plan_id)return;
+  let active=true;
+  let timer:number|undefined;
   const existing=document.querySelector<HTMLScriptElement>('script[data-whop-checkout-loader]');
-  if(existing)existing.remove();
-  const script=document.createElement('script');script.src='https://js.whop.com/static/checkout/loader.js';script.async=true;script.defer=true;script.dataset.whopCheckoutLoader='true';document.head.appendChild(script);
-  return()=>{script.remove();};
+  const markReady=()=>{if(active){setCheckoutLoader('ready');if(timer)window.clearTimeout(timer);}};
+  const markError=()=>{if(active){setCheckoutLoader('error');if(timer)window.clearTimeout(timer);}};
+  if(existing?.dataset.loaded==='true'){markReady();return()=>{active=false;};}
+  setCheckoutLoader('loading');
+  let script=existing;
+  if(!script){
+   script=document.createElement('script');
+   script.src='https://js.whop.com/static/checkout/loader.js';
+   script.async=true;script.defer=true;script.dataset.whopCheckoutLoader='true';
+   document.head.appendChild(script);
+  }
+  script.addEventListener('load',()=>{script!.dataset.loaded='true';markReady();},{once:true});
+  script.addEventListener('error',markError,{once:true});
+  timer=window.setTimeout(()=>{if(active&&script?.dataset.loaded!=='true')markError();},18000);
+  return()=>{active=false;if(timer)window.clearTimeout(timer);};
  },[checkout?.plan_id]);
  useEffect(()=>{
   if(!checkout?.intent_id)return;
@@ -62,7 +85,7 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
   }catch(e:any){setError(e.message);}finally{setBusy(false);}
  };
  const complete=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{const r=await fetch('/api/portal/onboarding/complete',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(extra)});const d=await r.json();if(!r.ok)throw new Error(d.message||'Could not finish onboarding.');navigate('/portal');}catch(e:any){setError(e.message);}finally{setBusy(false);}};
- if(loading)return <div className="min-h-screen bg-white flex items-center justify-center text-sm text-slate-500">Preparing your workspace…</div>;
+ if(loading)return <div className="min-h-screen bg-white"><BrandLoader label="Preparing your private client workspace" fullScreen/></div>;
  if(!data)return <div className="min-h-screen bg-white p-8 text-center"><p>{error||'Unable to load onboarding.'}</p><button onClick={()=>void load()} className="mt-4 underline">Try again</button></div>;
  if(stage==='existing'||stage==='complete'){navigate('/portal');return null;}
  return <main className="min-h-screen bg-white text-slate-950">
@@ -91,7 +114,11 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
    {stage==='payment'?<section className="space-y-6"><div><p className="text-xs uppercase tracking-wider text-slate-500">Step 4 · Secure payment</p><h1 className="text-3xl font-semibold mt-2">Choose your website plan</h1><p className="text-sm text-slate-600 mt-2 max-w-2xl">Select one fixed-price option. Checkout is securely embedded below; your workspace advances only after Whop confirms the payment on the server.</p><div className="rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="font-semibold text-amber-950">Temporary testing option</p><p className="mt-1 text-sm text-amber-900">Skip payment to test the remaining onboarding and workspace. This records a test skip, not a payment. Payment will be required when testing is finished.</p><button type="button" disabled={busy||!!checkout} onClick={()=>void skipPaymentForTest()} className="mt-3 rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-950">{busy?'Please wait…':'Skip payment for testing only'}</button></div></div>
     {!checkout?<div className="grid md:grid-cols-3 gap-4">
      {[{key:'setup',name:'Website Launch',price:'$499.99',period:'one-time',description:'Website design, development and launch setup.',items:['Website design and development','Publishing and launch setup','Initial project handover']},{key:'essential',name:'Essential Website Care',price:'$99.99',period:'per month',description:'Ongoing website care for your business.',items:['Routine website updates','Reasonable content corrections','Basic troubleshooting']},{key:'growth',name:'Growth Website Care',price:'$149.99',period:'per month',description:'Expanded ongoing website care.',items:['Ongoing website maintenance','Content corrections and support','Troubleshooting and upkeep']}].map(plan=><article key={plan.key} className="rounded-2xl border border-slate-200 p-5 flex flex-col"><p className="text-sm font-semibold">{plan.name}</p><div className="mt-4"><span className="text-3xl font-semibold">{plan.price}</span><span className="text-sm text-slate-500 ml-2">{plan.period}</span></div><p className="text-sm text-slate-600 mt-3 min-h-10">{plan.description}</p><ul className="space-y-2 mt-5 text-sm text-slate-700 flex-1">{plan.items.map(item=><li key={item}>✓ {item}</li>)}</ul><button disabled={busy} onClick={()=>void startCheckout(plan.key)} className="mt-6 w-full rounded-lg bg-slate-950 text-white px-4 py-3 text-sm font-semibold">{busy?'Preparing…':'Continue to secure checkout'}</button></article>)}
-    </div>:<div className="max-w-2xl mx-auto w-full rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4"><div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Secure Whop checkout</p><p className="text-xs text-slate-500">This checkout is linked to your client account and selected plan.</p></div><button onClick={()=>setCheckout(null)} className="text-sm underline">Change plan</button></div><div className="min-h-[560px]"><div key={checkout.plan_id} className="whop-checkout-embed w-full min-h-[560px]" data-whop-checkout-plan-id={checkout.plan_id} data-whop-checkout-theme="light" data-whop-checkout-prefill-email={checkout.customer?.email||user?.email} data-whop-checkout-prefill-name={checkout.customer?.name||user?.name}/></div><p className="text-xs text-slate-500">After paying, keep this page open. It will update automatically when Whop verifies the transaction. Checkout intent expires at {new Date(checkout.expires_at).toLocaleTimeString()}.</p></div>}
+    </div>:<div className="max-w-2xl mx-auto w-full rounded-2xl border border-slate-200 p-4 sm:p-6 space-y-4"><div className="flex items-center justify-between gap-3"><div><p className="font-semibold">Secure Whop checkout</p><p className="text-xs text-slate-500">This checkout is linked to your client account and selected plan.</p></div><button onClick={()=>setCheckout(null)} className="text-sm underline">Change plan</button></div><div className="min-h-[560px]">
+      {checkoutLoader==='loading'&&<div className="py-6"><BrandLoader label="Loading secure Whop checkout"/></div>}
+      {checkoutLoader==='error'&&<div role="alert" className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900"><p className="font-semibold">Checkout could not load</p><p className="mt-1">Your account has not been charged. You can retry loading the checkout.</p><button type="button" onClick={()=>{const script=document.querySelector<HTMLScriptElement>('script[data-whop-checkout-loader]');if(script&&!script.dataset.loaded)script.remove();setCheckoutLoader('loading');const retry=document.createElement('script');retry.src='https://js.whop.com/static/checkout/loader.js';retry.async=true;retry.defer=true;retry.dataset.whopCheckoutLoader='true';retry.addEventListener('load',()=>{retry.dataset.loaded='true';setCheckoutLoader('ready');},{once:true});retry.addEventListener('error',()=>setCheckoutLoader('error'),{once:true});document.head.appendChild(retry);}} className="mt-3 rounded-lg bg-amber-900 px-4 py-2 font-semibold text-white">Retry checkout</button></div>}
+      <div key={checkout.plan_id} className="whop-checkout-embed min-h-[560px] w-full" data-whop-checkout-plan-id={checkout.plan_id} data-whop-checkout-theme="light" data-whop-checkout-prefill-email={checkout.customer?.email||user?.email} data-whop-checkout-prefill-name={checkout.customer?.name||user?.name}/>
+     </div><p className="text-xs text-slate-500">After paying, keep this page open. It will update automatically when Whop verifies the transaction. Checkout intent expires at {new Date(checkout.expires_at).toLocaleTimeString()}.</p></div>}
    </section>:null}
    {stage==='onboarding'?<section className="space-y-5"><p className="text-xs uppercase tracking-wider text-slate-500">Step 5 · Project onboarding</p><h1 className="text-3xl font-semibold">Prepare your website materials</h1><p className="text-sm text-slate-600">Share any available brand assets and the main outcome you want from your website. You can update these later.</p><form onSubmit={complete} className="space-y-4 max-w-2xl">
     {[['logo_url','Logo or brand file URL'],['brand_assets','Brand colours, photos or other assets'],['website_goals','What should the website help you achieve?'],['additional_notes','Anything else we should know?']].map(([k,l])=><label key={k} className="block text-sm font-medium">{l}<textarea rows={2} value={(extra as any)[k]} onChange={e=>setExtra(v=>({...v,[k]:e.target.value}))} className="mt-2 w-full border border-slate-200 rounded-lg p-3 text-sm font-normal"/></label>)}
