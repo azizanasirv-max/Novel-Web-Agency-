@@ -85,7 +85,7 @@ jobs:
 
           const webhookList=await request('/webhooks?account_id='+encodeURIComponent(companyId)+'&first=100');
           const hooks=rows(webhookList);
-          const requiredEvents=['payment.succeeded','payment.failed','membership.activated','membership.deactivated','refund.created'];
+          const requiredEvents=['payment.succeeded','payment.failed'];
           let hook=hooks.find(h=>h.url===baseUrl&&h.enabled!==false);
           if(!hook || !hook.webhook_secret){
             const previousHook=hook;
