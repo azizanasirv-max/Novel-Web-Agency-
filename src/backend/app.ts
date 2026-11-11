@@ -1883,7 +1883,7 @@ app.post('/api/contracts/:id/refresh', requireAuth, async (c) => {
   const now=new Date().toISOString();
   await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',
     [status,status,now,now,row.id]);
-  if(status==='completed') await db.execute(\"UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=? AND onboarding_stage IN ('contract','business_info')\",[now,row.client_id]);
+  if(status==='completed') await db.execute("UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=? AND onboarding_stage IN ('contract','business_info')",[now,row.client_id]);
   return c.json({success:true,status});
 });
 
@@ -1928,7 +1928,7 @@ app.post('/api/webhooks/signwell', async (c) => {
   const status=eventName.includes('completed')?'completed':eventName.includes('declined')||eventName.includes('canceled')?'declined':eventName.includes('expired')?'expired':eventName.includes('signed')||eventName.includes('in_progress')?'partially_signed':eventName.includes('viewed')?'viewed':row.status;
   const now=new Date().toISOString();
   await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',[status,status,now,now,row.id]);
-  if(status==='completed') await db.execute(\"UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=? AND onboarding_stage IN ('contract','business_info')\",[now,row.client_id]);
+  if(status==='completed') await db.execute("UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=? AND onboarding_stage IN ('contract','business_info')",[now,row.client_id]);
   return c.json({received:true});
 });
 
@@ -1936,13 +1936,6 @@ app.post('/api/webhooks/signwell', async (c) => {
 // ----------------------------------------------------
 // Client onboarding coordinator: invitation -> profile -> contract -> payment -> dashboard
 // ----------------------------------------------------
-function safeJsonObject(value: unknown): Record<string, any> {
-  if (value && typeof value === 'object' && !Array.isArray(value)) return value as Record<string, any>;
-  return {};
-}
-function onboardingStageLabel(stage: string): string {
-  return ({invited:'Invitation sent',portfolio:'Portfolio introduction',business_info:'Business information',contract:'Contract signing',payment:'Payment step',onboarding:'Onboarding',complete:'Onboarding complete',existing:'Existing client'} as Record<string,string>)[stage] || stage;
-}
 async function ensureSignWellWebhook(db: ReturnType<typeof getDb>, apiKey: string, appUrl: string) {
   const existing=await db.queryFirst<any>('SELECT * FROM contract_webhook_config WHERE id = ?',['signwell']);
   if (existing?.webhook_id) return;
