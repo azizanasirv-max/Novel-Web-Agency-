@@ -9,6 +9,7 @@ import { ContractsPage } from './pages/ContractsPage';
 import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
 import { ClientDashboardPage } from './pages/ClientDashboardPage';
 import { ClientLoginPage } from './pages/ClientLoginPage';
+import { ClientContractsPage } from './pages/ClientContractsPage';
 import { BrandLoader } from './components/BrandLoader';
 
 export default function App() {
@@ -179,7 +180,9 @@ export default function App() {
           <ClientDashboardPage navigate={navigate} user={user} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
           <ClientDashboardPage navigate={navigate} user={user} />
-           ) : currentPath === '/contracts' && user?.role==='admin' ? (
+            ) : currentPath === '/contracts' && user?.role==='client' ? (
+          <ClientContractsPage navigate={navigate}/>
+        ) : currentPath === '/contracts' && user?.role==='admin' ? (
           <ContractsPage navigate={navigate} user={user} />
         ) : currentPath === '/website-editor' && user ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
