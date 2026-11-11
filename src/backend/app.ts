@@ -1120,7 +1120,7 @@ app.post('/api/webhooks/whop', async (c) => {
   if(already) return c.json({received:true,duplicate:true});
   const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
   if(!apiKey) return c.json({error:'Configuration Required'},503);
-  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey}});
+  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-28'}});
   const payment:any=await paymentResponse.json().catch(()=>({}));
   if(!paymentResponse.ok) return c.json({error:'Whop Verification Failed'},502);
   if(payment.id!==paymentId || payment.status!=='paid' || payment.substatus!=='succeeded' || payment.refunded_at || Number(payment.refunded_amount||0)>0) {
