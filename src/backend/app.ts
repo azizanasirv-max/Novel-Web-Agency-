@@ -1099,7 +1099,7 @@ async function verifyWhopWebhook(rawBody: string, c: any): Promise<{id:string;ti
   const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
   const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(id+'.'+timestamp+'.'+rawBody));
   const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
-  const candidates = signatureHeader.trim().split(/\\s+/).flatMap((part:string)=>{const [version,...signature]=part.split(',');return version==='v1'&&signature.length?[signature.join(',')]:[];});
+  const candidates = signatureHeader.trim().split(/\s+/).flatMap((part:string)=>{const [version,...signature]=part.split(',');return version==='v1'&&signature.length?[signature.join(',')]:[];});
   return candidates.some((candidate:string)=>candidate.length===expected.length && secureHashEquals(candidate,expected)) ? {id,timestamp} : null;
 }
 
