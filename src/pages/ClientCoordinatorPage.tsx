@@ -28,10 +28,10 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
  };
  useEffect(()=>{
   if(!checkout?.plan_id)return;
-  let active=true;
   const existing=document.querySelector<HTMLScriptElement>('script[data-whop-checkout-loader]');
-  if(!existing){const script=document.createElement('script');script.src='https://js.whop.com/static/checkout/loader.js';script.async=true;script.defer=true;script.dataset.whopCheckoutLoader='true';document.head.appendChild(script);}
-  return()=>{active=false;};
+  if(existing)existing.remove();
+  const script=document.createElement('script');script.src='https://js.whop.com/static/checkout/loader.js';script.async=true;script.defer=true;script.dataset.whopCheckoutLoader='true';document.head.appendChild(script);
+  return()=>{script.remove();};
  },[checkout?.plan_id]);
  useEffect(()=>{
   if(!checkout?.intent_id)return;
