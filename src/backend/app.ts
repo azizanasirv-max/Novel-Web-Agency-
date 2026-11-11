@@ -1133,7 +1133,7 @@ app.post('/api/webhooks/whop', async (c) => {
   const configuredPlan=await db.queryFirst<any>('SELECT plan_key,plan_id FROM whop_plan_config WHERE plan_id=? AND company_id=?',[planId,companyId]);
   if(!configuredPlan) return c.json({error:'Unrecognized plan'},403);
   const expectedAmount=WHOP_PLAN_PRICES[configuredPlan.plan_key];
-  const paidAmount=Math.round(Number(payment.total ?? payment.subtotal ?? 0)*100);
+  const paidAmount=Math.round(Number(payment.subtotal ?? payment.total ?? 0)*100);
   if(!expectedAmount || paidAmount!==expectedAmount || String(payment.currency||'').toLowerCase()!=='usd') {
     console.error('[WHOP_PAYMENT_AMOUNT_MISMATCH]',{paymentId,planKey:configuredPlan.plan_key,paidAmount});
     return c.json({error:'Payment amount mismatch'},409);
@@ -1738,9 +1738,7 @@ Effective date: [DATE]
 The Service Provider will provide only the website design, development, publishing and maintenance services expressly listed in the Project Scope.
 
 3. FEES AND PAYMENT
-Initial setup fee: USD $499.
-Monthly maintenance: USD $149 per month.
-The setup fee is due before development begins. Monthly maintenance begins after publication and Client approval. Additional work requires written approval and may incur additional fees.
+The Client will select one fixed-price option at checkout: Website Launch at USD $499.99 one-time; Essential Website Care at USD $99.99 per month; or Growth Website Care at USD $149.99 per month. The selected Whop plan and its payment receipt form the fee schedule for this Agreement. The one-time launch fee is due before development begins. Monthly care renews every 30 days and may be cancelled before the next billing period under the terms below. Additional work requires written approval and may incur additional fees.
 
 4. TIMELINE
 Work begins after signature, confirmed setup payment and receipt of required materials. Estimated delivery: [DELIVERY DATE]. Client delays and third-party dependencies may extend this estimate.
