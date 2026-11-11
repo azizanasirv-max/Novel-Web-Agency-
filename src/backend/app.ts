@@ -1834,8 +1834,8 @@ app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
   const redirectUrl=new URL('/welcome?payment_return=1',c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').toString();
   const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
     method:'POST',
-    headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json'},
-    body:JSON.stringify({plan_id:configured.plan_id,redirect_url:redirectUrl,metadata:{nexus_intent_id:id,nexus_client_id:client.id}})
+    headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json','Idempotency-Key':id},
+    body:JSON.stringify({account_id:'biz_dNJUcgXngi3Nuv',plan_id:configured.plan_id,mode:'payment',redirect_url:redirectUrl,metadata:{nexus_intent_id:id,nexus_client_id:client.id}})
   });
   const checkout:any=await checkoutResponse.json().catch(()=>({}));
   const purchaseUrl=String(checkout.purchase_url||'');
