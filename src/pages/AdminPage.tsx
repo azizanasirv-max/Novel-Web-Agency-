@@ -226,7 +226,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to create client');
-      setClientActionMessage(`Client account created for ${clientEmail}. Sending the onboarding invitation…`);
       setClientName('');
       setClientCompany('');
       setClientEmail('');
@@ -245,10 +244,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     try {
       const res = await fetch(`/api/admin/clients/${client.id}/manual-login-link`, { method: 'POST' });
       const data = await res.json();
-      if (!res.ok) {
-        if (data.login_url) setInvitation({ name: client.name, email: client.contact_email, url: data.login_url, expiresAt: data.expires_at || '' });
-        throw new Error(data.message || 'Invitation email could not be sent.');
-      }
+      if (!res.ok) throw new Error(data.message || 'Could not create the manual login link.');
+      setInvitation({ name: client.name, email: client.contact_email, url: data.login_url, expiresAt: data.expires_at || '' });
       setClientActionMessage(`Manual login link created for ${client.contact_email}. Copy it from the link dialog and send it yourself.`);
       await fetchAllData();
     } catch (err: any) {
