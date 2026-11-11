@@ -626,8 +626,8 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'victim@example.com', amount: 999999, id: 'forged-payment' })
       });
-      expect(response.status).toBe(503);
-      expect((await response.json()).error).toBe('Webhook Disabled');
+      expect(response.status).toBe(401);
+      expect((await response.json()).error).toBe('Unauthorized');
     });
   });
 
@@ -668,6 +668,16 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 
 
 describe('Verified client onboarding payment gates', () => {
+  beforeEach(() => {
+    resetLocalDb();
+    const db=getLocalSqliteDb();
+    db.prepare('INSERT INTO clients (id,name,company,contact_email,status,onboarding_stage,payment_stage) VALUES (?,?,?,?,?,?,?)')
+      .run('client-acme-101','Sarah Connor','Acme Corporation','sarah@acme.com','active','payment','awaiting_gateway');
+    db.prepare('INSERT INTO users (id,email,name,role,client_id) VALUES (?,?,?,?,?)')
+      .run('user-sarah-1','sarah@acme.com','Sarah Connor','client','client-acme-101');
+    db.prepare('INSERT INTO users (id,email,name,role,client_id) VALUES (?,?,?,?,?)')
+      .run('user-admin-1','admin@nexusweb.agency','Test Agency Admin','admin',null);
+  });
   it('rejects unsigned Whop webhook requests', async () => {
     const response = await app.request('/api/webhooks/whop', {
       method: 'POST',
