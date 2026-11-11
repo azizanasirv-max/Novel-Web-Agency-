@@ -56,7 +56,7 @@ jobs:
           const productsData=await request('/products?company_id='+encodeURIComponent(companyId)+'&first=100');
           let product=rows(productsData).find(p=>p.title==='Website Design & Care');
           if(!product){
-            product=await request('/products','POST',{company_id:companyId,title:'Website Design & Care',description:'Professional website design, development, launch, and ongoing website care by Novel Web Agency.',headline:'A professional website, supported as your business grows.'});
+            product=await request('/products','POST',{account_id:companyId,title:'Website Design & Care',description:'Professional website design, development, launch, and ongoing website care by Novel Web Agency.',headline:'A professional website, supported as your business grows.'});
           }
           if(!product.id?.startsWith('prod_'))throw new Error('Whop did not return a valid product ID.');
 
@@ -70,8 +70,9 @@ jobs:
           const planResults={};
           for(const spec of plansSpec){
             let plan=existingPlans.find(p=>p.product?.id===product.id && p.title===spec.title);
-            const payload={company_id:companyId,product_id:product.id,title:spec.title,description:spec.description,plan_type:spec.plan_type,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,release_method:'buy_now',visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})};
-            if(!plan) plan=await request('/plans','POST',payload);
+            const payload={account_id:companyId,product_id:product.id,title:spec.title,description:spec.description,plan_type:spec.plan_type,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,release_method:'buy_now',visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})};
+            console.log('Provisioning Whop plan',spec.key,JSON.stringify(payload));
+          if(!plan) plan=await request('/plans','POST',payload);
             else {
               const mismatch=plan.plan_type!==spec.plan_type||Number(plan.initial_price)!==spec.initial_price||Number(plan.renewal_price)!==spec.renewal_price||(spec.billing_period?Number(plan.billing_period)!==spec.billing_period:plan.billing_period!==null)||String(plan.currency).toLowerCase()!=='usd';
               if(mismatch) { const patch={title:spec.title,description:spec.description,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})}; plan=await request('/plans/'+encodeURIComponent(plan.id),'PATCH',patch); }
