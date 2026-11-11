@@ -6,6 +6,7 @@ import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
 import { PortalPage } from './pages/PortalPage';
 import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
+import { ContractsPage } from './pages/ContractsPage';
 
 export default function App() {
   const [currentPath, setCurrentPath] = useState(window.location.pathname || '/');
@@ -143,6 +144,8 @@ export default function App() {
           <AdminPage navigate={navigate} user={user} />
         ) : currentPath === '/portal' ? (
           <PortalPage navigate={navigate} user={user} />
+         ) : currentPath === '/contracts' && user ? (
+          <ContractsPage navigate={navigate} user={user} />
         ) : currentPath === '/website-editor' && user ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
         ) : (
