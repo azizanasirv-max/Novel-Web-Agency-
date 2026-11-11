@@ -686,6 +686,27 @@ describe('Verified client onboarding payment gates', () => {
     });
     expect(response.status).toBe(401);
   });
+  it('accepts a correctly signed Whop webhook envelope', async () => {
+    const secret='ws_test_webhook_secret';
+    const body=JSON.stringify({type:'payment.failed',data:{id:'pay_test_failed'}});
+    const id='msg_test_valid_signature';
+    const timestamp=String(Math.floor(Date.now()/1000));
+    const signature=createHmac('sha256',secret).update(id+'.'+timestamp+'.'+body).digest('base64');
+    const previous=process.env.WHOP_WEBHOOK_SECRET;
+    process.env.WHOP_WEBHOOK_SECRET=secret;
+    try {
+      const response=await app.request('/api/webhooks/whop',{
+        method:'POST',
+        headers:{'Content-Type':'application/json','webhook-id':id,'webhook-timestamp':timestamp,'webhook-signature':'v1,'+signature},
+        body
+      });
+      expect(response.status).toBe(200);
+      expect((await response.json() as any).ignored).toBe(true);
+    } finally {
+      if(previous===undefined)delete process.env.WHOP_WEBHOOK_SECRET;
+      else process.env.WHOP_WEBHOOK_SECRET=previous;
+    }
+  });
 
   it('does not allow onboarding to continue without a completed contract and verified payment', async () => {
     const login = await signInClient('sarah@acme.com');
