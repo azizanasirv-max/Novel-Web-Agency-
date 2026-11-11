@@ -143,6 +143,8 @@ export default function App() {
           <AdminPage navigate={navigate} user={user} />
         ) : currentPath === '/portal' ? (
           <PortalPage navigate={navigate} user={user} />
+        ) : currentPath === '/website-editor' && user ? (
+          <WebsiteWorkspacePage navigate={navigate} user={user} />
         ) : (
           <HomePage navigate={navigate} user={user} />
         )}
