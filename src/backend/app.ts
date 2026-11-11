@@ -1081,7 +1081,19 @@ async function verifyWhopWebhook(rawBody: string, c: any): Promise<{id:string;ti
   if (!secret || !id || !timestamp || !signatureHeader) return null;
   const seconds = Number(timestamp);
   if (!Number.isFinite(seconds) || Math.abs(Date.now()/1000-seconds)>300) return null;
-  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
+  // Whop uses Standard Webhooks secrets (whsec_<base64>). Decode the
+  // secret before importing it as an HMAC key; using the visible text directly
+  // would reject every correctly signed webhook.
+  let secretBytes: Uint8Array;
+  try {
+    const encodedSecret = secret.startsWith('whsec_') ? secret.slice(6) : secret;
+    const binarySecret = atob(encodedSecret);
+    secretBytes = Uint8Array.from(binarySecret, (character) => character.charCodeAt(0));
+  } catch {
+    return null;
+  }
+  if (secretBytes.length < 16) return null;
+  const key = await crypto.subtle.importKey('raw', secretBytes, {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
   const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(id+'.'+timestamp+'.'+rawBody));
   const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
   const candidates = signatureHeader.trim().split(/\s+/).flatMap((part:string)=>{const [version,...signature]=part.split(',');return version==='v1'&&signature.length?[signature.join(',')]:[];});
