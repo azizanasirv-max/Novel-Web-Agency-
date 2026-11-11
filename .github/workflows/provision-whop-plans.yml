@@ -46,8 +46,10 @@ jobs:
           const key=process.env.WHOP_API_KEY;
           const companyId=process.env.WHOP_COMPANY_ID;
           const baseUrl='https://novel-web-agency.aziza-naser-et.workers.dev/api/webhooks/whop';
-          async function request(path,method='GET',payload) {
-            const response=await fetch(api+path,{method,headers:{Authorization:'Bearer '+key,'Api-Version-Date':'2026-10-28','Content-Type':'application/json'},...(payload?{body:JSON.stringify(payload)}:{})});
+          async function request(path,method='GET',payload,idempotencyKey) {
+            const headers={Authorization:'Bearer '+key,'Api-Version-Date':'2026-10-28','Content-Type':'application/json'};
+            if(idempotencyKey)headers['Idempotency-Key']=idempotencyKey;
+            const response=await fetch(api+path,{method,headers,...(payload?{body:JSON.stringify(payload)}:{})});
             const raw=await response.text(); let data={}; try{data=raw?JSON.parse(raw):{};}catch{data={message:raw.slice(0,400)};}
             if(!response.ok)throw new Error(method+' '+path+' returned HTTP '+response.status+': '+(data?.error?.message||data?.message||'Whop API request failed'));
             return data;
@@ -56,7 +58,7 @@ jobs:
           const productsData=await request('/products?company_id='+encodeURIComponent(companyId)+'&first=100');
           let product=rows(productsData).find(p=>p.title==='Website Design & Care');
           if(!product){
-            product=await request('/products','POST',{account_id:companyId,title:'Website Design & Care',description:'Professional website design, development, launch, and ongoing website care by Novel Web Agency.',headline:'A professional website, supported as your business grows.'});
+            product=await request('/products','POST',{account_id:companyId,title:'Website Design & Care',description:'Professional website design, development, launch, and ongoing website care by Novel Web Agency.',headline:'A professional website, supported as your business grows.'},'nexus-website-design-care-product-v1');
           }
           if(!product.id?.startsWith('prod_'))throw new Error('Whop did not return a valid product ID.');
 
@@ -72,7 +74,7 @@ jobs:
             let plan=existingPlans.find(p=>p.product?.id===product.id && p.title===spec.title);
             const payload={account_id:companyId,product_id:product.id,title:spec.title,description:spec.description,plan_type:spec.plan_type,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,release_method:'buy_now',visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})};
             console.log('Provisioning Whop plan',spec.key,JSON.stringify(payload));
-          if(!plan) plan=await request('/plans','POST',payload);
+          if(!plan) plan=await request('/plans','POST',payload,'nexus-website-plan-'+spec.key+'-v1');
             else {
               const mismatch=plan.plan_type!==spec.plan_type||Number(plan.initial_price)!==spec.initial_price||Number(plan.renewal_price)!==spec.renewal_price||(spec.billing_period?Number(plan.billing_period)!==spec.billing_period:plan.billing_period!==null)||String(plan.currency).toLowerCase()!=='usd';
               if(mismatch) { const patch={title:spec.title,description:spec.description,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})}; plan=await request('/plans/'+encodeURIComponent(plan.id),'PATCH',patch); }
@@ -81,16 +83,17 @@ jobs:
             planResults[spec.key]=plan;
           }
 
-          const webhookList=await request('/webhooks?company_id='+encodeURIComponent(companyId)+'&first=100');
+          const webhookList=await request('/webhooks?account_id='+encodeURIComponent(companyId)+'&first=100');
           const hooks=rows(webhookList);
-          const requiredEvents=['payment.succeeded','payment.failed','payment.pending','refund.created','membership.deactivated'];
+          const requiredEvents=['payment.succeeded','payment.failed','membership.activated','membership.deactivated','refund.created'];
           let hook=hooks.find(h=>h.url===baseUrl&&h.enabled!==false);
-          if(!hook){
-            hook=await request('/webhooks','POST',{url:baseUrl,api_version:'v1',enabled:true,events:requiredEvents,resource_id:companyId});
+          if(!hook || !hook.webhook_secret){
+            const previousHook=hook;
+            hook=await request('/webhooks','POST',{url:baseUrl,api_version:'v1',api_version_date:'2026-10-28',enabled:true,events:requiredEvents,resource_id:companyId,child_resource_events:false},'nexus-novel-web-agency-webhook-v1');
+            if(previousHook && previousHook.id!==hook.id) await request('/webhooks/'+encodeURIComponent(previousHook.id),'PATCH',{enabled:false});
           } else if(!requiredEvents.every(event=>Array.isArray(hook.events)&&hook.events.includes(event))) {
-            const existingSecret=hook.webhook_secret;
             const updatedHook=await request('/webhooks/'+encodeURIComponent(hook.id),'PATCH',{enabled:true,events:requiredEvents});
-            hook={...updatedHook,webhook_secret:updatedHook.webhook_secret||existingSecret};
+            hook={...updatedHook,webhook_secret:updatedHook.webhook_secret||hook.webhook_secret};
           }
           if(!hook.id?.startsWith('hook_')||!hook.webhook_secret)throw new Error('Whop webhook secret was not returned. Cannot safely enable payment verification.');
           const summary=[
