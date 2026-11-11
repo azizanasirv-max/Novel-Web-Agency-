@@ -1874,7 +1874,7 @@ app.post('/api/contracts', requireAdmin, async (c) => {
   if (!adminEmail) return c.json({error:'Configuration Required',message:'ADMIN_EMAIL must be configured before sending contracts.'},503);
   const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
   if (!apiKey) return c.json({error:'Configuration Required',message:'SIGNWELL_API_KEY is not configured on this Worker.'},503);
-  const origin=(c.env?.APP_URL||getPublicOrigin(c)).replace(/\\/+$/,'');
+  const origin=(c.env?.APP_URL||getPublicOrigin(c)).replace(/\/+$/,'');
   try { await ensureSignWellWebhook(db,apiKey,origin); } catch(err) { console.error('[SIGNWELL_WEBHOOK_SETUP]',err); }
   let template=await db.queryFirst<any>('SELECT * FROM contract_templates ORDER BY updated_at DESC LIMIT 1');
   if (!template) {
