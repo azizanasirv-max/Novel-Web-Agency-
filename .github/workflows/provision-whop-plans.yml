@@ -76,9 +76,14 @@ jobs:
 
           const webhookList=await request('/webhooks?company_id='+encodeURIComponent(companyId)+'&first=100');
           const hooks=rows(webhookList);
+          const requiredEvents=['payment.succeeded','payment.failed','payment.pending','refund.created','membership.deactivated'];
           let hook=hooks.find(h=>h.url===baseUrl&&h.enabled!==false);
           if(!hook){
-            hook=await request('/webhooks','POST',{url:baseUrl,api_version:'v1',enabled:true,events:['payment.succeeded','payment.failed','payment.pending','refund.created','membership.deactivated'],resource_id:companyId});
+            hook=await request('/webhooks','POST',{url:baseUrl,api_version:'v1',enabled:true,events:requiredEvents,resource_id:companyId});
+          } else if(!requiredEvents.every(event=>Array.isArray(hook.events)&&hook.events.includes(event))) {
+            const existingSecret=hook.webhook_secret;
+            const updatedHook=await request('/webhooks/'+encodeURIComponent(hook.id),'PATCH',{enabled:true,events:requiredEvents});
+            hook={...updatedHook,webhook_secret:updatedHook.webhook_secret||existingSecret};
           }
           if(!hook.id?.startsWith('hook_')||!hook.webhook_secret)throw new Error('Whop webhook secret was not returned. Cannot safely enable payment verification.');
           const summary=[
