@@ -1,0 +1,135 @@
+name: Provision Novel Web Agency Whop Product and Plans
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/provision-whop-plans.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      WHOP_API_KEY: ${{ secrets.WHOP_API_KEY }}
+      WHOP_COMPANY_ID: biz_dNJUcgXngi3Nuv
+    steps:
+      - name: Create product and three fixed-price plans
+        id: provision
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$WHOP_API_KEY" || { echo "::error::WHOP_API_KEY GitHub Actions secret is missing."; exit 1; }
+
+          node <<'NODE'
+          const api = 'https://api.whop.com/api/v1';
+          const key = process.env.WHOP_API_KEY;
+          const companyId = process.env.WHOP_COMPANY_ID;
+
+          async function request(path, method, payload) {
+            const response = await fetch(api + path, {
+              method,
+              headers: {
+                Authorization: `Bearer ${key}`,
+                'Content-Type': 'application/json',
+              },
+              ...(payload ? { body: JSON.stringify(payload) } : {}),
+            });
+            const text = await response.text();
+            let data;
+            try { data = text ? JSON.parse(text) : {}; }
+            catch { data = { message: text.slice(0, 500) }; }
+            if (!response.ok) {
+              const message = data?.error?.message || data?.message || data?.error || `Whop API returned HTTP ${response.status}`;
+              throw new Error(`${method} ${path} failed (HTTP ${response.status}): ${message}`);
+            }
+            return data;
+          }
+
+          const product = await request('/products', 'POST', {
+            company_id: companyId,
+            title: 'Website Design & Care',
+            description: 'Professional website design, development, launch, and ongoing website care by Novel Web Agency.',
+            headline: 'A professional website, supported as your business grows.',
+          });
+
+          if (!product.id || !product.id.startsWith('prod_')) {
+            throw new Error('Whop created no valid product ID; refusing to create plans.');
+          }
+
+          const plans = [
+            {
+              key: 'WEBSITE_LAUNCH',
+              title: 'Website Launch',
+              description: 'One-time website design, development, and launch setup fee.',
+              plan_type: 'one_time',
+              initial_price: 499.99,
+              renewal_price: 0,
+            },
+            {
+              key: 'ESSENTIAL_CARE',
+              title: 'Essential Website Care',
+              description: 'Monthly website care and ongoing support for your business website.',
+              plan_type: 'renewal',
+              billing_period: 30,
+              initial_price: 0,
+              renewal_price: 99.99,
+            },
+            {
+              key: 'GROWTH_CARE',
+              title: 'Growth Website Care',
+              description: 'Monthly website care and expanded ongoing support for your business website.',
+              plan_type: 'renewal',
+              billing_period: 30,
+              initial_price: 0,
+              renewal_price: 149.99,
+            },
+          ];
+
+          const created = [];
+          for (const item of plans) {
+            const payload = {
+              company_id: companyId,
+              product_id: product.id,
+              title: item.title,
+              description: item.description,
+              plan_type: item.plan_type,
+              currency: 'usd',
+              initial_price: item.initial_price,
+              renewal_price: item.renewal_price,
+              release_method: 'buy_now',
+              visibility: 'visible',
+              unlimited_stock: true,
+              ...(item.billing_period ? { billing_period: item.billing_period } : {}),
+            };
+            const plan = await request('/plans', 'POST', payload);
+            if (!plan.id || !plan.id.startsWith('plan_') || !plan.purchase_url) {
+              throw new Error(`Whop did not return a complete plan for ${item.title}.`);
+            }
+            created.push({ ...item, id: plan.id, purchase_url: plan.purchase_url });
+          }
+
+          const summary = [
+            '# Novel Web Agency — Whop provisioning',
+            '',
+            `- Business: Novel Web Agency (${companyId})`,
+            `- Product: Website Design & Care (${product.id})`,
+            '',
+            '| Plan | Price | Plan ID | Checkout URL |',
+            '|---|---:|---|---|',
+            ...created.map(p => `| ${p.title} | ${p.plan_type === 'one_time' ? '$499.99 one-time' : '$' + p.renewal_price.toFixed(2) + '/month'} | ${p.id} | ${p.purchase_url} |`),
+            '',
+            'These are live, visible Whop plans. Confirm checkout settings in Whop before accepting customer payments.',
+          ].join('\n');
+
+          require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary + '\n');
+          require('fs').appendFileSync(process.env.GITHUB_OUTPUT,
+            `product_id=${product.id}\n` +
+            created.map(p => `${p.key.toLowerCase()}_plan_id=${p.id}\n`).join('')
+          );
+          console.log(summary);
+          NODE
