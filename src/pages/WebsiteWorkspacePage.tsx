@@ -131,11 +131,27 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     }
     setBusy(true); setMessage('');
     try {
+      let uploadFile = file;
+      try {
+        const bitmap = await createImageBitmap(file);
+        const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+        const context = canvas.getContext('2d');
+        if (context) {
+          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+          const compressed = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.78));
+          if (compressed && compressed.size < file.size) uploadFile = new File([compressed], file.name.replace(/\.[^.]+$/, '.webp'), { type: 'image/webp' });
+        }
+        bitmap.close();
+      } catch { /* Keep the original image if browser compression is unavailable. */ }
+      if (uploadFile.size > 600 * 1024) throw new Error('This account has no image storage bucket yet. Choose a smaller image (under 600 KB).');
       const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(file);
+        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(uploadFile);
       });
       const result = await call('/api/admin/websites/' + encodeURIComponent(current.id) + '/assets', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file_name: file.name, content_type: file.type, data_url: dataUrl })
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file_name: uploadFile.name, content_type: uploadFile.type, data_url: dataUrl })
       });
       update('hero_asset_id', result.asset.id);
       setAssetUrl(result.asset.url);
@@ -177,7 +193,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
         {([
           ['business_name','Business name'],['tagline','Main headline'],['intro','Short introduction'],['about','About the business'],['phone','Phone'],['email','Public email'],['address','Address']
         ] as [keyof Content,string][]).map(([key,label]) => <label key={key} className="block text-sm font-medium">{label}{['intro','about'].includes(key) ? <textarea rows={key==='about'?5:3} className="mt-1 w-full rounded-lg border p-3 bg-transparent" value={String(content[key] || '')} onChange={e=>update(key,e.target.value)}/> : <input className="mt-1 w-full rounded-lg border p-3 bg-transparent" value={String(content[key] || '')} onChange={e=>update(key,e.target.value)}/>}</label>)}
-        <div className="flex items-center gap-3"><label className="text-sm font-medium">Brand colour</label><input type="color" value={content.primary_color} onChange={e=>update('primary_color',e.target.value)} className="h-9 w-14"/></div>
+        {isAdmin && <div className="flex items-center gap-3"><label className="text-sm font-medium">Brand colour</label><input type="color" value={content.primary_color} onChange={e=>update('primary_color',e.target.value)} className="h-9 w-14"/></div>}
         <div className="flex items-center justify-between"><h2 className="font-semibold">Services and fees</h2><button onClick={()=>update('services',[...content.services,{name:'',description:'',price:''}])} className="inline-flex items-center gap-1 text-sm text-indigo-600"><Plus size={15}/> Add service</button></div>
         {content.services.map((service,index)=><div key={index} className="rounded-xl border p-3 space-y-2"><div className="flex gap-2"><input aria-label="Service name" placeholder="Service name" className="min-w-0 flex-1 rounded-lg border p-2 bg-transparent" value={service.name} onChange={e=>update('services',content.services.map((s,i)=>i===index?{...s,name:e.target.value}:s))}/><button aria-label="Remove service" onClick={()=>update('services',content.services.filter((_,i)=>i!==index))} className="p-2 text-red-500"><Trash2 size={16}/></button></div><input placeholder="Price / fee" className="w-full rounded-lg border p-2 bg-transparent" value={service.price} onChange={e=>update('services',content.services.map((s,i)=>i===index?{...s,price:e.target.value}:s))}/><textarea placeholder="Service description" className="w-full rounded-lg border p-2 bg-transparent" rows={2} value={service.description} onChange={e=>update('services',content.services.map((s,i)=>i===index?{...s,description:e.target.value}:s))}/></div>)}
         <button disabled={busy} onClick={()=>void save()} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"><Save size={16}/> Save website</button>
