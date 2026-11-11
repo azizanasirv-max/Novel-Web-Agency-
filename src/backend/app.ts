@@ -1137,6 +1137,47 @@ async function verifyWhopWebhook(rawBody: string, c: any): Promise<{id:string;ti
 }
 
 const WHOP_PLAN_PRICES: Record<string,number> = { setup:49999, essential:9999, growth:14999 };
+
+/**
+ * Keep Whop's first charge aligned with the public plan price.
+ * On renewal plans, Whop adds initial_price to the first renewal_price.
+ * Our care plans are monthly with no separate setup fee, so initial_price
+ * must be zero and renewal_price must equal the advertised monthly amount.
+ */
+async function ensureWhopPlanPricing(apiKey:string, planId:string, planKey:string):Promise<{ok:boolean;reason?:string}> {
+  const expectedCents=WHOP_PLAN_PRICES[planKey];
+  const recurring=planKey!=='setup';
+  const desired={
+    plan_type:recurring?'renewal':'one_time',
+    currency:'usd',
+    initial_price:recurring?0:expectedCents/100,
+    renewal_price:recurring?expectedCents/100:0,
+    billing_period:recurring?30:null
+  };
+  const headers={Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json'};
+  const endpoint='https://api.whop.com/api/v1/plans/'+encodeURIComponent(planId);
+  const read=await fetch(endpoint,{method:'GET',headers});
+  const current:any=await read.json().catch(()=>({}));
+  if(!read.ok || current.id!==planId) return {ok:false,reason:'plan_read_failed'};
+  if(current.company?.id && current.company.id!=='biz_dNJUcgXngi3Nuv') return {ok:false,reason:'plan_company_mismatch'};
+  const matches=String(current.currency||'').toLowerCase()==='usd'
+    && current.plan_type===desired.plan_type
+    && Number(current.initial_price)===desired.initial_price
+    && Number(current.renewal_price)===desired.renewal_price
+    && (recurring ? Number(current.billing_period)===30 : current.billing_period==null);
+  if(matches) return {ok:true};
+  const update=await fetch(endpoint,{method:'PATCH',headers,body:JSON.stringify(desired)});
+  const updated:any=await update.json().catch(()=>({}));
+  if(!update.ok || updated.id!==planId
+    || String(updated.currency||'').toLowerCase()!=='usd'
+    || updated.plan_type!==desired.plan_type
+    || Number(updated.initial_price)!==desired.initial_price
+    || Number(updated.renewal_price)!==desired.renewal_price
+    || (recurring ? Number(updated.billing_period)!==30 : updated.billing_period!=null)) {
+    return {ok:false,reason:'plan_update_failed'};
+  }
+  return {ok:true};
+}
 function whopMoney(value:any):number {
   if(typeof value==='number')return value;
   if(typeof value==='string')return Number(value);
@@ -1825,6 +1866,11 @@ app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
   if(!configured?.plan_id || !configured?.checkout_url)return c.json({error:'Configuration Required',message:'The Whop checkout plan has not been configured.'},503);
   const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
   if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is temporarily unavailable.'},503);
+  const pricingSync=await ensureWhopPlanPricing(apiKey,configured.plan_id,planKey);
+  if(!pricingSync.ok){
+    console.error('[WHOP_PLAN_PRICING_SYNC_FAILED]',{planKey,reason:pricingSync.reason});
+    return c.json({error:'Plan Pricing Verification Failed',message:'This plan is temporarily unavailable because its Whop price could not be verified. No checkout was opened and no payment was taken.'},503);
+  }
   const now=new Date();
   const expiresAt=new Date(now.getTime()+24*60*60*1000).toISOString();
   await db.execute("UPDATE whop_checkout_intents SET status='expired',updated_at=? WHERE client_id=? AND status='pending'",[now.toISOString(),client.id]);
