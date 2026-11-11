@@ -25,3 +25,13 @@ CREATE TABLE IF NOT EXISTS client_contracts (
 );
 CREATE INDEX IF NOT EXISTS idx_client_contracts_client ON client_contracts(client_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_client_contracts_signwell ON client_contracts(signwell_document_id);
+CREATE TABLE IF NOT EXISTS contract_template_versions (
+  id TEXT PRIMARY KEY,
+  template_id TEXT NOT NULL,
+  version INTEGER NOT NULL,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  updated_by TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE(template_id, version)
+);
