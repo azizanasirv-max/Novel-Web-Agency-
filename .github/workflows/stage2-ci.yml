@@ -62,6 +62,9 @@ jobs:
       - name: Build production assets for deployment
         run: bun run build
 
+      - name: Verify checkout diagnostics are included in the production bundle
+        run: grep -R -q 'Checkout diagnostics' dist/assets
+
       - name: Verify deployment and administrator secrets
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || (echo 'Missing CLOUDFLARE_API_TOKEN repository secret' && exit 1)
