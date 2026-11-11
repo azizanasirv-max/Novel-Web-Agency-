@@ -1821,15 +1821,32 @@ app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
   if(!client || client.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'Complete your business information before opening checkout.'},409);
-  const configured=await db.queryFirst<any>('SELECT plan_id FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
-  if(!configured?.plan_id || !configured?.checkout_url)return c.json({error:'Configuration Required',message:'The Whop checkout link for this plan has not been configured.'},503);
+  const configured=await db.queryFirst<any>('SELECT plan_id,checkout_url FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
+  if(!configured?.plan_id || !configured?.checkout_url)return c.json({error:'Configuration Required',message:'The Whop checkout plan has not been configured.'},503);
+  const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
+  if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is temporarily unavailable.'},503);
   const now=new Date();
   const expiresAt=new Date(now.getTime()+24*60*60*1000).toISOString();
   await db.execute("UPDATE whop_checkout_intents SET status='expired',updated_at=? WHERE client_id=? AND status='pending'",[now.toISOString(),client.id]);
   const id='whop-intent-'+crypto.randomUUID();
   await db.execute('INSERT INTO whop_checkout_intents (id,client_id,plan_key,plan_id,amount_cents,status,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
     [id,client.id,planKey,configured.plan_id,WHOP_PLAN_PRICES[planKey],'pending',expiresAt,now.toISOString(),now.toISOString()]);
-  return c.json({success:true,intent_id:id,plan_id:configured.plan_id,checkout_url:configured.checkout_url,expires_at:expiresAt,customer:{name:client.name,email:client.contact_email}});
+  const redirectUrl=new URL('/welcome?payment_return=1',c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').toString();
+  const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json'},
+    body:JSON.stringify({plan_id:configured.plan_id,redirect_url:redirectUrl,metadata:{nexus_intent_id:id,nexus_client_id:client.id}})
+  });
+  const checkout:any=await checkoutResponse.json().catch(()=>({}));
+  const purchaseUrl=String(checkout.purchase_url||'');
+  let parsedPurchaseUrl:URL|null=null;
+  try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
+  if(!checkoutResponse.ok || !parsedPurchaseUrl || parsedPurchaseUrl.protocol!=='https:' || !['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase()) || !parsedPurchaseUrl.pathname.startsWith('/checkout/')){
+    await db.execute("UPDATE whop_checkout_intents SET status='failed',updated_at=? WHERE id=? AND status='pending'",[new Date().toISOString(),id]);
+    console.error('[WHOP_CHECKOUT_CONFIGURATION_FAILED]',{status:checkoutResponse.status,planKey});
+    return c.json({error:'Checkout Unavailable',message:'Whop could not prepare the secure checkout page. Please try again.'},502);
+  }
+  return c.json({success:true,intent_id:id,plan_id:configured.plan_id,checkout_url:purchaseUrl,redirect_url:redirectUrl,expires_at:expiresAt,customer:{name:client.name,email:client.contact_email}});
 });
 
 app.get('/api/portal/onboarding/payment-status', requireAuth, async (c) => {
