@@ -125,7 +125,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(payload.user.role).toBe('admin');
       expect(payload.token).toBeUndefined();
       expect(response.headers.get('set-cookie')).toContain('HttpOnly');
-      expect(response.headers.get('set-cookie')).toContain('nexus_session=');
+      expect(response.headers.get('set-cookie')).toContain('nexus_admin_session=');
       const rejected = await app.request('/api/auth/admin-login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: 'admin@nexusweb.agency', password: 'incorrect-password' })
@@ -133,11 +133,25 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(rejected.status).toBe(401);
     });
 
+    it('keeps administrator and client sessions isolated in the same browser', async () => {
+      const admin = await signInAdmin(); const client = await signInClient('sarah@acme.com');
+      const adminCookie = admin.headers.get('set-cookie')!.split(';')[0];
+      const clientCookie = client.headers.get('set-cookie')!.split(';')[0];
+      expect(adminCookie).toContain('nexus_admin_session='); expect(clientCookie).toContain('nexus_client_session=');
+      const both = adminCookie + '; ' + clientCookie;
+      const adminView = await app.request('/api/auth/session?scope=admin', { headers: { Cookie: both } });
+      const clientView = await app.request('/api/auth/session?scope=client', { headers: { Cookie: both } });
+      expect((await adminView.json() as any).user.role).toBe('admin');
+      expect((await clientView.json() as any).user.role).toBe('client');
+      expect((await app.request('/api/portal/my-client', { headers: { Cookie: both } })).status).toBe(200);
+      expect((await app.request('/api/admin/clients', { headers: { Cookie: both } })).status).toBe(200);
+    });
+
     it('redeems a client invitation exactly once without sending email', async () => {
       const invite = await signInClient('sarah@acme.com');
       expect(invite.status).toBe(200);
       const cookie = invite.headers.get('set-cookie')!.split(';')[0];
-      const session = await app.request('/api/auth/session', { headers: { Cookie: cookie } });
+      const session = await app.request('/api/auth/session?scope=admin', { headers: { Cookie: cookie } });
       expect(session.status).toBe(200);
       const reuse = await app.request('/api/auth/verify-invitation', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -484,7 +498,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(verifyRes.status).toBe(200);
       const setCookieHeader = verifyRes.headers.get('set-cookie');
       expect(setCookieHeader).toBeDefined();
-      expect(setCookieHeader).toContain('nexus_session=');
+      expect(setCookieHeader).toContain('nexus_admin_session=');
       expect(setCookieHeader).toContain('HttpOnly');
       expect(setCookieHeader).toContain('Secure');
       expect(setCookieHeader).toContain('SameSite=Lax');
@@ -640,7 +654,7 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(verifyJson.token).toBeUndefined();
 
       const cookie = verify.headers.get('set-cookie')!.split(';')[0];
-      const rawSessionToken = cookie.slice('nexus_session='.length);
+      const rawSessionToken = cookie.slice('nexus_admin_session='.length);
       const stored = getLocalSqliteDb().prepare('SELECT token FROM sessions WHERE user_id = ? ORDER BY created_at DESC LIMIT 1').get('user-admin-1') as any;
       expect(stored.token).toBe(hashToken(rawSessionToken));
       expect(stored.token).not.toBe(rawSessionToken);
