@@ -1,7 +1,7 @@
 import { Context, Next } from 'hono';
-import { getCookie } from 'hono/cookie';
+import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { getDb } from '../db';
-import { validateSession, SESSION_COOKIE_NAME, logAuditEvent } from '../auth';
+import { validateSession, SESSION_COOKIE_NAME, ADMIN_SESSION_COOKIE_NAME, CLIENT_SESSION_COOKIE_NAME, logAuditEvent } from '../auth';
 import { User, Session } from '../../shared/types';
 
 export interface Env {
@@ -37,25 +37,45 @@ export async function sessionMiddleware(c: Context<Env>, next: Next) {
   const d1 = c.env?.DB;
   const db = getDb(d1);
 
-  // 1. Try Cookie
-  let token = getCookie(c, SESSION_COOKIE_NAME);
+  // Select the identity required by this route. Admin and client sessions
+  // live in independent HttpOnly cookies and can coexist in one browser.
+  const path = c.req.path;
+  const requestedScope = new URL(c.req.url).searchParams.get('scope');
+  const scope: 'admin' | 'client' | null =
+    path.startsWith('/api/admin/') || path === '/api/admin' ? 'admin' :
+    path.startsWith('/api/portal/') || path === '/api/portal' ? 'client' :
+    path.startsWith('/api/contracts/') || path === '/api/contracts' ? (requestedScope === 'client' ? 'client' : 'admin') :
+    path === '/api/auth/session' || path === '/api/auth/logout' ? (requestedScope === 'client' ? 'client' : requestedScope === 'admin' ? 'admin' : null) :
+    null;
 
-  // 2. Fallback to Authorization Header
-  if (!token) {
+  const cookieName = scope === 'admin' ? ADMIN_SESSION_COOKIE_NAME : scope === 'client' ? CLIENT_SESSION_COOKIE_NAME : null;
+  let token = cookieName ? getCookie(c, cookieName) : undefined;
+  if (!token && !cookieName) {
     const authHeader = c.req.header('Authorization');
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
+    if (authHeader?.startsWith('Bearer ')) token = authHeader.substring(7).trim();
+  }
+
+  // Migrate the former shared cookie only when its stored role matches this route.
+  if (!token && cookieName) {
+    const legacyToken = getCookie(c, SESSION_COOKIE_NAME);
+    if (legacyToken) {
+      const legacy = await validateSession(db, legacyToken);
+      if (legacy && legacy.user.role === scope) {
+        token = legacyToken;
+        const secure = new URL(c.req.url).protocol === 'https:';
+        setCookie(c, cookieName, token, { httpOnly: true, secure, sameSite: 'Lax', path: '/', maxAge: 30 * 24 * 60 * 60 });
+        deleteCookie(c, SESSION_COOKIE_NAME, { path: '/', secure });
+      }
     }
   }
 
   if (token) {
     const authCtx = await validateSession(db, token);
-    if (authCtx) {
+    if (authCtx && (!scope || authCtx.user.role === scope)) {
       c.set('user', authCtx.user);
       c.set('session', authCtx.session);
     }
   }
-
   await next();
 }
 
