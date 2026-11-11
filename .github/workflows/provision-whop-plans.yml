@@ -47,7 +47,7 @@ jobs:
           const companyId=process.env.WHOP_COMPANY_ID;
           const baseUrl='https://novel-web-agency.aziza-naser-et.workers.dev/api/webhooks/whop';
           async function request(path,method='GET',payload,idempotencyKey) {
-            const headers={Authorization:'Bearer '+key,'Api-Version-Date':'2026-10-28','Content-Type':'application/json'};
+            const headers={Authorization:'Bearer '+key,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json'};
             if(idempotencyKey)headers['Idempotency-Key']=idempotencyKey;
             const response=await fetch(api+path,{method,headers,...(payload?{body:JSON.stringify(payload)}:{})});
             const raw=await response.text(); let data={}; try{data=raw?JSON.parse(raw):{};}catch{data={message:raw.slice(0,400)};}
@@ -55,7 +55,7 @@ jobs:
             return data;
           }
           const rows=x=>Array.isArray(x)?x:(Array.isArray(x?.data)?x.data:[]);
-          const productsData=await request('/products?company_id='+encodeURIComponent(companyId)+'&first=100');
+          const productsData=await request('/products?account_id='+encodeURIComponent(companyId)+'&first=100');
           let product=rows(productsData).find(p=>p.title==='Website Design & Care');
           if(!product){
             product=await request('/products','POST',{account_id:companyId,title:'Website Design & Care',description:'Professional website design, development, launch, and ongoing website care by Novel Web Agency.',headline:'A professional website, supported as your business grows.'},'nexus-website-design-care-product-v1');
@@ -72,7 +72,7 @@ jobs:
           const planResults={};
           for(const spec of plansSpec){
             let plan=existingPlans.find(p=>p.product?.id===product.id && p.title===spec.title);
-            const payload={account_id:companyId,company_id:companyId,product_id:product.id,title:spec.title,description:spec.description,plan_type:spec.plan_type,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,release_method:'buy_now',visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})};
+            const payload={account_id:companyId,product_id:product.id,title:spec.title,description:spec.description,plan_type:spec.plan_type,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,release_method:'buy_now',visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})};
             console.log('Provisioning Whop plan',spec.key,JSON.stringify(payload));
           if(!plan) plan=await request('/plans','POST',payload,'nexus-website-plan-'+spec.key+(spec.key==='setup'?'-v2':'-v1'));
             else {
@@ -90,7 +90,7 @@ jobs:
           let hook=hooks.find(h=>h.url===baseUrl&&h.enabled!==false);
           if(!hook || !hook.webhook_secret){
             const previousHook=hook;
-            hook=await request('/webhooks','POST',{url:baseUrl,api_version:'v1',api_version_date:'2026-10-28',enabled:true,events:requiredEvents,resource_id:companyId,child_resource_events:false},'nexus-novel-web-agency-webhook-v1');
+            hook=await request('/webhooks','POST',{url:baseUrl,api_version:'v1',api_version_date:'2026-08-05-1',enabled:true,events:requiredEvents,resource_id:companyId,child_resource_events:false},'nexus-novel-web-agency-webhook-v1');
             if(previousHook && previousHook.id!==hook.id) await request('/webhooks/'+encodeURIComponent(previousHook.id),'PATCH',{enabled:false});
           } else if(!requiredEvents.every(event=>Array.isArray(hook.events)&&hook.events.includes(event))) {
             const updatedHook=await request('/webhooks/'+encodeURIComponent(hook.id),'PATCH',{enabled:true,events:requiredEvents});
