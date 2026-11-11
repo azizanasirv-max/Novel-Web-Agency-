@@ -702,11 +702,12 @@ describe('Verified client onboarding payment gates', () => {
     expect(response.status).toBe(401);
   });
   it('accepts a correctly signed Whop webhook envelope', async () => {
-    const secret='ws_test_webhook_secret';
+    const rawSecret='nexus-whop-test-secret-32-bytes-long';
+    const secret='whsec_'+Buffer.from(rawSecret).toString('base64');
     const body=JSON.stringify({type:'payment.failed',data:{id:'pay_test_failed'}});
     const id='msg_test_valid_signature';
     const timestamp=String(Math.floor(Date.now()/1000));
-    const signature=createHmac('sha256',secret).update(id+'.'+timestamp+'.'+body).digest('base64');
+    const signature=createHmac('sha256',rawSecret).update(id+'.'+timestamp+'.'+body).digest('base64');
     const previous=process.env.WHOP_WEBHOOK_SECRET;
     process.env.WHOP_WEBHOOK_SECRET=secret;
     try {
@@ -723,14 +724,11 @@ describe('Verified client onboarding payment gates', () => {
     }
   });
 
-  it('does not allow onboarding to continue without a completed contract and verified payment', async () => {
+  it('does not allow onboarding to continue without a verified payment, without requiring a contract', async () => {
     const login = await signInClient('sarah@acme.com');
     const cookie = login.headers.get('set-cookie')!.split(';')[0];
     const db = getLocalSqliteDb();
-    const now = new Date().toISOString();
     db.prepare("UPDATE clients SET onboarding_stage='payment',payment_stage='awaiting_gateway' WHERE id=?").run('client-acme-101');
-    db.prepare('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run('contract-test-payment-gate','client-acme-101',1,'Test Agreement','Test agreement body','completed','user-admin-1',now,now);
 
     const unpaid = await app.request('/api/portal/onboarding/payment-continue', { method: 'POST', headers: { Cookie: cookie } });
     expect(unpaid.status).toBe(409);
@@ -745,10 +743,7 @@ describe('Verified client onboarding payment gates', () => {
     const login = await signInClient('sarah@acme.com');
     const cookie = login.headers.get('set-cookie')!.split(';')[0];
     const db = getLocalSqliteDb();
-    const now = new Date().toISOString();
     db.prepare("UPDATE clients SET onboarding_stage='payment',payment_stage='awaiting_gateway' WHERE id=?").run('client-acme-101');
-    db.prepare('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
-      .run('contract-test-plan-gate','client-acme-101',1,'Test Agreement','Test agreement body','completed','user-admin-1',now,now);
 
     const response = await app.request('/api/portal/onboarding/checkout-intent', {
       method: 'POST',
