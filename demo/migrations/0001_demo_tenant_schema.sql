@@ -8,4 +8,4 @@ CREATE TABLE IF NOT EXISTS website_assets (id TEXT PRIMARY KEY, client_id TEXT N
 CREATE TABLE IF NOT EXISTS client_enquiries (id INTEGER PRIMARY KEY AUTOINCREMENT, client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE, name TEXT NOT NULL, phone TEXT NOT NULL, email TEXT, service TEXT NOT NULL, preferred_date TEXT, message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'new', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE INDEX IF NOT EXISTS idx_demo_users_client ON users(client_id);
 CREATE INDEX IF NOT EXISTS idx_demo_enquiries_client ON client_enquiries(client_id,created_at);
-INSERT OR IGNORE INTO users(id,email,password_hash,password_salt,role,client_id) VALUES('demo-admin','aziza.naser.et@gmail.com','4cd9d8a0b4089e1ae2b156d9a2c242717899a9726c9ed11943bcb1cb7b9e8582','816a7df9527f8d78c3a9896bd704e713','admin',NULL);
+INSERT OR IGNORE INTO users(id,email,password_hash,password_salt,role,client_id) VALUES('demo-admin','aziza.nasir.v@gmail.com','4cd9d8a0b4089e1ae2b156d9a2c242717899a9726c9ed11943bcb1cb7b9e8582','816a7df9527f8d78c3a9896bd704e713','admin',NULL);
