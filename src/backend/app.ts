@@ -2069,8 +2069,8 @@ app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
   const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id = ? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
   if(!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'Both parties must sign the agreement before continuing.'},409);
   const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET onboarding_stage='payment',payment_stage='awaiting_gateway',updated_at=? WHERE id=?",[now,user.client_id]);
-  return c.json({success:true,next_stage:'payment',payment_status:'awaiting_gateway'});
+  await db.execute("UPDATE clients SET onboarding_stage='onboarding',payment_stage='awaiting_gateway',updated_at=? WHERE id=?",[now,user.client_id]);
+  return c.json({success:true,next_stage:'onboarding',payment_status:'awaiting_gateway'});
 });
 
 app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
