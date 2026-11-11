@@ -1478,7 +1478,7 @@ app.post('/api/admin/websites/:id/assets', requireAdmin, async (c) => {
   const id = 'asset-' + crypto.randomUUID(); const fileName = boundedText(body.file_name,160) || 'website-image';
   const storage = c.env?.STORAGE; let objectKey: string | null = null; let dataBase64: string | null = null;
   if (storage && typeof storage.put === 'function') {
-    objectKey = \`\${website.client_id}/\${website.id}/\${id}\`;
+    objectKey = \`${website.client_id}/${website.id}/${id}\`;
     await storage.put(objectKey, bytes, { httpMetadata: { contentType: match[1] } });
   } else {
     if (bytes.byteLength > 600 * 1024) return c.json({ error: 'Storage Not Configured', message: 'Connect the R2 STORAGE binding to upload images larger than 600 KB.' }, 413);
@@ -1487,7 +1487,7 @@ app.post('/api/admin/websites/:id/assets', requireAdmin, async (c) => {
   const now = new Date().toISOString();
   await db.execute('INSERT INTO website_assets (id, website_id, client_id, file_name, content_type, byte_size, object_key, data_base64, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id,website.id,website.client_id,fileName,match[1],bytes.byteLength,objectKey,dataBase64,now]);
   await logAuditEvent(db,c.get('user').id,website.client_id,'WEBSITE_ASSET_UPLOADED','WEBSITE_ASSET',id,{content_type:match[1],byte_size:bytes.byteLength},c.req.header('cf-connecting-ip')||null);
-  return c.json({ success:true, asset:{ id,file_name:fileName,content_type:match[1],byte_size:bytes.byteLength,url:\`/media/\${id}\` } },201);
+  return c.json({ success:true, asset:{ id,file_name:fileName,content_type:match[1],byte_size:bytes.byteLength,url:\`/media/${id}\` } },201);
 });
 
 app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
@@ -1499,8 +1499,8 @@ app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
     await db.execute('UPDATE domains SET status=?,dns_instructions_json=?,updated_at=? WHERE id=?',['dns_verification',JSON.stringify(instructions),new Date().toISOString(),domain.id]);
     return c.json({error:'Configuration Required',instructions},409);
   }
-  const response=await fetch(\`https://api.cloudflare.com/client/v4/zones/\${encodeURIComponent(zoneId)}/custom_hostnames\`,{
-    method:'POST',headers:{Authorization:\`Bearer \${token}\`,'Content-Type':'application/json'},
+  const response=await fetch(\`https://api.cloudflare.com/client/v4/zones/${encodeURIComponent(zoneId)}/custom_hostnames\`,{
+    method:'POST',headers:{Authorization:\`Bearer ${token}\`,'Content-Type':'application/json'},
     body:JSON.stringify({hostname:domain.domain_name,custom_origin_server:origin,ssl:{method:'http',type:'dv',settings:{min_tls_version:'1.2'}},custom_metadata:{website_id:domain.website_id,client_id:domain.client_id}})
   });
   const result:any=await response.json().catch(()=>({}));
