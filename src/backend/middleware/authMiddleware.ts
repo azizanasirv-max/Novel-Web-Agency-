@@ -14,6 +14,8 @@ export interface Env {
     ADMIN_EMAIL?: string;
     SIGNWELL_API_KEY?: string;
     SIGNWELL_WEBHOOK_SECRET?: string;
+    RESEND_API_KEY?: string;
+    RESEND_FROM_EMAIL?: string;
     RATE_LIMIT_SECRET?: string;
     CF_API_TOKEN?: string;
     CF_SAAS_ZONE_ID?: string;
