@@ -74,11 +74,12 @@ jobs:
             let plan=existingPlans.find(p=>p.product?.id===product.id && p.title===spec.title);
             const payload={account_id:companyId,company_id:companyId,product_id:product.id,title:spec.title,description:spec.description,plan_type:spec.plan_type,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,release_method:'buy_now',visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})};
             console.log('Provisioning Whop plan',spec.key,JSON.stringify(payload));
-          if(!plan) plan=await request('/plans','POST',payload,'nexus-website-plan-'+spec.key+'-v1');
+          if(!plan) plan=await request('/plans','POST',payload,'nexus-website-plan-'+spec.key+(spec.key==='setup'?'-v2':'-v1'));
             else {
               const mismatch=plan.plan_type!==spec.plan_type||Number(plan.initial_price)!==spec.initial_price||Number(plan.renewal_price)!==spec.renewal_price||(spec.billing_period?Number(plan.billing_period)!==spec.billing_period:plan.billing_period!==null)||String(plan.currency).toLowerCase()!=='usd';
               if(mismatch) { const patch={title:spec.title,description:spec.description,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})}; plan=await request('/plans/'+encodeURIComponent(plan.id),'PATCH',patch); }
             }
+            console.log('Whop plan ready',spec.key,JSON.stringify({id:plan.id,plan_type:plan.plan_type,billing_period:plan.billing_period,initial_price:plan.initial_price,renewal_price:plan.renewal_price,currency:plan.currency}));
             if(!plan.id?.startsWith('plan_')||!plan.purchase_url)throw new Error('Whop did not return a complete plan for '+spec.title+'.');
             planResults[spec.key]=plan;
           }
