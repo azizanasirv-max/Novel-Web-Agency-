@@ -1155,7 +1155,6 @@ app.post('/api/webhooks/whop', async (c) => {
   );
   if(!intent) return c.json({received:true,ignored:true,reason:'No active client checkout intent matched this payment.'});
   const now=new Date().toISOString();
-  await db.execute('INSERT INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
   const paymentType=configuredPlan.plan_key==='setup'?'setup':'maintenance_subscription';
   await db.execute(
     'INSERT OR IGNORE INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
@@ -1163,6 +1162,7 @@ app.post('/api/webhooks/whop', async (c) => {
   );
   await db.execute("UPDATE whop_checkout_intents SET status='paid',updated_at=? WHERE id=? AND status='pending'",[now,intent.id]);
   await db.execute("UPDATE clients SET onboarding_stage='onboarding',payment_stage='paid',updated_at=? WHERE id=? AND onboarding_stage='payment'",[now,intent.client_id]);
+  await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
   await logAuditEvent(db,null,intent.client_id,'WHOP_PAYMENT_VERIFIED','PAYMENT',paymentId,{plan_key:configuredPlan.plan_key,amount_cents:paidAmount,webhook_id:verified.id},null);
   return c.json({received:true,processed:true});
 });
