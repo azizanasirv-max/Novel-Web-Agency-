@@ -1139,6 +1139,7 @@ app.post('/api/webhooks/whop', async (c) => {
     [planId,email,new Date().toISOString()]
   );
   if(!intent) return c.json({received:true,ignored:true,reason:'No active client checkout intent matched this payment.'});
+   if(intent.plan_key!==configuredPlan.plan_key || Number(intent.amount_cents)!==paidAmount) return c.json({error:'Checkout intent mismatch'},409);
   const now=new Date().toISOString();
   const paymentType=configuredPlan.plan_key==='setup'?'setup':'maintenance_subscription';
   await db.execute(
