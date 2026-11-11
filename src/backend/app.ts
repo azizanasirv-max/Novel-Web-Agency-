@@ -1406,7 +1406,7 @@ app.post('/api/portal/websites/:id/approve', requireAuth, async (c) => {
     return c.json({ error: 'Conflict', message: 'This website is not currently waiting for your approval.' }, 409);
   }
   const now = new Date().toISOString();
-  await db.execute("UPDATE websites SET approval_status = 'approved', approved_at = ?, updated_at = ? WHERE id = ?", [now, now, website.id]);
+  await db.execute("UPDATE websites SET approval_status = 'approved', status = 'active', approved_at = ?, updated_at = ? WHERE id = ?", [now, now, website.id]);
   await logAuditEvent(db, user.id, user.client_id, 'WEBSITE_PREVIEW_APPROVED', 'WEBSITE', website.id, null, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]) });
 });
@@ -2096,7 +2096,7 @@ app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
   const contract=await db.queryFirst<any>("SELECT * FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  if(!client||!contract||contract.status!=='completed')return c.json({error:'Conflict',message:'A completed agreement is required.'},409);
+  if(!client||!contract||contract.status!=='completed'||client.onboarding_stage!=='onboarding')return c.json({error:'Conflict',message:'Complete the signed agreement and payment continuation step before finishing onboarding.'},409);
   const body=await c.req.json().catch(()=>({}));
   let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
   profile.logo_url=boundedText(body.logo_url,1000);
