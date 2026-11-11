@@ -230,14 +230,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       setClientName('');
       setClientCompany('');
       setClientEmail('');
-      const inviteRes = await fetch(`/api/admin/clients/${data.client.id}/invite`, { method: 'POST' });
-      const inviteData = await inviteRes.json().catch(() => ({}));
-      if (inviteRes.ok) {
-        setClientActionMessage(`Client account created and onboarding invitation emailed to ${clientEmail}.`);
-      } else {
-        if (inviteData.login_url) setInvitation({ name: data.client.name, email: data.client.contact_email, url: inviteData.login_url, expiresAt: inviteData.expires_at || '' });
-        setClientActionMessage(`Client account created, but automatic email failed: ${inviteData.message || 'Email configuration is required.'}`);
-      }
+      setClientActionMessage(`Client account created for ${clientEmail}. Create a manual login link from the client list when you are ready to send it.`);
       await fetchAllData();
     } catch (err: any) {
       setClientActionMessage(err.message || 'Client creation failed.');
@@ -250,13 +243,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     setClientActionMessage(null);
     setInvitationCopied(false);
     try {
-      const res = await fetch(`/api/admin/clients/${client.id}/invite`, { method: 'POST' });
+      const res = await fetch(`/api/admin/clients/${client.id}/manual-login-link`, { method: 'POST' });
       const data = await res.json();
       if (!res.ok) {
         if (data.login_url) setInvitation({ name: client.name, email: client.contact_email, url: data.login_url, expiresAt: data.expires_at || '' });
         throw new Error(data.message || 'Invitation email could not be sent.');
       }
-      setClientActionMessage(`Invitation email sent to ${client.contact_email}.`);
+      setClientActionMessage(`Manual login link created for ${client.contact_email}. Copy it from the link dialog and send it yourself.`);
       await fetchAllData();
     } catch (err: any) {
       setClientActionMessage(err.message || 'Login link could not be created.');
@@ -674,7 +667,7 @@ Novel Web Agency`;
                       </select>
                     </td>
                     <td className="py-3 px-3 text-[11px] font-semibold"><span className={c.onboarding_stage === 'existing' || c.onboarding_stage === 'complete' ? 'text-emerald-700' : 'text-amber-700'}>{({invited:'Invitation sent',portfolio:'Portfolio',business_info:'Business information',contract:'Contract signing',payment:'Payment step',onboarding:'Onboarding',complete:'Onboarded',existing:'Existing client'} as Record<string,string>)[c.onboarding_stage || 'existing'] || 'Existing client'}</span></td>
-                    <td className="py-3 px-3">{c.onboarding_stage === 'existing' || c.onboarding_stage === 'complete' ? <span className="text-xs text-slate-500">Existing client</span> : <button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">{c.invitation_sent_at ? 'Resend invitation email' : 'Send invitation email'}</button>}</td>
+                    <td className="py-3 px-3"><button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create manual login link</button></td>
                   </tr>
                 ))}
               </tbody>
