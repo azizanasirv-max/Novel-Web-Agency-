@@ -1811,7 +1811,13 @@ app.post('/api/contracts', requireAdmin, async (c) => {
   }
   const id='contract-'+crypto.randomUUID(); const now=new Date().toISOString();
   const title=template.title+' — '+(client.company||client.name);
-  const html=contractHtml(title,template.body);
+  const issuedBody=template.body
+    .replaceAll('[CLIENT FULL NAME]',client.name)
+    .replaceAll('[CLIENT BUSINESS NAME]',client.company||client.name)
+    .replaceAll('[CLIENT EMAIL]',client.contact_email)
+    .replaceAll('[AGENCY EMAIL]',adminEmail)
+    .replaceAll('[DATE]',new Date().toISOString().slice(0,10));
+  const html=contractHtml(title,issuedBody);
   const base64=btoa(unescape(encodeURIComponent(html)));
   const response=await fetch('https://www.signwell.com/api/v1/documents', {
     method:'POST',
@@ -1843,7 +1849,7 @@ app.post('/api/contracts', requireAdmin, async (c) => {
   const agency=recipients.find((r:any)=>String(r.id)==='1')||recipients[0];
   const customer=recipients.find((r:any)=>String(r.id)==='2')||recipients[1];
   await db.execute('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,signwell_document_id,agency_signing_url,client_signing_url,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
-    [id,client.id,template.version,title,template.body,'sent',result.id,agency?.signing_url||agency?.embedded_signing_url||null,customer?.signing_url||customer?.embedded_signing_url||null,c.get('user').id,now,now]);
+    [id,client.id,template.version,title,issuedBody,'sent',result.id,agency?.signing_url||agency?.embedded_signing_url||null,customer?.signing_url||customer?.embedded_signing_url||null,c.get('user').id,now,now]);
   await logAuditEvent(db,c.get('user').id,client.id,'CONTRACT_SENT','CONTRACT',id,{signwell_document_id:result.id,template_version:template.version},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,contract_id:id,signwell_document_id:result.id,status:'sent',agency_signing_url:agency?.signing_url||agency?.embedded_signing_url||null},201);
 });
