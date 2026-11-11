@@ -49,3 +49,13 @@ jobs:
           done
           echo "::error::Worker health check failed after deployment."
           exit 1
+      - name: Smoke test public site and protected API
+        run: |
+          BASE="https://nexus-static-d1-test.aziza-naser-et.workers.dev"
+          curl --fail --silent "$BASE/" | grep -q "Aster Home Services"
+          curl --fail --silent "$BASE/site/aster-demo" | grep -q "Aster Home Services"
+          curl --fail --silent "$BASE/login" | grep -q "NexusWeb sign in"
+          curl --fail --silent "$BASE/dashboard" | grep -q "NexusWeb workspace"
+          curl --fail --silent "$BASE/portal" | grep -q "NexusWeb workspace"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/clients")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/enquiries")" = "401"
