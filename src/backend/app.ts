@@ -1842,7 +1842,6 @@ app.post('/api/contracts', requireAdmin, async (c) => {
         {id:'2',placeholder_name:'Client',name:client.name,email:client.contact_email}
       ],
       draft:false,
-      text_tags:true,
       with_signature_page:true,
       embedded_signing:true,
       embedded_signing_notifications:true,
@@ -2046,7 +2045,7 @@ app.post('/api/portal/onboarding/contract', requireAuth, async (c) => {
   const response=await fetch('https://www.signwell.com/api/v1/documents',{
     method:'POST',headers:{'X-Api-Key':apiKey,'Content-Type':'application/json'},
     body:JSON.stringify({
-      test_mode:false,draft:false,text_tags:true,name:title,
+      test_mode:false,draft:false,name:title,
       subject:'Please review and sign your Novel Web Agency agreement',
       message:'Please review the service agreement and complete your electronic signature.',
       files:[{name:'service-agreement.html',file_base64:fileBase64}],
