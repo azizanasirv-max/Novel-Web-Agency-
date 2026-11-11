@@ -94,9 +94,18 @@ export default function App() {
         }
       } else {
         setUser(null);
+        const requestedPath=window.location.pathname;
+        if(['/admin','/admin-login','/website-editor'].includes(requestedPath)){
+          const target='/admin-login';window.history.replaceState({},'',target);setCurrentPath(target);
+        }else if(['/portal','/portal/legacy','/welcome','/contracts'].includes(requestedPath)){
+          const target='/client-login';window.history.replaceState({},'',target);setCurrentPath(target);
+        }
       }
     } catch (err) {
       setUser(null);
+      const requestedPath=window.location.pathname;
+      if(['/admin','/admin-login','/website-editor'].includes(requestedPath)){window.history.replaceState({},'','/admin-login');setCurrentPath('/admin-login');}
+      else if(['/portal','/portal/legacy','/welcome','/contracts'].includes(requestedPath)){window.history.replaceState({},'','/client-login');setCurrentPath('/client-login');}
     } finally {
       setLoadingSession(false);
     }
@@ -110,7 +119,7 @@ export default function App() {
       const tokenSuffix = params.get('token') ? window.location.search : window.location.hash;
       const tokenUrl = `/client-login${tokenSuffix}`;
       window.history.replaceState({}, '', tokenUrl);
-      setCurrentPath('/login');
+      setCurrentPath('/client-login');
     }
 
     checkSession();
@@ -168,7 +177,7 @@ export default function App() {
           <ClientDashboardPage navigate={navigate} user={user} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
           <PortalPage navigate={navigate} user={user} />
-          ) : currentPath === '/contracts' && (user?.role==='admin'||user?.role==='client') ? (
+           ) : currentPath === '/contracts' && user?.role==='admin' ? (
           <ContractsPage navigate={navigate} user={user} />
         ) : currentPath === '/website-editor' && user ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
