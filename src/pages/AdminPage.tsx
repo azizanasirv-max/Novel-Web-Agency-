@@ -226,10 +226,18 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to create client');
-      setClientActionMessage(`Client account created for ${clientEmail}. Generate a secure invitation from the client list when you are ready to send it.`);
+      setClientActionMessage(`Client account created for ${clientEmail}. Sending the onboarding invitation…`);
       setClientName('');
       setClientCompany('');
       setClientEmail('');
+      const inviteRes = await fetch(`/api/admin/clients/${data.client.id}/invite`, { method: 'POST' });
+      const inviteData = await inviteRes.json().catch(() => ({}));
+      if (inviteRes.ok) {
+        setClientActionMessage(`Client account created and onboarding invitation emailed to ${clientEmail}.`);
+      } else {
+        if (inviteData.login_url) setInvitation({ name: data.client.name, email: data.client.contact_email, url: inviteData.login_url, expiresAt: inviteData.expires_at || '' });
+        setClientActionMessage(`Client account created, but automatic email failed: ${inviteData.message || 'Email configuration is required.'}`);
+      }
       await fetchAllData();
     } catch (err: any) {
       setClientActionMessage(err.message || 'Client creation failed.');
