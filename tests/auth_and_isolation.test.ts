@@ -666,3 +666,49 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
 });
 
 
+
+describe('Verified client onboarding payment gates', () => {
+  it('rejects unsigned Whop webhook requests', async () => {
+    const response = await app.request('/api/webhooks/whop', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type: 'payment.succeeded', data: { id: 'pay_forged' } })
+    });
+    expect(response.status).toBe(401);
+  });
+
+  it('does not allow onboarding to continue without a completed contract and verified payment', async () => {
+    const login = await signInClient('sarah@acme.com');
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
+    const db = getLocalSqliteDb();
+    const now = new Date().toISOString();
+    db.prepare("UPDATE clients SET onboarding_stage='payment',payment_stage='awaiting_gateway' WHERE id=?").run('client-acme-101');
+    db.prepare('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run('contract-test-payment-gate','client-acme-101',1,'Test Agreement','Test agreement body','completed','user-admin-1',now,now);
+
+    const unpaid = await app.request('/api/portal/onboarding/payment-continue', { method: 'POST', headers: { Cookie: cookie } });
+    expect(unpaid.status).toBe(409);
+
+    db.prepare("UPDATE clients SET payment_stage='paid' WHERE id=?").run('client-acme-101');
+    const paid = await app.request('/api/portal/onboarding/payment-continue', { method: 'POST', headers: { Cookie: cookie } });
+    expect(paid.status).toBe(200);
+    expect((await paid.json() as any).payment_status).toBe('paid');
+  });
+
+  it('rejects unsupported prices and never accepts a browser-supplied amount', async () => {
+    const login = await signInClient('sarah@acme.com');
+    const cookie = login.headers.get('set-cookie')!.split(';')[0];
+    const db = getLocalSqliteDb();
+    const now = new Date().toISOString();
+    db.prepare("UPDATE clients SET onboarding_stage='payment',payment_stage='awaiting_gateway' WHERE id=?").run('client-acme-101');
+    db.prepare('INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)')
+      .run('contract-test-plan-gate','client-acme-101',1,'Test Agreement','Test agreement body','completed','user-admin-1',now,now);
+
+    const response = await app.request('/api/portal/onboarding/checkout-intent', {
+      method: 'POST',
+      headers: { Cookie: cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ plan_key: 'custom', amount: 1 })
+    });
+    expect(response.status).toBe(400);
+  });
+});
