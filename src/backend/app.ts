@@ -1887,7 +1887,7 @@ app.post('/api/contracts/:id/refresh', requireAuth, async (c) => {
 });
 
 app.get('/api/contracts/:id/pdf', requireAuth, async (c) => {
-  const row=await getContractForUser(getDb(c.env?.DB),c.req.param('id'),c.get('user'));
+  const row=await getContractForUser(getDb(c.env?.DB),c.req.param('id') || '',c.get('user'));
   if (!row) return c.json({error:'Not Found',message:'Contract not found.'},404);
   if (row.status!=='completed') return c.json({error:'Not Ready',message:'The signed PDF is available after all required signers complete the agreement.'},409);
   const apiKey=c.env?.SIGNWELL_API_KEY || (typeof process!=='undefined'?process.env?.SIGNWELL_API_KEY:undefined);
