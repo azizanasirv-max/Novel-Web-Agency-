@@ -1759,8 +1759,10 @@ app.get('/api/contracts/template', requireAdmin, async (c) => {
     await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',
       ['contract-master', 'Website Design, Development & Maintenance Agreement', DEFAULT_CONTRACT_BODY, 1, c.get('user').id, now]);
     template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?', ['contract-master']);
+    await db.execute('INSERT OR IGNORE INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)', ['contract-version-1','contract-master',1,template.title,template.body,c.get('user').id,now]);
   }
-  return c.json({template});
+  const versions=await db.query<any>('SELECT version,title,updated_by,created_at FROM contract_template_versions WHERE template_id = ? ORDER BY version DESC LIMIT 30',['contract-master']);
+  return c.json({template,versions});
 });
 
 app.put('/api/contracts/template', requireAdmin, async (c) => {
@@ -1774,6 +1776,7 @@ app.put('/api/contracts/template', requireAdmin, async (c) => {
   const id='contract-master';
   await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,body=excluded.body,version=excluded.version,updated_by=excluded.updated_by,updated_at=excluded.updated_at',
     [id,title,text,version,c.get('user').id,now]);
+  await db.execute('INSERT INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)', ['contract-version-'+version,id,version,title,text,c.get('user').id,now]);
   await logAuditEvent(db,c.get('user').id,null,'CONTRACT_TEMPLATE_UPDATED','CONTRACT_TEMPLATE',id,{version},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,template:{id,title,body:text,version,updated_at:now}});
 });
@@ -1804,6 +1807,7 @@ app.post('/api/contracts', requireAdmin, async (c) => {
     await db.execute('INSERT INTO contract_templates (id,title,body,version,updated_by,updated_at) VALUES (?,?,?,?,?,?)',
       ['contract-master','Website Design, Development & Maintenance Agreement',DEFAULT_CONTRACT_BODY,1,c.get('user').id,now]);
     template=await db.queryFirst<any>('SELECT * FROM contract_templates WHERE id = ?',['contract-master']);
+    await db.execute('INSERT OR IGNORE INTO contract_template_versions (id,template_id,version,title,body,updated_by,created_at) VALUES (?,?,?,?,?,?,?)',['contract-version-1','contract-master',1,template.title,template.body,c.get('user').id,now]);
   }
   const id='contract-'+crypto.randomUUID(); const now=new Date().toISOString();
   const title=template.title+' — '+(client.company||client.name);
@@ -1823,6 +1827,8 @@ app.post('/api/contracts', requireAdmin, async (c) => {
         {id:'2',placeholder_name:'Client',name:client.name,email:client.contact_email}
       ],
       with_signature_page:true,
+      embedded_signing:true,
+      embedded_signing_notifications:true,
       apply_signing_order:false,
       reminders:true,
       metadata:{nexus_contract_id:id,client_id:client.id,template_version:String(template.version)}
