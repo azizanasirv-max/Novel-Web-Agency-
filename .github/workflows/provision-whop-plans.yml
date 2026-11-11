@@ -42,6 +42,7 @@ jobs:
           test -n "$CLOUDFLARE_ACCOUNT_ID" || { echo "::error::CLOUDFLARE_ACCOUNT_ID GitHub Actions secret is missing."; exit 1; }
 
           node <<'NODE'
+          import fs from 'node:fs';
           const api='https://api.whop.com/api/v1';
           const key=process.env.WHOP_API_KEY;
           const companyId=process.env.WHOP_COMPANY_ID;
@@ -112,7 +113,7 @@ jobs:
             '- Webhook: '+hook.id+' (payment events enabled)',
             '- Product and plans are reused on subsequent runs; monthly plans use zero additional initial charge and the intended renewal price.'
           ].join('\n');
-          require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
+          fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
           console.log('::add-mask::'+hook.webhook_secret);
           const outputs={product_id:product.id,setup_plan_id:planResults.setup.id,essential_plan_id:planResults.essential.id,growth_plan_id:planResults.growth.id,webhook_id:hook.id,webhook_secret:hook.webhook_secret};
           for(const [k,v] of Object.entries(outputs))require('fs').appendFileSync(process.env.GITHUB_OUTPUT,k+'='+String(v).replace(/\n/g,'')+'\n');
