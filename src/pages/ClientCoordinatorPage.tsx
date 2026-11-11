@@ -27,7 +27,7 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
    const r=await fetch('/api/portal/onboarding/checkout-intent',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({plan_key:planKey}),signal:controller.signal});
    const d=await r.json().catch(()=>({}));
    if(!r.ok)throw new Error(d.message||'Checkout could not be prepared. Please retry.');
-   if(!d.intent_id||!d.checkout_url||!/^https:\/\/whop\.com\/checkout\/plan_[A-Za-z0-9]+\/?$/.test(d.checkout_url))throw new Error('The hosted checkout link is not configured correctly. Please contact the agency.');
+   if(!d.intent_id||!d.checkout_url||!/^https:\/\/whop\.com\/checkout\/(?:plan_|ch_)[A-Za-z0-9]+\/?$/.test(d.checkout_url))throw new Error('The hosted checkout link is not configured correctly. Please contact the agency.');
    window.location.assign(d.checkout_url);
   }catch(e:any){setError(e.name==='AbortError'?'Checkout setup timed out. Your account was not charged. Please retry.':e.message||'Could not prepare secure checkout.');setBusy(false);}
   finally{window.clearTimeout(timeout);}
