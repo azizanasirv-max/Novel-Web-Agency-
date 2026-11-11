@@ -95,17 +95,17 @@ export default function App() {
       } else {
         setUser(null);
         const requestedPath=window.location.pathname;
-        if(['/admin','/admin-login','/website-editor'].includes(requestedPath)){
+        if(['/admin','/admin-login','/website-editor','/contracts'].includes(requestedPath)){
           const target='/admin-login';window.history.replaceState({},'',target);setCurrentPath(target);
-        }else if(['/portal','/portal/legacy','/welcome','/contracts'].includes(requestedPath)){
+        }else if(['/portal','/portal/legacy','/welcome'].includes(requestedPath)){
           const target='/client-login';window.history.replaceState({},'',target);setCurrentPath(target);
         }
       }
     } catch (err) {
       setUser(null);
       const requestedPath=window.location.pathname;
-      if(['/admin','/admin-login','/website-editor'].includes(requestedPath)){window.history.replaceState({},'','/admin-login');setCurrentPath('/admin-login');}
-      else if(['/portal','/portal/legacy','/welcome','/contracts'].includes(requestedPath)){window.history.replaceState({},'','/client-login');setCurrentPath('/client-login');}
+      if(['/admin','/admin-login','/website-editor','/contracts'].includes(requestedPath)){window.history.replaceState({},'','/admin-login');setCurrentPath('/admin-login');}
+      else if(['/portal','/portal/legacy','/welcome'].includes(requestedPath)){window.history.replaceState({},'','/client-login');setCurrentPath('/client-login');}
     } finally {
       setLoadingSession(false);
     }
@@ -135,8 +135,9 @@ export default function App() {
   }, [isDark]);
 
   const navigate = (path: string) => {
-    window.history.pushState({}, '', path);
-    setCurrentPath(path);
+    const destination=path==='/login'?'/client-login':path;
+    window.history.pushState({}, '', destination);
+    setCurrentPath(destination);
     window.scrollTo(0, 0);
   };
 
