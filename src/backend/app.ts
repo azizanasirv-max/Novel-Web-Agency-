@@ -1900,17 +1900,31 @@ app.get('/api/contracts/:id/pdf', requireAuth, async (c) => {
 
 app.post('/api/webhooks/signwell', async (c) => {
   const db=getDb(c.env?.DB);
-  const webhookConfig=await db.queryFirst<any>('SELECT callback_url FROM contract_webhook_config WHERE id = ?',['signwell']);
-  let expectedSecret='';
-  try{expectedSecret=new URL(webhookConfig?.callback_url||'').searchParams.get('secret')||'';}catch{}
-  const secret=c.env?.SIGNWELL_WEBHOOK_SECRET || expectedSecret;
-  if (!secret || c.req.query('secret')!==secret) return c.json({error:'Unauthorized'},401);
+  const webhookConfig=await db.queryFirst<any>('SELECT callback_url,webhook_id FROM contract_webhook_config WHERE id = ?',['signwell']);
   const event:any=await c.req.json().catch(()=>({}));
+  const eventMeta=event.event||{};
+  if(webhookConfig?.webhook_id) {
+    const eventType=String(eventMeta.type||'');
+    const eventTime=String(eventMeta.time||'');
+    const suppliedHash=String(eventMeta.hash||'').toLowerCase();
+    if(!eventType||!eventTime||!suppliedHash) return c.json({error:'Unauthorized'},401);
+    const key=await crypto.subtle.importKey('raw',new TextEncoder().encode(String(webhookConfig.webhook_id)),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+    const signed=await crypto.subtle.sign('HMAC',key,new TextEncoder().encode(eventType+'@'+eventTime));
+    const expectedHash=Array.from(new Uint8Array(signed),b=>b.toString(16).padStart(2,'0')).join('');
+    if(expectedHash.length!==suppliedHash.length) return c.json({error:'Unauthorized'},401);
+    let diff=0;for(let i=0;i<expectedHash.length;i++)diff|=expectedHash.charCodeAt(i)^suppliedHash.charCodeAt(i);
+    if(diff!==0) return c.json({error:'Unauthorized'},401);
+  } else {
+    let expectedSecret='';
+    try{expectedSecret=new URL(webhookConfig?.callback_url||'').searchParams.get('secret')||'';}catch{}
+    const secret=c.env?.SIGNWELL_WEBHOOK_SECRET || expectedSecret;
+    if (!secret || c.req.query('secret')!==secret) return c.json({error:'Unauthorized'},401);
+  }
   const documentId=event.data?.object?.id || event.document?.id || event.document_id || event.id;
   if (!documentId) return c.json({received:true});
   const row=await db.queryFirst<any>('SELECT * FROM client_contracts WHERE signwell_document_id = ?',[String(documentId)]);
   if (!row) return c.json({received:true});
-  const eventName=String(event.event?.type||event.event||event.event_type||event.type||'').toLowerCase();
+  const eventName=String(eventMeta.type||event.event_type||event.type||'').toLowerCase();
   const status=eventName.includes('completed')?'completed':eventName.includes('declined')||eventName.includes('canceled')?'declined':eventName.includes('expired')?'expired':eventName.includes('signed')||eventName.includes('in_progress')?'partially_signed':eventName.includes('viewed')?'viewed':row.status;
   const now=new Date().toISOString();
   await db.execute('UPDATE client_contracts SET status=?,signed_at=CASE WHEN ? = \'completed\' THEN COALESCE(signed_at,?) ELSE signed_at END,updated_at=? WHERE id=?',[status,status,now,now,row.id]);
@@ -1931,19 +1945,22 @@ function onboardingStageLabel(stage: string): string {
 }
 async function ensureSignWellWebhook(db: ReturnType<typeof getDb>, apiKey: string, appUrl: string) {
   const existing=await db.queryFirst<any>('SELECT * FROM contract_webhook_config WHERE id = ?',['signwell']);
-  if (existing) return;
+  if (existing?.webhook_id) return;
   const secret=crypto.randomBytes(32).toString('hex');
   const callbackUrl=appUrl.replace(/\/+$/,'')+'/api/webhooks/signwell?secret='+secret;
   const listResponse=await fetch('https://www.signwell.com/api/v1/hooks',{headers:{'X-Api-Key':apiKey}});
   if (!listResponse.ok) throw new Error('Could not inspect SignWell webhook registrations.');
   const list:any=await listResponse.json().catch(()=>({}));
-  const hooks=Array.isArray(list)?list:(list.hooks||list.data||list.results||[]);
-  const matching=hooks.find((hook:any)=>hook.callback_url===callbackUrl);
-  if (!matching) {
+  const hooks=Array.isArray(list)?list:(list.hooks||list.data||list.results||list.result||[]);
+  let hook=hooks.find((item:any)=>item.callback_url===callbackUrl);
+  if (!hook) {
     const created=await fetch('https://www.signwell.com/api/v1/hooks',{method:'POST',headers:{'X-Api-Key':apiKey,'Content-Type':'application/json'},body:JSON.stringify({callback_url:callbackUrl})});
+    const result:any=await created.json().catch(()=>({}));
     if (!created.ok) throw new Error('Could not register the SignWell completion webhook.');
+    hook=result.hook||result.data||result.result||result;
   }
-  await db.execute('INSERT INTO contract_webhook_config (id,callback_url,created_at) VALUES (?,?,?)',['signwell',callbackUrl,new Date().toISOString()]);
+  if(!hook?.id) throw new Error('SignWell webhook registration did not return its webhook ID.');
+  await db.execute('INSERT INTO contract_webhook_config (id,callback_url,webhook_id,created_at) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET callback_url=excluded.callback_url,webhook_id=excluded.webhook_id,created_at=excluded.created_at',['signwell',callbackUrl,String(hook.id),new Date().toISOString()]);
 }
 
 app.get('/api/portal/onboarding', requireAuth, async (c) => {
