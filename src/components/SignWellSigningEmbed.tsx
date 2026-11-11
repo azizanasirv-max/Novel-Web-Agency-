@@ -62,7 +62,7 @@ export const SignWellSigningEmbed:React.FC<Props>=({url,onCompleted})=>{
         instance.open();
         if(container){
           observer=new MutationObserver(()=>applyFrameLayout());
-          observer.observe(container,{childList:true,subtree:true,attributes:true,attributeFilter:['style','height','width']});
+          observer.observe(container,{childList:true,subtree:true});
           applyFrameLayout();
         }
         timeout=window.setTimeout(()=>{if(active&&container&&!container.querySelector('iframe'))setState('error');},18000);
@@ -106,7 +106,7 @@ export const SignWellSigningEmbed:React.FC<Props>=({url,onCompleted})=>{
     {state==='loading'&&<p className="text-sm text-slate-500" role="status">Opening secure signing document…</p>}
     {state==='error'&&<div role="alert" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900 space-y-2"><p>SignWell did not finish loading the embedded document. Your agreement has not been marked as signed.</p><button type="button" onClick={()=>setAttempt(v=>v+1)} className="underline font-semibold">Retry loading document</button></div>}
     {state==='completed'&&<p role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">Signature submitted. Checking the agreement status…</p>}
-    <div id={containerId} className="signwell-document-frame w-full min-w-0 rounded-xl border border-slate-200 bg-white"/>
+    <div id={containerId} className="signwell-document-frame h-[82vh] min-h-[620px] max-h-[1100px] w-full min-w-0 overflow-y-auto overscroll-contain rounded-xl border border-slate-200 bg-white"/>
     <p className="text-xs text-slate-500">The agreement is complete only after both the agency and client have signed.</p>
   </section>;
 };
