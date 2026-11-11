@@ -59,7 +59,7 @@ jobs:
             {key:'essential',title:'Essential Website Care',description:'Monthly website care and ongoing support for your business website.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:99.99},
             {key:'growth',title:'Growth Website Care',description:'Monthly website care and expanded ongoing support for your business website.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:149.99},
           ];
-          const plansData=await request('/plans?company_id='+encodeURIComponent(companyId)+'&first=100');
+          const plansData=await request('/plans?account_id='+encodeURIComponent(companyId)+'&first=100');
           const existingPlans=rows(plansData);
           const planResults={};
           for(const spec of plansSpec){
