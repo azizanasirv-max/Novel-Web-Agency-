@@ -35,3 +35,10 @@ CREATE TABLE IF NOT EXISTS contract_template_versions (
   created_at TEXT NOT NULL,
   UNIQUE(template_id, version)
 );
+CREATE TABLE IF NOT EXISTS contract_template_drafts (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  body TEXT NOT NULL,
+  updated_by TEXT,
+  updated_at TEXT NOT NULL
+);
