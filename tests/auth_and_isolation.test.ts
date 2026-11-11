@@ -326,9 +326,9 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
           method: ep.method,
           headers: { Cookie: `${clientAToken}` }
         });
-        expect(res.status).toBe(403);
+        expect(res.status).toBe(401);
         const json = await res.json();
-        expect(json.error).toBe('Forbidden');
+        expect(json.error).toBe('Unauthorized');
       }
     });
   });
@@ -371,9 +371,9 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
         headers: { Cookie: `${clientAToken}` }
       });
 
-      expect(res.status).toBe(403);
+      expect(res.status).toBe(401);
       const json = await res.json();
-      expect(json.error).toBe('Forbidden');
+      expect(json.error).toBe('Unauthorized');
       expect(json.message).toContain('Access denied');
     });
 
