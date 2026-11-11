@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS website_assets (
   byte_size INTEGER NOT NULL CHECK (byte_size > 0 AND byte_size <= 5242880),
   object_key TEXT,
   data_base64 TEXT,
+  data_base64 TEXT,
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_website_assets_tenant ON website_assets(client_id, website_id, created_at DESC);
