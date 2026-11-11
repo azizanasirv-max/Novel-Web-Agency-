@@ -93,6 +93,35 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     finally { setBusy(false); }
   };
 
+  const publish = async () => {
+    if (!current || !isAdmin) return;
+    setBusy(true); setMessage('');
+    try {
+      await call('/api/admin/websites/' + encodeURIComponent(current.id) + '/publish', { method: 'POST' });
+      setMessage('Website published. Public URL: ' + location.origin + '/site/' + current.slug);
+      await refresh();
+    } catch (e: any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+
+  const provisionDomain = async (id: string) => {
+    setBusy(true); setMessage('');
+    try {
+      const result = await call('/api/admin/domains/' + encodeURIComponent(id) + '/provision', { method: 'POST' });
+      setMessage(JSON.stringify(result.instructions || result.domain?.dns_instructions_json || result));
+      if (current) {
+        const data = await call('/api/portal/domains?website_id=' + encodeURIComponent(current.id));
+        setDomains(data.domains || []);
+      }
+    } catch (e: any) {
+      setMessage(e.message);
+      if (current) {
+        const data = await call('/api/portal/domains?website_id=' + encodeURIComponent(current.id));
+        setDomains(data.domains || []);
+      }
+    } finally { setBusy(false); }
+  };
+
   const upload = async (file?: File) => {
     if (!file || !current) return;
     if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
@@ -153,9 +182,9 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       </section>
       <aside className="space-y-4">
         {isAdmin && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-3"><h2 className="font-semibold inline-flex gap-2 items-center"><ImagePlus size={17}/> Website images</h2>{assetUrl && <img src={assetUrl} alt="Website hero" className="w-full rounded-xl object-cover max-h-48"/>}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>void upload(e.target.files?.[0])} className="w-full text-xs"/><p className="text-xs text-slate-500">JPG, PNG or WebP, up to 5 MB.</p></section>}
-        <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5"><h2 className="font-semibold">Publishing</h2><p className="text-sm text-slate-500 mt-2">Website: {current?.name}</p><p className="text-sm text-slate-500 break-all mt-1">/site/{current?.slug}</p><p className="text-xs text-slate-500 mt-3">Changes are saved to this client's website record.</p></section>
+        <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5"><h2 className="font-semibold">Publishing</h2><p className="text-sm text-slate-500 mt-2">Website: {current?.name}</p><p className="text-sm text-slate-500 break-all mt-1">/site/{current?.slug}</p><p className="text-xs text-slate-500 mt-3">Status: {current?.status} · Approval: {current?.approval_status || 'not reviewed'}</p>{isAdmin&&<button disabled={busy} onClick={()=>void publish()} className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Publish website</button>}</section>
       </aside>
     </div>}
-    {tab==='domains' && <div className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4"><div><h2 className="font-semibold">Custom domain</h2><p className="text-sm text-slate-500 mt-1">Connect a domain you own to this website. DNS and certificate status will be tracked here.</p></div>{isAdmin && <form onSubmit={addDomain} className="flex flex-col sm:flex-row gap-2"><input required placeholder="www.example.com" value={domainInput} onChange={e=>setDomainInput(e.target.value)} className="flex-1 rounded-lg border p-3 bg-transparent"/><button disabled={busy} className="rounded-lg bg-indigo-600 text-white px-4 py-3 text-sm">Add domain</button></form>}{domains.length===0?<p className="text-sm text-slate-500">No custom domain connected.</p>:domains.map(d=><div key={d.id} className="rounded-xl border p-4"><div className="flex items-center justify-between gap-2"><b>{d.domain_name}</b><span className="text-xs rounded-full bg-amber-100 text-amber-900 px-2 py-1">{d.status}</span></div><p className="text-xs text-slate-500 mt-2">DNS instructions: {d.dns_instructions_json ? JSON.stringify(JSON.parse(d.dns_instructions_json), null, 2) : 'Waiting for agency to provision this domain.'}</p><p className="text-xs text-slate-500 mt-1">SSL: {d.cf_ssl_status || 'Not provisioned'}</p></div>)}</div>}
+    {tab==='domains' && <div className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4"><div><h2 className="font-semibold">Custom domain</h2><p className="text-sm text-slate-500 mt-1">Connect a domain you own to this website. DNS and certificate status will be tracked here.</p></div>{<form onSubmit={addDomain} className="flex flex-col sm:flex-row gap-2"><input required placeholder="www.example.com" value={domainInput} onChange={e=>setDomainInput(e.target.value)} className="flex-1 rounded-lg border p-3 bg-transparent"/><button disabled={busy} className="rounded-lg bg-indigo-600 text-white px-4 py-3 text-sm">Add domain</button></form>}{domains.length===0?<p className="text-sm text-slate-500">No custom domain connected.</p>:domains.map(d=>{let instructions:any={};try{instructions=JSON.parse(d.dns_instructions_json||'{}')}catch{}return <div key={d.id} className="rounded-xl border p-4"><div className="flex items-center justify-between gap-2"><b>{d.domain_name}</b><span className="text-xs rounded-full bg-amber-100 text-amber-900 px-2 py-1">{d.status}</span></div><p className="text-xs text-slate-500 mt-2">SSL: {d.cf_ssl_status || 'Not provisioned'}</p>{instructions.records?.map((record:any,i:number)=><div key={i} className="mt-2 rounded-lg bg-slate-50 dark:bg-slate-800 p-3 text-xs font-mono break-all">{record.type} · {record.name} → {record.content}</div>)}{instructions.message&&<p className="text-xs text-slate-500 mt-2">{instructions.message}</p>}{isAdmin&&<button disabled={busy} onClick={()=>void provisionDomain(d.id)} className="mt-3 rounded-lg bg-indigo-600 text-white px-3 py-2 text-xs">Provision / refresh DNS setup</button>}</div>})}</div>}
   </div>;
 };
