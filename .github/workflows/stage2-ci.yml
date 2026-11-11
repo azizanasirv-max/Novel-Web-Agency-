@@ -72,3 +72,11 @@ jobs:
 
       - name: Deploy production Worker and static assets
         run: bunx wrangler deploy
+
+      - name: Smoke test deployed website and protected APIs
+        run: |
+          BASE="https://novel-web-agency.aziza-naser-et.workers.dev"
+          curl --fail --silent "$BASE/api/health" | grep -q '"database":"healthy"'
+          curl --fail --silent "$BASE/website-editor" | grep -q 'id="root"'
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/portal/websites")" = "401"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/clients")" = "401"
