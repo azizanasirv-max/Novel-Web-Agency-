@@ -80,8 +80,11 @@ jobs:
               const mismatch=plan.plan_type!==spec.plan_type||Number(plan.initial_price)!==spec.initial_price||Number(plan.renewal_price)!==spec.renewal_price||(spec.billing_period?Number(plan.billing_period)!==spec.billing_period:plan.billing_period!==null)||String(plan.currency).toLowerCase()!=='usd';
               if(mismatch) { const patch={title:spec.title,description:spec.description,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})}; plan=await request('/plans/'+encodeURIComponent(plan.id),'PATCH',patch); }
             }
-            console.log('Whop plan ready',spec.key,JSON.stringify({id:plan.id,plan_type:plan.plan_type,billing_period:plan.billing_period,initial_price:plan.initial_price,renewal_price:plan.renewal_price,currency:plan.currency}));
+            const actual={plan_type:plan.plan_type,billing_period:plan.billing_period==null?null:Number(plan.billing_period),initial_price:Number(plan.initial_price),renewal_price:Number(plan.renewal_price),currency:String(plan.currency||plan.base_currency||'').toLowerCase()};
+            const expected={plan_type:spec.plan_type,billing_period:spec.billing_period??null,initial_price:spec.initial_price,renewal_price:spec.renewal_price,currency:'usd'};
+            console.log('Whop plan ready',spec.key,JSON.stringify({id:plan.id,...actual}));
             if(!plan.id?.startsWith('plan_')||!plan.purchase_url)throw new Error('Whop did not return a complete plan for '+spec.title+'.');
+            if(actual.plan_type!==expected.plan_type||actual.billing_period!==expected.billing_period||actual.initial_price!==expected.initial_price||actual.renewal_price!==expected.renewal_price||actual.currency!==expected.currency)throw new Error('Whop returned incorrect billing terms for '+spec.title+': '+JSON.stringify({actual,expected}));
             planResults[spec.key]=plan;
           }
 
