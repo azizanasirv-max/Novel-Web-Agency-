@@ -1,37 +1,12 @@
 import React from 'react';
-import { Database, ShieldCheck, Cpu } from 'lucide-react';
+import { ArrowUpRight, ShieldCheck } from 'lucide-react';
 
-export const Footer: React.FC = () => {
-  return (
-    <footer className="border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950 py-8 transition-colors">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-slate-500 dark:text-slate-400">
-          
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-slate-700 dark:text-slate-300">Novel Web Agency</span>
-            <span aria-hidden="true">·</span>
-            <span>Web Design & Digital Services</span>
-            <span aria-hidden="true">·</span>
-            <span>Secure Client Portal</span>
-          </div>
-
-          <div className="flex items-center gap-6">
-            <span className="flex items-center gap-1">
-              <Database className="w-3.5 h-3.5 text-indigo-500" /> D1 Relational Engine
-            </span>
-            <span className="flex items-center gap-1">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" /> Multi-Tenant Enforced
-            </span>
-            <span className="flex items-center gap-1">
-              <Cpu className="w-3.5 h-3.5 text-blue-500" /> Edge Hono API
-            </span>
-          </div>
-
-          <div>
-            <span>&copy; {new Date().getFullYear()} Novel Web Agency All rights reserved.</span>
-          </div>
-        </div>
-      </div>
-    </footer>
-  );
-};
+export const Footer: React.FC = () => <footer className="nwa-site-footer">
+ <div className="nwa-footer-main">
+  <div className="nwa-footer-brand"><span className="nwa-header-mark">N</span><div><b>NOVEL WEB AGENCY</b><small>WEBSITES & DIGITAL SERVICES</small></div><p>Professional websites and clear digital support for businesses ready to build a stronger online presence.</p></div>
+  <div className="nwa-footer-links"><b>EXPLORE</b><a href="#services">Our services <ArrowUpRight size={12}/></a><a href="#services">How we work <ArrowUpRight size={12}/></a></div>
+  <div className="nwa-footer-links"><b>CLIENTS</b><a href="/client-login">Client sign in <ArrowUpRight size={12}/></a><a href="/admin-login">Administrator <ArrowUpRight size={12}/></a></div>
+  <div className="nwa-footer-secure"><ShieldCheck size={18}/><b>Private client workspace</b><span>Project details and communication stay in your secure account.</span></div>
+ </div>
+ <div className="nwa-footer-bottom"><span>© {new Date().getFullYear()} Novel Web Agency. All rights reserved.</span><span>Thoughtful design. Clear delivery.</span></div>
+</footer>;
