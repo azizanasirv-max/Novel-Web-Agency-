@@ -6,7 +6,7 @@ import { ClipboardList, FileText, CreditCard, CheckCircle2, LayoutDashboard } fr
 type OnboardingData={client:any};
 const stages=['portfolio','business_info','contract','payment','onboarding','complete'];
 const titles=['Portfolio','Business information','Contract','Payment','Onboarding','Workspace'];
-export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:any}> = ({navigate,user})=>{
+export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:any;onLogout?:()=>void}> = ({navigate,user,onLogout})=>{
  const [data,setData]=useState<OnboardingData|null>(null);
  const [loading,setLoading]=useState(true);
  const [busy,setBusy]=useState(false);
@@ -94,7 +94,7 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
  if(loading)return <div className="min-h-screen bg-white"><BrandLoader label="Preparing your private client workspace" fullScreen/></div>;
  if(!data)return <div className="min-h-screen bg-white p-8 text-center"><p>{error||'Unable to load onboarding.'}</p><button onClick={()=>void load()} className="mt-4 underline">Try again</button></div>;
  if(stage==='existing'||stage==='complete'){navigate('/portal');return null;}
- return <WorkspaceShell mode="client" user={user} activeSection={stage==='invited'?'portfolio':stage==='contract_hold'?'contract':stage} items={[
+ return <WorkspaceShell mode="client" user={user} onLogout={onLogout} activeSection={stage==='invited'?'portfolio':stage==='contract_hold'?'contract':stage} items={[
   {id:'portfolio',label:'Welcome',icon:LayoutDashboard},
   {id:'business_info',label:'Business profile',icon:ClipboardList},
   {id:'contract',label:'Agreement',icon:FileText},
