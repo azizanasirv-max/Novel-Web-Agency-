@@ -1216,6 +1216,7 @@ app.post('/api/webhooks/whop', async (c) => {
   const paymentCurrency=String(payment.currency||payment.subtotal?.currency||payment.total?.currency||'').toLowerCase();
   const email=String(payment.customer_email||payment.customer?.email||payment.user?.email||payment.user_email||payment.membership?.user?.email||'').trim().toLowerCase();
   if(!email) return c.json({error:'Payment customer email missing'},409);
+  const planId=String(payment.plan?.id||payment.plan_id||'');
 
   // New seven-stage orders are matched to a persisted one-time checkout intent.
   const metadata=payment.plan?.metadata||payment.metadata||payment.checkout_configuration?.metadata||payment.checkout?.metadata||{};
@@ -1253,7 +1254,6 @@ app.post('/api/webhooks/whop', async (c) => {
   }
 
   // Preserve the existing legacy onboarding and fixed-price Whop payment flow.
-  const planId=String(payment.plan?.id||payment.plan_id||'');
   const configuredPlan=await db.queryFirst<any>('SELECT plan_key,plan_id FROM whop_plan_config WHERE plan_id=? AND company_id=?',[planId,companyId]);
   if(!configuredPlan) return c.json({error:'Unrecognized plan'},403);
   const expectedAmount=WHOP_PLAN_PRICES[configuredPlan.plan_key];
