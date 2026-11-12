@@ -148,9 +148,12 @@ export function registerOrderRoutes(app: Hono<Env>) {
     if(['paid','skipped_test'].includes(order.payment_status))return c.json({error:'Conflict',message:'This order is already settled.'},409);
     const b=await c.req.json().catch(()=>({}));
     const choice=b.choice==='full'?'full':b.choice==='deposit'?'deposit':'';
-    if(!choice)return c.json({error:'Validation Error',message:'Choose full payment or the 50% deposit.'},400);
+    if(!choice)return c.json({error:'Validation Error',message:'A valid payment stage is required.'},400);
     const remainingCents=Number(order.total_cents)-Number(order.paid_cents||0);
-    const amountCents=choice==='full'?remainingCents:Math.min(Number(order.upfront_cents),remainingCents);
+    const depositDue=Number(order.paid_cents||0)===0;
+    if(depositDue&&choice!=='deposit')return c.json({error:'Payment Stage',message:'The required 50% deposit must be paid before production. Full prepayment is not offered.'},409);
+    if(!depositDue&&(choice!=='full'||order.project_status!=='delivered'||Number(order.paid_cents)!==Number(order.upfront_cents)))return c.json({error:'Payment Stage',message:'The remaining 50% checkout is available only after delivery is marked complete.'},409);
+    const amountCents=depositDue?Number(order.upfront_cents):remainingCents;
     if(!Number.isSafeInteger(amountCents)||amountCents<100)return c.json({error:'Conflict',message:'The selected payment amount is invalid.'},409);
     const apiKey=c.env?.WHOP_API_KEY||(typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
     if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is not configured on this deployment.'},503);
