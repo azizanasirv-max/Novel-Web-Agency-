@@ -141,7 +141,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
       body:JSON.stringify({
         plan:{
           company_id:company.company_id,product_id:productId,
-          force_create_new_plan:true,initial_price:amountCents/100,
+          force_create_new_plan:true,plan_type:'one_time',initial_price:amountCents/100,
           renewal_price:0,title:planTitle,
           description:'One-time Novel Web Agency website project payment.',
           unlimited_stock:true
