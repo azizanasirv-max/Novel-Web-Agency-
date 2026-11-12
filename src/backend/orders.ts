@@ -188,7 +188,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     let parsedPurchaseUrl:URL|null=null;try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
     const whopError=checkout.error&&typeof checkout.error==='object'?checkout.error:{};
     const checkoutId=String(checkout.id||'');
-    const validHostedUrl=Boolean(parsedPurchaseUrl&&parsedPurchaseUrl.protocol==='https:'&&['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())&&parsedPurchaseUrl.pathname.replace(/\\/+$/,'')==='/checkout/'+checkoutId);
+    const validHostedUrl=Boolean(parsedPurchaseUrl&&parsedPurchaseUrl.protocol==='https:'&&['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())&&parsedPurchaseUrl.pathname.replace(/\/+$/,'')==='/checkout/'+checkoutId);
     if(!checkoutResponse.ok||!checkoutId.startsWith('ch_')||!validHostedUrl){
       const detail=String(whopError.message||checkout.message||'Whop returned an incomplete checkout configuration.');
       console.error('[WHOP_ORDER_CHECKOUT_CONFIGURATION_FAILED]',{status:checkoutResponse.status,orderId:order.id,planId:createdPlanId,checkoutIdPresent:Boolean(checkoutId),purchaseUrlPresent:Boolean(purchaseUrl),whopError:{type:whopError.type||null,code:whopError.code||null,param:whopError.param||null,message:detail}});
