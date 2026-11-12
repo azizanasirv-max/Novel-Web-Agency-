@@ -102,15 +102,21 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const b=await c.req.json().catch(()=>({}));
     const choice=b.choice==='full'?'full':b.choice==='deposit'?'deposit':'';
     if(!choice)return c.json({error:'Validation Error',message:'Choose full payment or the 50% deposit.'},400);
-    const amountCents=choice==='full'?Number(order.total_cents):Number(order.upfront_cents);
+    const remainingCents=Number(order.total_cents)-Number(order.paid_cents||0);
+    const amountCents=choice==='full'?remainingCents:Math.min(Number(order.upfront_cents),remainingCents);
     if(!Number.isSafeInteger(amountCents)||amountCents<100)return c.json({error:'Conflict',message:'The selected payment amount is invalid.'},409);
     const apiKey=c.env?.WHOP_API_KEY||(typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
     if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is not configured on this deployment.'},503);
     const company=await db.queryFirst<any>("SELECT company_id FROM whop_company_config WHERE id='primary'");
     if(!company?.company_id||!String(company.company_id).startsWith('biz_'))return c.json({error:'Configuration Required',message:'The Whop business account is not configured.'},503);
+    const existingIntent=await db.queryFirst<any>("SELECT * FROM client_order_payment_intents WHERE order_id=? AND status='pending'",[order.id]);
+    if(existingIntent){
+      if(existingIntent.choice!==choice)return c.json({error:'Checkout Already Open',message:'A checkout is already open for this order. Complete that checkout first, or reopen the existing payment link.'},409);
+      return c.json({success:true,checkout_url:existingIntent.checkout_url,redirect_url:new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').toString(),amount_cents:existingIntent.amount_cents,plan_id:existingIntent.plan_id,reused:true});
+    }
+    const paymentIntentId='co-pay-'+crypto.randomUUID();
     const appUrl=(c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').replace(/\/$/,'');
     const redirectUrl=new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
-    const intentKey='nexus-order-'+order.id+'-'+choice+'-'+amountCents;
     // Reuse the product attached to the existing Whop setup plan, but create a
     // separate hidden one-time plan for this order. Existing Whop plans are never edited.
     const basePlan=await db.queryFirst<any>("SELECT plan_id FROM whop_plan_config WHERE plan_key='setup' AND company_id=(SELECT company_id FROM whop_company_config WHERE id='primary')");
@@ -123,7 +129,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
       console.error('[WHOP_ORDER_BASE_PLAN_LOOKUP_FAILED]',{status:baseResponse.status});
       return c.json({error:'Configuration Required',message:'Could not verify the existing Whop product for order checkout.'},503);
     }
-    const metadata={nexus_order_id:order.id,nexus_client_id:user.client_id,nexus_payment_choice:choice,nexus_expected_amount_cents:String(amountCents)};
+    const metadata={nexus_order_id:order.id,nexus_payment_intent_id:paymentIntentId,nexus_client_id:user.client_id,nexus_payment_choice:choice,nexus_expected_amount_cents:String(amountCents)};
     const planTitle=(order.package_name_snapshot+' '+(choice==='full'?'Full':'Deposit')).slice(0,30);
     const planResponse=await fetch('https://api.whop.com/api/v1/plans',{
       method:'POST',headers,
@@ -143,6 +149,8 @@ export function registerOrderRoutes(app: Hono<Env>) {
     }
     const redirectUrl=new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
     const now=new Date().toISOString();
+    await db.execute('INSERT INTO client_order_payment_intents (id,order_id,client_id,plan_id,choice,amount_cents,checkout_url,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,\'pending\',?,?)',
+      [paymentIntentId,order.id,user.client_id,createdPlan.id,choice,amountCents,purchaseUrl,now,now]);
     await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=? AND payment_status NOT IN ('paid','skipped_test')",[choice,now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{choice,amount_cents:amountCents,redirect_url:redirectUrl},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,checkout_url:purchaseUrl,redirect_url:redirectUrl,amount_cents:amountCents,plan_id:createdPlan.id});
@@ -158,7 +166,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     if(!order?.agreement_accepted_at||!order?.package_key)return c.json({error:'Conflict',message:'Complete the agreement and select a package before using the test skip.'},409);
     if(['paid','skipped_test'].includes(order.payment_status))return c.json({error:'Conflict',message:'This order is already settled.'},409);
     const now=new Date().toISOString();
-    await db.execute("UPDATE client_orders SET payment_choice='skip',payment_status='skipped_test',updated_at=? WHERE id=?",[now,order.id]);
+    await db.execute("UPDATE client_orders SET payment_status='skipped_test',updated_at=? WHERE id=?",[now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_PAYMENT_SKIPPED_TEST','CLIENT_ORDER',order.id,{temporary:true},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,temporary:true,payment_status:'skipped_test',message:'Temporary test payment skip applied. No payment was made.'});
   });
