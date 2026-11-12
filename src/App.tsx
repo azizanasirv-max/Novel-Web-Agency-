@@ -154,7 +154,7 @@ export default function App() {
 
   return (
     <div className={currentPath === '/welcome' ? "min-h-screen flex flex-col bg-white text-slate-950" : "min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"}>
-      {currentPath !== '/welcome' && <Header
+      {!['/welcome','/admin','/portal','/portal/legacy'].includes(currentPath) && <Header
         currentPath={currentPath}
         navigate={navigate}
         user={user}
