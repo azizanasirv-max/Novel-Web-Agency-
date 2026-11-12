@@ -112,7 +112,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const existingIntent=await db.queryFirst<any>("SELECT * FROM client_order_payment_intents WHERE order_id=? AND status='pending'",[order.id]);
     if(existingIntent){
       if(existingIntent.choice!==choice)return c.json({error:'Checkout Already Open',message:'A checkout is already open for this order. Complete that checkout first, or reopen the existing payment link.'},409);
-      return c.json({success:true,checkout_url:existingIntent.checkout_url,redirect_url:new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').toString(),amount_cents:existingIntent.amount_cents,plan_id:existingIntent.plan_id,reused:true});
+      return c.json({success:true,checkout_url:existingIntent.checkout_url,redirect_url:new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').toString(),amount_cents:existingIntent.amount_cents,plan_id:existingIntent.plan_id,reused:true});
     }
     const paymentIntentId='co-pay-'+crypto.randomUUID();
     const appUrl=(c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').replace(/\/$/,'');
@@ -146,7 +146,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
       console.error('[WHOP_ORDER_PLAN_CREATION_FAILED]',{status:planResponse.status,orderId:order.id});
       return c.json({error:'Checkout Unavailable',message:'Whop could not create a secure order checkout. No payment was taken. Please try again.'},502);
     }
-    const redirectUrl=new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
+    const redirectUrl=new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
     const now=new Date().toISOString();
     await db.execute('INSERT INTO client_order_payment_intents (id,order_id,client_id,plan_id,choice,amount_cents,checkout_url,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,\'pending\',?,?)',
       [paymentIntentId,order.id,user.client_id,createdPlan.id,choice,amountCents,purchaseUrl,now,now]);
