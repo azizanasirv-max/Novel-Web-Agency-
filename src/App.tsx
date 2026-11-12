@@ -168,15 +168,15 @@ export default function App() {
         {loadingSession ? (
           <BrandLoader label="Securing your workspace" fullScreen/>
          ) : currentPath === '/admin-login' ? (
-          user?.role==='admin' ? <AdminPage navigate={navigate} user={user}/> : <LoginPage navigate={navigate} onLoginSuccess={(u) => setUser(u)} />
+          user?.role==='admin' ? <AdminPage navigate={navigate} user={user} onLogout={handleLogout}/> : <LoginPage navigate={navigate} onLoginSuccess={(u) => setUser(u)} />
         ) : currentPath === '/client-login' ? (
           <ClientLoginPage navigate={navigate} onLoginSuccess={(u)=>setUser(u)}/>
         ) : currentPath === '/admin' && user?.role==='admin' ? (
-          <AdminPage navigate={navigate} user={user} />
+          <AdminPage navigate={navigate} user={user} onLogout={handleLogout} />
         ) : currentPath === '/welcome' && user?.role === 'client' ? (
-          <ClientCoordinatorPage navigate={navigate} user={user} />
+          <ClientCoordinatorPage navigate={navigate} user={user} onLogout={handleLogout} />
         ) : currentPath === '/portal' && user?.role === 'client' ? (
-          <ClientDashboardPage navigate={navigate} user={user} />
+          <ClientDashboardPage navigate={navigate} user={user} onLogout={handleLogout} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
           <ClientDashboardPage navigate={navigate} user={user} />
             ) : currentPath === '/website-editor' && user ? (
