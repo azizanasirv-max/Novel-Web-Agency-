@@ -11,7 +11,7 @@ export const Header:React.FC<HeaderProps>=({currentPath,navigate,user,onLogout,i
     <span className="nwa-header-mark">N</span><span className="nwa-header-name">NOVEL WEB <b>AGENCY</b><small>WEBSITES & DIGITAL SERVICES</small></span>
    </button>
    <nav aria-label="Main navigation" className="nwa-header-nav">
-    {!user&&<><button onClick={()=>navigate('/')} className={currentPath==='/'?'is-active':''}>Home</button><a href="#services">Services</a><button onClick={()=>navigate('/client-login')}>Client portal</button></>}
+    {!user&&<><button onClick={()=>navigate('/')} className={currentPath==='/'?'is-active':''}>Home</button><a href="#services">Services</a><button onClick={()=>navigate('/client-login')}>Client portal</button><button onClick={()=>navigate('/admin-login')} className={currentPath==='/admin-login'?'is-active':''}><Shield size={14}/> Admin</button></>}
     {isClient&&<button onClick={()=>navigate('/portal')} className="nwa-header-nav-link"><Layout size={15}/> My workspace</button>}
     {isAdmin&&<button onClick={()=>navigate('/admin')} className="nwa-header-nav-link"><Shield size={15}/> Admin dashboard</button>}
    </nav>
