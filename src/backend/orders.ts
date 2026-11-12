@@ -139,7 +139,6 @@ export function registerOrderRoutes(app: Hono<Env>) {
       console.error('[WHOP_ORDER_BASE_PLAN_LOOKUP_FAILED]',{status:baseResponse.status});
       return c.json({error:'Configuration Required',message:'Could not verify the existing Whop product for order checkout.'},503);
     }
-    const metadata={nexus_order_id:order.id,nexus_payment_intent_id:paymentIntentId,nexus_client_id:user.client_id,nexus_payment_choice:choice,nexus_expected_amount_cents:String(amountCents)};
     const planTitle=(order.package_name_snapshot+' '+(choice==='full'?'Full':'Deposit')).slice(0,30);
     // Create a dedicated one-time Whop variant at the exact server-calculated
     // order amount, then create a hosted checkout against that variant.
