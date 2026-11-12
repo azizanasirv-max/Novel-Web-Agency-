@@ -154,6 +154,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
         billing_period:null,
         currency:'usd',
         initial_price:amountCents/100,
+        renewal_price:0,
         title:planTitle,
         description:'One-time Novel Web Agency website project payment.',
         release_method:'buy_now',
