@@ -26,7 +26,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'contracts' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -85,6 +85,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
   const [whopCheckoutLinks, setWhopCheckoutLinks] = useState({ setup: '', growth: '', essential: '' });
   const [whopLinksMessage, setWhopLinksMessage] = useState<string | null>(null);
   const [savingWhopLinks, setSavingWhopLinks] = useState(false);
+  const [contracts, setContracts] = useState<any[]>([]);
+  const [contractClientId, setContractClientId] = useState('');
+  const [contractUrl, setContractUrl] = useState('');
+  const [contractTitle, setContractTitle] = useState('Website Services Agreement');
+  const [contractNote, setContractNote] = useState('');
+  const [contractMessage, setContractMessage] = useState('');
+  const [contractBusy, setContractBusy] = useState(false);
 
 
 
@@ -97,7 +104,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes] = await Promise.all([
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes, contractsRes] = await Promise.all([
         fetch('/api/admin/overview'),
         fetch('/api/admin/clients'),
         fetch('/api/admin/websites'),
@@ -105,7 +112,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
         fetch('/api/admin/projects'),
         fetch('/api/admin/payments'),
         fetch('/api/admin/client-requests'),
-        fetch('/api/admin/whop-checkout-links')
+        fetch('/api/admin/whop-checkout-links'),
+        fetch('/api/admin/contracts')
       ]);
 
       if (ovRes.ok) {
@@ -136,6 +144,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
         const d = await reqRes.json();
         setRequests(d.requests || []);
       }
+      if (contractsRes.ok) { const d = await contractsRes.json(); setContracts(d.contracts || []); }
       if (whopLinksRes.ok) {
         const d = await whopLinksRes.json();
         const values = Object.fromEntries((d.links || []).map((item: any) => [item.plan_key, item.checkout_url || '']));
@@ -191,6 +200,40 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
     const data = await res.json(); if (!res.ok) { setServiceMessage(data.message || 'Unable to update service assignment.'); return; }
     await fetchClientServices(serviceClientId);
   };
+
+  const assignContractLink = async (e: React.FormEvent) => {
+    e.preventDefault(); setContractBusy(true); setContractMessage('');
+    try {
+      const res = await fetch('/api/admin/clients/' + contractClientId + '/contract', { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ signing_url:contractUrl, title:contractTitle, admin_note:contractNote }) });
+      const d = await res.json(); if(!res.ok) throw new Error(d.message || 'Could not assign contract.');
+      setContractMessage('Signing URL assigned to this client.'); await fetchAllData();
+    } catch (err:any) { setContractMessage(err.message || 'Assignment failed.'); }
+    finally { setContractBusy(false); }
+  };
+  const contractAction = async (id:string, action:'verify'|'reject'|'suspend'|'restore') => {
+    setContractBusy(true); setContractMessage('');
+    try {
+      const res=await fetch('/api/admin/contracts/' + id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,admin_note:contractNote})});
+      const d=await res.json(); if(!res.ok) throw new Error(d.message || 'Contract action failed.');
+      setContractMessage(action==='verify'?'Contract verified.':action==='restore'?'Client progression restored.':'Client progression paused.');
+      await fetchAllData();
+    } catch(err:any){setContractMessage(err.message || 'Contract action failed.');}
+    finally{setContractBusy(false);}
+  };
+  const uploadContractPdf = async (id:string, kind:'signed_pdf'|'audit_certificate', file?:File) => {
+    if(!file)return;
+    if(file.type!=='application/pdf'||file.size>500*1024){setContractMessage('PDF must be no larger than 500 KB.');return;}
+    setContractBusy(true);setContractMessage('');
+    try{
+      const bytes=new Uint8Array(await file.arrayBuffer());let binary='';
+      for(let i=0;i<bytes.length;i+=0x8000)binary+=String.fromCharCode(...bytes.subarray(i,i+0x8000));
+      const res=await fetch('/api/admin/contracts/' + id + '/documents',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({document_type:kind,filename:file.name,file_base64:btoa(binary)})});
+      const d=await res.json();if(!res.ok)throw new Error(d.message || 'PDF upload failed.');
+      setContractMessage(kind==='signed_pdf'?'Signed PDF uploaded for verification.':'Audit certificate uploaded.');await fetchAllData();
+    }catch(err:any){setContractMessage(err.message || 'PDF upload failed.');}
+    finally{setContractBusy(false);}
+  };
+
   const updateClientStatus = async (clientId: string, status: 'active' | 'suspended' | 'archived') => {
     const res = await fetch(`/api/admin/clients/${clientId}/status`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
     const data = await res.json(); if (!res.ok) { setClientActionMessage(data.message || 'Unable to update client status.'); return; }
@@ -472,7 +515,7 @@ Novel Web Agency`;
         </div>
 
         <div className="flex items-center gap-3">
-          <button onClick={() => navigate('/contracts')} className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg">Contracts</button>
+          <button onClick={() => setActiveTab('contracts')} className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg">Contracts</button>
           <button
             onClick={fetchAllData}
             disabled={loading}
@@ -504,6 +547,7 @@ Novel Web Agency`;
           { id: 'overview', label: 'Overview & MRR', icon: Shield },
           { id: 'prospects', label: `Prospects (${prospects.length})`, icon: Users },
           { id: 'clients', label: `Clients (${clients.length})`, icon: Users },
+          { id: 'contracts', label: `Contracts (${contracts.length})`, icon: FileText },
           { id: 'services', label: `Services (${services.length})`, icon: Briefcase },
           { id: 'websites', label: `Websites (${websites.length})`, icon: Globe },
           { id: 'projects', label: `Projects (${projects.length})`, icon: Briefcase },
@@ -696,6 +740,34 @@ Novel Web Agency`;
         </div>
       )}
 
+
+
+      {activeTab === 'contracts' && (
+        <section className="space-y-5">
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <div><h3 className="text-lg font-semibold">Assign an individual signing link</h3><p className="text-xs text-slate-500 mt-1">Create the agreement on Signiture.online, then paste its unique HTTPS link here. Each assignment creates a separate client-specific record.</p></div>
+            <form onSubmit={assignContractLink} className="grid gap-3 md:grid-cols-2">
+              <label className="text-xs font-medium">Client<select required value={contractClientId} onChange={e=>{setContractClientId(e.target.value);setContractUrl('');}} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3"><option value="">Select client</option>{clients.map((x:any)=><option key={x.id} value={x.id}>{x.company} — {x.contact_email}</option>)}</select></label>
+              <label className="text-xs font-medium">Contract title<input value={contractTitle} onChange={e=>setContractTitle(e.target.value)} maxLength={180} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3"/></label>
+              <label className="md:col-span-2 text-xs font-medium">Client's unique signing URL<input type="url" required value={contractUrl} onChange={e=>setContractUrl(e.target.value)} placeholder="https://" className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3"/></label>
+              <label className="md:col-span-2 text-xs font-medium">Internal note<textarea rows={2} value={contractNote} onChange={e=>setContractNote(e.target.value)} maxLength={2000} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3"/></label>
+              <div className="md:col-span-2"><button disabled={contractBusy||!contractClientId} className="rounded-lg bg-indigo-600 px-5 py-3 text-xs font-semibold text-white disabled:opacity-50">{contractBusy?'Saving…':'Assign / Replace Contract URL'}</button></div>
+            </form>
+            {contractMessage&&<p role="status" className="rounded-lg bg-slate-100 dark:bg-slate-800 p-3 text-xs">{contractMessage}</p>}
+          </div>
+          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
+            <h3 className="text-lg font-semibold">Contract queue</h3>
+            {contracts.length===0?<p className="text-sm text-slate-500">No contracts assigned yet.</p>:contracts.map((x:any)=>(
+              <article key={x.id} className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
+                <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-semibold text-sm">{x.client_company} · {x.client_name}</div><div className="text-xs text-slate-500">{x.contact_email}</div><div className="text-xs mt-2">Status: <strong>{x.contract_hold?'ON HOLD':x.status}</strong></div></div><div className="flex flex-wrap gap-2">{x.manual_signing_url&&<a href={x.manual_signing_url} target="_blank" rel="noopener noreferrer" className="rounded-lg border px-3 py-2 text-xs">Open signing URL</a>}{x.signed_pdf_uploaded_at&&<a href={'/api/admin/contracts/'+x.id+'/download'} className="rounded-lg border px-3 py-2 text-xs">Download signed PDF</a>}{x.audit_certificate_uploaded_at&&<a href={'/api/admin/contracts/'+x.id+'/download?type=certificate'} className="rounded-lg border px-3 py-2 text-xs">Download certificate</a>}</div></div>
+                <div className="grid gap-1 text-[11px] text-slate-500 sm:grid-cols-3"><span>Opened: {x.opened_at?new Date(x.opened_at).toLocaleString():'Not yet'}</span><span>Returned: {x.returned_at?new Date(x.returned_at).toLocaleString():'Not yet'}</span><span>Signed PDF: {x.signed_pdf_uploaded_at?'Uploaded':'Missing'}</span></div>
+                <div className="flex flex-wrap items-center gap-2"><label className="rounded-lg border px-3 py-2 text-xs">Upload signed PDF<input type="file" accept="application/pdf,.pdf" disabled={contractBusy} className="ml-2 max-w-[190px]" onChange={e=>{void uploadContractPdf(x.id,'signed_pdf',e.target.files?.[0]);e.currentTarget.value='';}}/></label><label className="rounded-lg border px-3 py-2 text-xs">Upload audit certificate<input type="file" accept="application/pdf,.pdf" disabled={contractBusy} className="ml-2 max-w-[190px]" onChange={e=>{void uploadContractPdf(x.id,'audit_certificate',e.target.files?.[0]);e.currentTarget.value='';}}/></label><button disabled={contractBusy||!x.signed_pdf_uploaded_at} onClick={()=>void contractAction(x.id,'verify')} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">Verify</button><button disabled={contractBusy} onClick={()=>void contractAction(x.id,'reject')} className="rounded-lg border border-rose-300 px-3 py-2 text-xs text-rose-700">Reject</button><button disabled={contractBusy} onClick={()=>void contractAction(x.id,'suspend')} className="rounded-lg border border-rose-300 px-3 py-2 text-xs text-rose-700">Suspend progress</button>{x.contract_hold&&<button disabled={contractBusy} onClick={()=>void contractAction(x.id,'restore')} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white">Restore progress</button>}</div>
+                {x.admin_note&&<p className="text-xs text-slate-500">Note: {x.admin_note}</p>}
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* STAGE 3: SERVICE CATALOGUE AND CLIENT ASSIGNMENTS */}
       {activeTab === 'services' && (
