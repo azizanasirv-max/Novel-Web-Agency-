@@ -1219,7 +1219,15 @@ app.post('/api/webhooks/whop', async (c) => {
   const planId=String(payment.plan?.id||payment.plan_id||'');
 
   // New seven-stage orders are matched to a persisted one-time checkout intent.
-  const metadata=payment.plan?.metadata||payment.metadata||payment.checkout_configuration?.metadata||payment.checkout?.metadata||{};
+  let metadata=payment.plan?.metadata||payment.metadata||payment.checkout_configuration?.metadata||payment.checkout?.metadata||{};
+  if(!metadata.nexus_order_id&&planId){
+    const pendingOrderIntent=await db.queryFirst<any>("SELECT id FROM client_order_payment_intents WHERE plan_id=? AND status='pending'",[planId]);
+    if(pendingOrderIntent){
+      const planResponse=await fetch('https://api.whop.com/api/v1/plans/'+encodeURIComponent(planId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1'}});
+      const planData:any=await planResponse.json().catch(()=>({}));
+      if(planResponse.ok)metadata=planData.metadata||metadata;
+    }
+  }
   const orderId=String(metadata.nexus_order_id||'');
   const paymentIntentId=String(metadata.nexus_payment_intent_id||'');
   if(orderId||paymentIntentId){
