@@ -58,13 +58,18 @@ export default function App() {
           }
         }
         if (activeUser?.role === 'client' && ['/portal','/portal/legacy','/welcome'].includes(requestedPath)) {
-          try {
-            const onboardingResponse = await fetch('/api/portal/onboarding');
-            const onboardingData = onboardingResponse.ok ? await onboardingResponse.json() : null;
-            const stage = onboardingData?.client?.onboarding_stage || 'existing';
-            const onboardingPath = stage === 'existing' || stage === 'complete' ? '/portal' : '/welcome';
-            if (requestedPath !== onboardingPath) { window.history.replaceState({}, '', onboardingPath); setCurrentPath(onboardingPath); }
-          } catch { /* Keep the current authenticated route if lifecycle lookup is unavailable. */ }
+          const isWhopReturn = new URLSearchParams(window.location.search).get('payment_return') === '1';
+          if (isWhopReturn) {
+            if (requestedPath !== '/welcome') { window.history.replaceState({}, '', window.location.pathname + window.location.search); setCurrentPath('/welcome'); }
+          } else {
+            try {
+              const onboardingResponse = await fetch('/api/portal/onboarding');
+              const onboardingData = onboardingResponse.ok ? await onboardingResponse.json() : null;
+              const stage = onboardingData?.client?.onboarding_stage || 'existing';
+              const onboardingPath = stage === 'existing' || stage === 'complete' ? '/portal' : '/welcome';
+              if (requestedPath !== onboardingPath) { window.history.replaceState({}, '', onboardingPath); setCurrentPath(onboardingPath); }
+            } catch { /* Keep the current authenticated route if lifecycle lookup is unavailable. */ }
+          }
         }
         if (activeUser?.role === 'admin' && ['/portal','/portal/legacy','/welcome','/client-login'].includes(requestedPath)) {
           window.history.replaceState({}, '', '/client-login');
