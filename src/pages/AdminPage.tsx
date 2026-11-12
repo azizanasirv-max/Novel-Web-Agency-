@@ -28,7 +28,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'contracts' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -88,6 +88,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [whopLinksMessage, setWhopLinksMessage] = useState<string | null>(null);
   const [savingWhopLinks, setSavingWhopLinks] = useState(false);
   const [contracts, setContracts] = useState<any[]>([]);
+  const [orderPackages,setOrderPackages]=useState<any[]>([]); const [orders,setOrders]=useState<any[]>([]); const [orderMessage,setOrderMessage]=useState(''); const [orderBusy,setOrderBusy]=useState(false);
   const [contractClientId, setContractClientId] = useState('');
   const [contractUrl, setContractUrl] = useState('');
   const [contractTitle, setContractTitle] = useState('Website Services Agreement');
@@ -106,7 +107,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes, contractsRes] = await Promise.all([
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes, contractsRes, orderPackagesRes, ordersRes] = await Promise.all([
         fetch('/api/admin/overview'),
         fetch('/api/admin/clients'),
         fetch('/api/admin/websites'),
@@ -115,7 +116,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
         fetch('/api/admin/payments'),
         fetch('/api/admin/client-requests'),
         fetch('/api/admin/whop-checkout-links'),
-        fetch('/api/admin/contracts')
+        fetch('/api/admin/order-packages'), fetch('/api/admin/orders')
       ]);
 
       if (ovRes.ok) {
@@ -146,7 +147,8 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
         const d = await reqRes.json();
         setRequests(d.requests || []);
       }
-      if (contractsRes.ok) { const d = await contractsRes.json(); setContracts(d.contracts || []); }
+      if (orderPackagesRes.ok) { const d=await orderPackagesRes.json(); setOrderPackages((d.packages||[]).map((p:any)=>({...p,price_usd:(p.price_cents/100).toFixed(2)}))); }
+      if (ordersRes.ok) { const d=await ordersRes.json(); setOrders(d.orders||[]); }
       if (whopLinksRes.ok) {
         const d = await whopLinksRes.json();
         const values = Object.fromEntries((d.links || []).map((item: any) => [item.plan_key, item.checkout_url || '']));
@@ -509,7 +511,7 @@ Novel Web Agency`;
         { id: 'overview', label: 'Overview', icon: Shield },
         { id: 'prospects', label: 'Prospects', icon: Users, count: prospects.length },
         { id: 'clients', label: 'Clients', icon: Users, count: clients.length },
-        { id: 'contracts', label: 'Contracts', icon: FileText, count: contracts.length },
+        { id: 'orders', label: 'Client orders', icon: FileText, count: orders.length },
         { id: 'services', label: 'Services', icon: Briefcase, count: services.length },
         { id: 'websites', label: 'Websites', icon: Globe, count: websites.length },
         { id: 'projects', label: 'Projects', icon: Briefcase, count: projects.length },
@@ -699,30 +701,12 @@ Novel Web Agency`;
 
 
 
-      {activeTab === 'contracts' && (
-        <section className="space-y-5">
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-            <div><h3 className="text-lg font-semibold">Assign an individual signing link</h3><p className="text-xs text-slate-500 mt-1">Create the agreement on Signiture.online, then paste its unique HTTPS link here. Each assignment creates a separate client-specific record.</p></div>
-            <form onSubmit={assignContractLink} className="grid gap-3 md:grid-cols-2">
-              <label className="text-xs font-medium">Client<select required value={contractClientId} onChange={e=>{setContractClientId(e.target.value);setContractUrl('');}} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3"><option value="">Select client</option>{clients.map((x:any)=><option key={x.id} value={x.id}>{x.company} — {x.contact_email}</option>)}</select></label>
-              <label className="text-xs font-medium">Contract title<input value={contractTitle} onChange={e=>setContractTitle(e.target.value)} maxLength={180} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3"/></label>
-              <label className="md:col-span-2 text-xs font-medium">Client's unique signing URL<input type="url" required value={contractUrl} onChange={e=>setContractUrl(e.target.value)} placeholder="https://" className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3"/></label>
-              <label className="md:col-span-2 text-xs font-medium">Internal note<textarea rows={2} value={contractNote} onChange={e=>setContractNote(e.target.value)} maxLength={2000} className="mt-1 w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent p-3"/></label>
-              <div className="md:col-span-2"><button disabled={contractBusy||!contractClientId} className="rounded-lg bg-indigo-600 px-5 py-3 text-xs font-semibold text-white disabled:opacity-50">{contractBusy?'Saving…':'Assign / Replace Contract URL'}</button></div>
-            </form>
-            {contractMessage&&<p role="status" className="rounded-lg bg-slate-100 dark:bg-slate-800 p-3 text-xs">{contractMessage}</p>}
-          </div>
-          <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 space-y-4">
-            <h3 className="text-lg font-semibold">Contract queue</h3>
-            {contracts.length===0?<p className="text-sm text-slate-500">No contracts assigned yet.</p>:contracts.map((x:any)=>(
-              <article key={x.id} className="rounded-xl border border-slate-200 dark:border-slate-700 p-4 space-y-3">
-                <div className="flex flex-wrap items-start justify-between gap-3"><div><div className="font-semibold text-sm">{x.client_company} · {x.client_name}</div><div className="text-xs text-slate-500">{x.contact_email}</div><div className="text-xs mt-2">Status: <strong>{x.contract_hold?'ON HOLD':x.status}</strong></div></div><div className="flex flex-wrap gap-2">{x.manual_signing_url&&<a href={x.manual_signing_url} target="_blank" rel="noopener noreferrer" className="rounded-lg border px-3 py-2 text-xs">Open signing URL</a>}{x.signed_pdf_uploaded_at&&<a href={'/api/admin/contracts/'+x.id+'/download'} className="rounded-lg border px-3 py-2 text-xs">Download signed PDF</a>}{x.audit_certificate_uploaded_at&&<a href={'/api/admin/contracts/'+x.id+'/download?type=certificate'} className="rounded-lg border px-3 py-2 text-xs">Download certificate</a>}</div></div>
-                <div className="grid gap-1 text-[11px] text-slate-500 sm:grid-cols-3"><span>Opened: {x.opened_at?new Date(x.opened_at).toLocaleString():'Not yet'}</span><span>Returned: {x.returned_at?new Date(x.returned_at).toLocaleString():'Not yet'}</span><span>Signed PDF: {x.signed_pdf_uploaded_at?'Uploaded':'Missing'}</span></div>
-                <div className="flex flex-wrap items-center gap-2"><label className="rounded-lg border px-3 py-2 text-xs">Upload signed PDF<input type="file" accept="application/pdf,.pdf" disabled={contractBusy} className="ml-2 max-w-[190px]" onChange={e=>{void uploadContractPdf(x.id,'signed_pdf',e.target.files?.[0]);e.currentTarget.value='';}}/></label><label className="rounded-lg border px-3 py-2 text-xs">Upload audit certificate<input type="file" accept="application/pdf,.pdf" disabled={contractBusy} className="ml-2 max-w-[190px]" onChange={e=>{void uploadContractPdf(x.id,'audit_certificate',e.target.files?.[0]);e.currentTarget.value='';}}/></label><button disabled={contractBusy||!x.signed_pdf_uploaded_at} onClick={()=>void contractAction(x.id,'verify')} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-40">Verify</button><button disabled={contractBusy} onClick={()=>void contractAction(x.id,'reject')} className="rounded-lg border border-rose-300 px-3 py-2 text-xs text-rose-700">Reject</button><button disabled={contractBusy} onClick={()=>void contractAction(x.id,'suspend')} className="rounded-lg border border-rose-300 px-3 py-2 text-xs text-rose-700">Suspend progress</button>{x.contract_hold&&<button disabled={contractBusy} onClick={()=>void contractAction(x.id,'restore')} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs text-white">Restore progress</button>}</div>
-                {x.admin_note&&<p className="text-xs text-slate-500">Note: {x.admin_note}</p>}
-              </article>
-            ))}
-          </div>
+      {activeTab === 'orders' && (
+        <section className="space-y-6">
+          <div className="rounded-xl border bg-white p-6 space-y-4 dark:bg-slate-900"><h3 className="text-lg font-semibold">Three client package options</h3><p className="text-xs text-slate-500">Configure USD prices independently. Existing Whop settings are not changed.</p>
+          <div className="grid gap-4 md:grid-cols-3">{orderPackages.map((p:any)=><div key={p.package_key} className="rounded-xl border p-4 space-y-3"><b className="capitalize">{p.package_key}</b><label className="block text-xs">Name<input value={p.name} onChange={e=>setOrderPackages((v:any[])=>v.map(x=>x.package_key===p.package_key?{...x,name:e.target.value}:x))} className="mt-1 w-full rounded border bg-transparent p-2"/></label><label className="block text-xs">Price (USD)<input type="number" min="1" step=".01" value={p.price_usd} onChange={e=>setOrderPackages((v:any[])=>v.map(x=>x.package_key===p.package_key?{...x,price_usd:e.target.value}:x))} className="mt-1 w-full rounded border bg-transparent p-2"/></label><label className="block text-xs">Description<textarea rows={3} value={p.description} onChange={e=>setOrderPackages((v:any[])=>v.map(x=>x.package_key===p.package_key?{...x,description:e.target.value}:x))} className="mt-1 w-full rounded border bg-transparent p-2"/></label></div>)}</div>
+          <button disabled={orderBusy} onClick={async()=>{setOrderBusy(true);try{const res=await fetch('/api/admin/order-packages',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({packages:orderPackages.map(p=>({...p,price_cents:Math.round(Number(p.price_usd)*100)}))})});const d=await res.json();if(!res.ok)throw new Error(d.message||'Save failed');setOrderMessage('Package prices saved.');await fetchAllData();}catch(e:any){setOrderMessage(e.message);}finally{setOrderBusy(false);}}} className="rounded-lg bg-slate-950 px-5 py-3 text-xs font-semibold text-white">{orderBusy?'Saving…':'Save package prices'}</button>{orderMessage&&<p className="text-xs">{orderMessage}</p>}</div>
+          <div className="rounded-xl border bg-white p-6 space-y-3 dark:bg-slate-900"><h3 className="text-lg font-semibold">Client orders</h3>{orders.length===0?<p className="text-sm text-slate-500">No client orders yet.</p>:orders.map((o:any)=><article key={o.id} className="rounded-xl border p-4"><b>{o.client_company||o.client_name}</b><p className="text-xs text-slate-500">{o.contact_email} · {o.package_name_snapshot||'Package not selected'}</p><p className="mt-2 text-sm">{'$'}{(o.total_cents/100).toFixed(2)} USD · {o.payment_status} · {o.project_progress}% complete</p><p className="text-xs text-slate-500">Agreement: {o.agreement_accepted_at?'Accepted':'Pending'} · Status: {o.project_status}</p></article>)}</div>
         </section>
       )}
 
