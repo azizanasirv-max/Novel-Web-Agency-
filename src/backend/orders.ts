@@ -139,13 +139,12 @@ export function registerOrderRoutes(app: Hono<Env>) {
       method:'POST',
       headers:{...headers,'Idempotency-Key':paymentIntentId},
       body:JSON.stringify({
-        account_id:company.company_id,
         plan:{
-          product_id:productId,plan_type:'one_time',
-          release_method:'buy_now',currency:'usd',initial_price:amountCents/100,
+          company_id:company.company_id,product_id:productId,
+          force_create_new_plan:true,initial_price:amountCents/100,
           renewal_price:0,title:planTitle,
           description:'One-time Novel Web Agency website project payment.',
-          visibility:'hidden',unlimited_stock:true
+          unlimited_stock:true
         },
         mode:'payment',redirect_url:redirectUrl,metadata
       })
