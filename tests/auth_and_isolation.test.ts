@@ -806,7 +806,7 @@ describe('Whop one-time order checkout architecture', () => {
           plan:{id:'plan_variant_123'},
           metadata:{
             nexus_order_id:'order-checkout-1',
-            nexus_payment_intent_id:String(db.prepare('SELECT id FROM client_order_payment_intents WHERE order_id=?').get('order-checkout-1')?.id||''),
+            nexus_payment_intent_id:String((db.prepare('SELECT id FROM client_order_payment_intents WHERE order_id=?').get('order-checkout-1') as any)?.id||''),
             nexus_client_id:'client-checkout-1',
             nexus_payment_choice:'deposit',
             nexus_expected_amount_cents:'24950'
