@@ -60,7 +60,7 @@ export default function App() {
         if (activeUser?.role === 'client' && ['/portal','/portal/legacy','/welcome'].includes(requestedPath)) {
           const isWhopReturn = new URLSearchParams(window.location.search).get('payment_return') === '1';
           if (isWhopReturn) {
-            if (requestedPath !== '/welcome') { window.history.replaceState({}, '', window.location.pathname + window.location.search); setCurrentPath('/welcome'); }
+            if (requestedPath !== '/welcome') { window.history.replaceState({}, '', '/welcome' + window.location.search); setCurrentPath('/welcome'); }
           } else {
             try {
               const onboardingResponse = await fetch('/api/portal/onboarding');
