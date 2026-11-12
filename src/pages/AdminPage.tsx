@@ -107,7 +107,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes, contractsRes, orderPackagesRes, ordersRes] = await Promise.all([
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes, orderPackagesRes, ordersRes] = await Promise.all([
         fetch('/api/admin/overview'),
         fetch('/api/admin/clients'),
         fetch('/api/admin/websites'),
