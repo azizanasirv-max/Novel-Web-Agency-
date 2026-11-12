@@ -113,7 +113,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const intentKey='nexus-order-'+order.id+'-'+choice+'-'+amountCents;
     // Reuse the product attached to the existing Whop setup plan, but create a
     // separate hidden one-time plan for this order. Existing Whop plans are never edited.
-    const basePlan=await db.queryFirst<any>("SELECT plan_id FROM whop_plan_config WHERE plan_key='setup' AND company_id='primary'");
+    const basePlan=await db.queryFirst<any>("SELECT plan_id FROM whop_plan_config WHERE plan_key='setup' AND company_id=(SELECT company_id FROM whop_company_config WHERE id='primary')");
     if(!basePlan?.plan_id)return c.json({error:'Configuration Required',message:'Configure the existing Whop setup plan before enabling order checkout.'},503);
     const headers={Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json'};
     const baseResponse=await fetch('https://api.whop.com/api/v1/plans/'+encodeURIComponent(basePlan.plan_id),{headers});
