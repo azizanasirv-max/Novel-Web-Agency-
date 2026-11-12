@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { WorkspaceShell } from '../components/WorkspaceShell';
 import {
   Shield,
   Users,
@@ -501,37 +502,25 @@ Novel Web Agency`;
   }
 
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      
-      {/* Header Bar */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-semibold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider">
-            <Shield className="w-4 h-4" /> Agency Operations & Delivery Engine
-          </div>
-          <h1 className="text-3xl font-bold tracking-tight text-slate-900 dark:text-white mt-1">
-            Private Admin Control Center
-          </h1>
-        </div>
-
-        <div className="flex items-center gap-3">
-          <button onClick={() => setActiveTab('contracts')} className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 rounded-lg">Contracts</button>
-          <button
-            onClick={fetchAllData}
-            disabled={loading}
-            className="p-2 rounded-lg text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 transition-colors"
-            title="Refresh Data"
-          >
-            <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-          </button>
-          
-          <button
-            onClick={() => setShowAddProspect(true)}
-            className="px-4 py-2 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg transition-colors flex items-center gap-2 shadow-sm"
-          >
-            <Plus className="w-4 h-4" /> Add Prospect Lead
-          </button>
-        </div>
+    <WorkspaceShell mode="admin" user={user} activeSection={activeTab}
+      onSelect={(id) => setActiveTab(id as typeof activeTab)} onRefresh={fetchAllData} loading={loading}
+      items={[
+        { id: 'overview', label: 'Overview', icon: Shield },
+        { id: 'prospects', label: 'Prospects', icon: Users, count: prospects.length },
+        { id: 'clients', label: 'Clients', icon: Users, count: clients.length },
+        { id: 'contracts', label: 'Contracts', icon: FileText, count: contracts.length },
+        { id: 'services', label: 'Services', icon: Briefcase, count: services.length },
+        { id: 'websites', label: 'Websites', icon: Globe, count: websites.length },
+        { id: 'projects', label: 'Projects', icon: Briefcase, count: projects.length },
+        { id: 'payments', label: 'Payments', icon: DollarSign, count: payments.length },
+        { id: 'requests', label: 'Requests', icon: Send, count: requests.length },
+        { id: 'settings', label: 'Settings', icon: Settings }
+      ]}>
+      <div className="flex flex-wrap items-end justify-between gap-4 mb-7">
+        <div><div className="flex items-center gap-2 text-[10px] font-bold text-emerald-700 uppercase tracking-[.16em]"><Shield className="w-4 h-4"/> Agency operations</div>
+          <h1 className="text-3xl font-extrabold text-slate-900 dark:text-white mt-2">Agency workspace</h1>
+          <p className="mt-2 text-sm text-slate-500">Manage clients, delivery and operations from one secure workspace.</p></div>
+        <button onClick={() => setShowAddProspect(true)} className="px-4 py-2.5 text-xs font-semibold text-white bg-indigo-600 rounded-lg flex items-center gap-2 shadow-sm"><Plus className="w-4 h-4"/> Add prospect</button>
       </div>
 
       {error && (
@@ -540,39 +529,6 @@ Novel Web Agency`;
           <span>{error}</span>
         </div>
       )}
-
-      {/* Navigation Tabs */}
-      <div className="flex overflow-x-auto space-x-2 border-b border-slate-200 dark:border-slate-800 pb-2 text-xs font-medium">
-        {[
-          { id: 'overview', label: 'Overview & MRR', icon: Shield },
-          { id: 'prospects', label: `Prospects (${prospects.length})`, icon: Users },
-          { id: 'clients', label: `Clients (${clients.length})`, icon: Users },
-          { id: 'contracts', label: `Contracts (${contracts.length})`, icon: FileText },
-          { id: 'services', label: `Services (${services.length})`, icon: Briefcase },
-          { id: 'websites', label: `Websites (${websites.length})`, icon: Globe },
-          { id: 'projects', label: `Projects (${projects.length})`, icon: Briefcase },
-          { id: 'payments', label: `Payments (${payments.length})`, icon: DollarSign },
-          { id: 'requests', label: `Revision Requests (${requests.length})`, icon: Send },
-          { id: 'settings', label: 'Payment Settings', icon: Settings },
-        ].map(tab => {
-          const Icon = tab.icon;
-          const active = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-2 px-4 py-2 rounded-lg transition-colors whitespace-nowrap ${
-                active
-                  ? 'bg-indigo-600 text-white shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              <Icon className="w-4 h-4" />
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
@@ -1146,6 +1102,6 @@ Novel Web Agency`;
           </div>
         </div>
       )}
-    </div>
+    </WorkspaceShell>
   );
 };
