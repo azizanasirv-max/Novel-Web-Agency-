@@ -24,9 +24,10 @@ import { Prospect, Project, Payment, ClientRequest, Service, ClientService, Proj
 interface AdminPageProps {
   navigate: (path: string) => void;
   user: any | null;
+  onLogout?: () => void;
 }
 
-export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user }) => {
+export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
   const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'contracts' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
@@ -502,7 +503,7 @@ Novel Web Agency`;
   }
 
   return (
-    <WorkspaceShell mode="admin" user={user} activeSection={activeTab}
+    <WorkspaceShell mode="admin" user={user} onLogout={onLogout} activeSection={activeTab}
       onSelect={(id) => setActiveTab(id as typeof activeTab)} onRefresh={fetchAllData} loading={loading}
       items={[
         { id: 'overview', label: 'Overview', icon: Shield },
