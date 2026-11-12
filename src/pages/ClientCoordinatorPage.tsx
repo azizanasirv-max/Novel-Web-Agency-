@@ -2,8 +2,8 @@ import React,{useEffect,useState} from 'react';
 import { BrandLoader } from '../components/BrandLoader';
 
 type OnboardingData={client:any};
-const stages=['portfolio','business_info','payment','onboarding','complete'];
-const titles=['Portfolio','Business information','Payment','Onboarding','Workspace'];
+const stages=['portfolio','business_info','contract','payment','onboarding','complete'];
+const titles=['Portfolio','Business information','Contract','Payment','Onboarding','Workspace'];
 export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:any}> = ({navigate,user})=>{
  const [data,setData]=useState<OnboardingData|null>(null);
  const [loading,setLoading]=useState(true);
@@ -60,7 +60,19 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
   return()=>{active=false;window.clearInterval(timer);};
  },[]);
  const stage=data?.client?.onboarding_stage||'invited';
- const step=stage==='invited'?0:Math.max(0,stages.indexOf(stage));
+ const step=stage==='invited'?0:stage==='contract_hold'?2:Math.max(0,stages.indexOf(stage));
+
+ const openContract=()=>{
+  const url=data?.client?.contract?.manual_signing_url;
+  if(!url)return;
+  window.open(url,'_blank','noopener,noreferrer');
+  void fetch('/api/portal/onboarding/contract/open',{method:'POST'}).catch(()=>{});
+ };
+ const returnFromContract=async()=>{
+  setBusy(true);setError('');
+  try{const r=await fetch('/api/portal/onboarding/contract/return',{method:'POST'});const d=await r.json();if(!r.ok)throw new Error(d.message||'Could not record your return.');setMessage('Return recorded. You may continue to payment. The agency will review the signed agreement separately.');await load();}
+  catch(e:any){setError(e.message||'Could not continue.');}finally{setBusy(false);}
+ };
  const saveProfile=async(e:React.FormEvent)=>{e.preventDefault();setBusy(true);setError('');try{const r=await fetch('/api/portal/onboarding/business-profile',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(profile)});const d=await r.json();if(!r.ok)throw new Error(d.message||'Could not save business information.');await load();}catch(e:any){setError(e.message);}finally{setBusy(false);}};
 
 
@@ -99,6 +111,11 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
      <label className="sm:col-span-2 text-sm font-medium">Main services or products (optional)<textarea rows={3} value={profile.services} onChange={e=>setProfile(v=>({...v,services:e.target.value}))} className="mt-2 w-full border border-slate-200 rounded-lg p-3 text-sm font-normal"/></label>
      <div className="sm:col-span-2 pt-2"><button disabled={busy} className="bg-slate-950 text-white rounded-lg px-6 py-3 text-sm font-semibold">{busy?'Saving…':'Save and continue →'}</button></div>
     </form></section>:null}
+
+   {stage==='contract'?<section className="space-y-6"><div><p className="text-xs uppercase tracking-wider text-slate-500">Step 3 · Agreement</p><h1 className="text-3xl font-semibold mt-2">Review and sign your agreement</h1><p className="text-sm text-slate-600 mt-2 max-w-2xl">Your agreement opens in a separate browser tab. Complete signing there, then return to this page and select “I've signed — continue”. You can proceed to payment while the agency reviews the completed document.</p></div>
+    {data.client.contract?.contract_hold?<div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">Your contract is temporarily on hold. Please contact Novel Web Agency.</div>:data.client.contract?.manual_signing_url?<div className="rounded-xl border border-slate-200 p-5 space-y-4"><div><p className="font-semibold">{data.client.contract.title||'Website Services Agreement'}</p><p className="text-xs text-slate-500 mt-1">Private signing link assigned to your account.</p></div><button type="button" onClick={openContract} className="rounded-lg bg-slate-950 px-5 py-3 text-sm font-semibold text-white">Open secure signing page ↗</button><p className="text-xs text-slate-500">Keep this NexusWeb tab open. After signing, return here.</p><button type="button" disabled={busy} onClick={()=>void returnFromContract()} className="rounded-lg border border-slate-300 px-5 py-3 text-sm font-semibold disabled:opacity-50">{busy?'Recording…':"I've signed — continue to payment →"}</button></div>:<div className="rounded-xl border border-amber-200 bg-amber-50 p-5 text-sm text-amber-900">Your individual contract link is not assigned yet. Payment will become available once the agency assigns it.</div>}
+   </section>:null}
+   {stage==='contract_hold'?<section className="space-y-4"><p className="text-xs uppercase tracking-wider text-rose-600">Contract review required</p><h1 className="text-3xl font-semibold">Your next step is temporarily paused</h1><p className="text-sm text-slate-600">The agency has paused progress while reviewing your agreement. Contact Novel Web Agency if you need to correct or replace your signature.</p></section>:null}
    {stage==='payment'?<section className="space-y-6"><div><p className="text-xs uppercase tracking-wider text-slate-500">Step 3 · Secure payment</p><h1 className="text-3xl font-semibold mt-2">Choose your website plan</h1><p className="text-sm text-slate-600 mt-2 max-w-2xl">Select a service plan. You will complete payment on Whop's secure hosted checkout page and return here afterward. Use the same email address as your client portal account so we can match your payment.</p><div className="rounded-xl border border-amber-200 bg-amber-50 p-4"><p className="font-semibold text-amber-950">Temporary testing option</p><p className="mt-1 text-sm text-amber-900">Skip payment to test the remaining onboarding and workspace. This records a test skip, not a payment. Payment will be required when testing is finished.</p>{String(user?.email||data.client.contact_email||'').trim().toLowerCase()==='novelwebagency@gmail.com'&&<button type="button" disabled={busy} onClick={()=>void skipPaymentForTest()} className="mt-3 rounded-lg border border-amber-300 bg-white px-4 py-2 text-sm font-semibold text-amber-950 disabled:opacity-50">{busy?'Please wait…':'Skip payment for testing only'}</button>}</div></div>
     <div className="grid md:grid-cols-3 gap-4">
      {[{key:'setup',name:'Website Launch',price:'$499.99',period:'one-time',description:'Website design, development and launch setup.',items:['Website design and development','Publishing and launch setup','Initial project handover']},{key:'growth',name:'Growth Website Care',price:'$149.99',period:'per month',description:'Expanded ongoing website care.',items:['Ongoing website maintenance','Content corrections and support','Troubleshooting and upkeep']},{key:'essential',name:'Essential Website Care',price:'$99.99',period:'per month',description:'Ongoing website care for your business.',items:['Routine website updates','Reasonable content corrections','Basic troubleshooting']}].map(plan=><article key={plan.key} className="rounded-2xl border border-slate-200 p-5 flex flex-col"><p className="text-sm font-semibold">{plan.name}</p><div className="mt-4"><span className="text-3xl font-semibold">{plan.price}</span><span className="text-sm text-slate-500 ml-2">{plan.period}</span></div><p className="text-sm text-slate-600 mt-3 min-h-10">{plan.description}</p><ul className="space-y-2 mt-5 text-sm text-slate-700 flex-1">{plan.items.map(item=><li key={item}>✓ {item}</li>)}</ul><button disabled={busy} onClick={()=>void startCheckout(plan.key)} className="mt-6 w-full rounded-lg bg-slate-950 text-white px-4 py-3 text-sm font-semibold">{checkoutPlanKey===plan.key?'Preparing selected plan…':'Continue to secure checkout'}</button></article>)}
