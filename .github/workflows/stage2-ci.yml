@@ -89,5 +89,5 @@ jobs:
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/portal/onboarding")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/portal/onboarding/checkout-intent")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"type":"payment.succeeded","data":{"id":"pay_smoke_test"}}' "$BASE/api/webhooks/whop")" = "401"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/contracts")" = "404"
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/contracts")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/webhooks/signwell")" = "404"
