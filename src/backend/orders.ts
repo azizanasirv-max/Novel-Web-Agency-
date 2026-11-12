@@ -1,0 +1,102 @@
+import { Hono } from 'hono';
+import crypto from 'node:crypto';
+import { getDb } from './db';
+import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
+import { logAuditEvent } from './auth';
+
+const text = (v: unknown, max: number) => typeof v === 'string' ? v.trim().slice(0, max) : '';
+const agreement = {
+  version: 1,
+  title: 'Website Design & Development Agreement',
+  sections: [
+    { title: 'Project scope', body: 'Novel Web Agency will deliver the website services included in the package selected in this order. Additional work outside that scope requires written approval and may be quoted separately.' },
+    { title: 'Client responsibilities', body: 'The client will provide accurate business information, brand assets, content, approvals and access reasonably required to complete the project.' },
+    { title: 'Timeline and revisions', body: 'Work begins after the required initial payment and receipt of essential materials. Delivery dates are estimates and may change when client feedback or materials are delayed. Included revisions are limited to the selected package scope.' },
+    { title: 'Payment', body: 'The selected upfront amount is due before production begins. Any remaining balance is due before final handover or publication. Third-party fees, domain renewals and optional ongoing care are separate unless expressly included.' },
+    { title: 'Ownership and third parties', body: 'After all agreed project fees are paid, the client receives the agreed website deliverables. Third-party platforms, fonts, plugins and services remain subject to their own licence terms.' },
+    { title: 'Cancellation and communication', body: 'Either party should raise concerns promptly in writing. Work already completed and approved third-party costs remain payable. Project communication and approvals are recorded in the client workspace.' }
+  ]
+};
+
+export function registerOrderRoutes(app: Hono<Env>) {
+  app.get('/api/admin/order-packages', requireAdmin, async c => {
+    const db=getDb(c.env?.DB);
+    return c.json({packages:await db.query<any>('SELECT * FROM order_packages ORDER BY sort_order')});
+  });
+  app.put('/api/admin/order-packages', requireAdmin, async c => {
+    const body=await c.req.json().catch(()=>({}));
+    if(!Array.isArray(body.packages)||body.packages.length!==3) return c.json({error:'Validation Error',message:'Exactly three package options are required.'},400);
+    const db=getDb(c.env?.DB); const now=new Date().toISOString();
+    const keys=['basic','standard','premium'];
+    for(let i=0;i<3;i++){
+      const p=body.packages[i]; const key=keys[i]; const name=text(p?.name,80); const description=text(p?.description,500);
+      const price=Number(p?.price_cents); const features=Array.isArray(p?.features)?p.features.slice(0,12).map((x:unknown)=>text(x,180)).filter(Boolean):[];
+      if(!name||!Number.isSafeInteger(price)||price<100||price>100000000) return c.json({error:'Validation Error',message:'Each package needs a name and a valid USD price.'},400);
+      await db.execute('UPDATE order_packages SET name=?,price_cents=?,description=?,features_json=?,is_active=?,sort_order=?,updated_at=? WHERE package_key=?',[name,price,description,JSON.stringify(features),p?.is_active===false?0:1,i+1,now,key]);
+    }
+    await logAuditEvent(db,c.get('user').id,null,'ORDER_PACKAGES_UPDATED','ORDER_PACKAGE','catalogue',null,c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,packages:await db.query<any>('SELECT * FROM order_packages ORDER BY sort_order')});
+  });
+  app.get('/api/admin/orders', requireAdmin, async c => {
+    const db=getDb(c.env?.DB);
+    return c.json({orders:await db.query<any>('SELECT o.*,c.name AS client_name,c.company AS client_company,c.contact_email FROM client_orders o JOIN clients c ON c.id=o.client_id ORDER BY o.updated_at DESC')});
+  });
+  app.patch('/api/admin/orders/:id', requireAdmin, async c => {
+    const db=getDb(c.env?.DB); const id=c.req.param('id'); const old=await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[id]);
+    if(!old)return c.json({error:'Not Found'},404);
+    const b=await c.req.json().catch(()=>({})); const status=text(b.project_status,40); const progress=Number(b.project_progress);
+    const paid=b.paid_cents===undefined?old.paid_cents:Number(b.paid_cents);
+    if(status&&!['not_started','discovery','design','development','client_review','launch','delivered'].includes(status))return c.json({error:'Validation Error',message:'Invalid project status.'},400);
+    if(!Number.isInteger(progress)||progress<0||progress>100||!Number.isInteger(paid)||paid<0||paid>old.total_cents)return c.json({error:'Validation Error',message:'Invalid progress or payment amount.'},400);
+    const delivery=text(b.delivery_url,1000); const review=text(b.review_url,1000); const care=text(b.care_subscription_url,1000);
+    for(const u of [delivery,review,care])if(u){try{const x=new URL(u);if(x.protocol!=='https:')throw 0;}catch{return c.json({error:'Validation Error',message:'Links must be valid HTTPS URLs.'},400);}}
+    const now=new Date().toISOString(); const payStatus=paid>=old.total_cents?'paid':paid>0?'partially_paid':old.payment_status;
+    await db.execute('UPDATE client_orders SET project_status=?,project_progress=?,paid_cents=?,payment_status=?,delivery_url=?,review_url=?,care_subscription_url=?,delivery_approved_at=CASE WHEN ? IS NOT NULL AND ?=100 THEN COALESCE(delivery_approved_at,?) ELSE delivery_approved_at END,updated_at=? WHERE id=?',
+      [status||old.project_status,progress,paid,payStatus,delivery||old.delivery_url,review||old.review_url,care||old.care_subscription_url,delivery||null,progress,now,now,id]);
+    await logAuditEvent(db,c.get('user').id,old.client_id,'CLIENT_ORDER_UPDATED','CLIENT_ORDER',id,{project_status:status||old.project_status,project_progress:progress,paid_cents:paid},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,order:await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[id])});
+  });
+  app.get('/api/portal/order', requireAuth, async c => {
+    const user=c.get('user'); if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+    const db=getDb(c.env?.DB); const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
+    let order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
+    if(!order){const id='ord-'+crypto.randomUUID();const now=new Date().toISOString();await db.execute('INSERT INTO client_orders (id,client_id,created_at,updated_at) VALUES (?,?,?,?)',[id,user.client_id,now,now]);order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[id]);}
+    let details={};try{details=JSON.parse(order.business_details_json||'{}');}catch{}
+    return c.json({order,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement});
+  });
+  app.put('/api/portal/order', requireAuth, async c => {
+    const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+    const db=getDb(c.env?.DB);const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);if(!order)return c.json({error:'Not Found'},404);
+    if(order.agreement_accepted_at||order.payment_status!=='not_requested')return c.json({error:'Locked',message:'This order has been submitted and can no longer be edited.'},409);
+    const b=await c.req.json().catch(()=>({}));const p=await db.queryFirst<any>('SELECT * FROM order_packages WHERE package_key=? AND is_active=1',[text(b.package_key,20)]);
+    if(!p)return c.json({error:'Validation Error',message:'Choose an available package.'},400);
+    const details={business_name:text(b.business_name,160),phone:text(b.phone,50),email:text(b.email,180).toLowerCase(),hours:text(b.hours,1000),services:text(b.services,3000),assets_url:text(b.assets_url,1000),preview_url:text(b.preview_url,1000)};
+    if(details.business_name.length<2||details.phone.length<5||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(details.email))return c.json({error:'Validation Error',message:'Enter a business name, valid email and phone number.'},400);
+    if(details.assets_url){try{if(new URL(details.assets_url).protocol!=='https:')throw 0;}catch{return c.json({error:'Validation Error',message:'Asset folder link must use HTTPS.'},400);}}
+    const now=new Date().toISOString();await db.execute('UPDATE client_orders SET package_key=?,package_name_snapshot=?,total_cents=?,upfront_cents=?,business_details_json=?,updated_at=? WHERE id=?',[p.package_key,p.name,p.price_cents,Math.ceil(p.price_cents/2),JSON.stringify(details),now,order.id]);
+    await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_DETAILS_SAVED','CLIENT_ORDER',order.id,{package_key:p.package_key},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,order:await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[order.id])});
+  });
+  app.post('/api/portal/order/accept-agreement', requireAuth, async c => {
+    const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+    const db=getDb(c.env?.DB);const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
+    if(!order||!order.package_key||!order.total_cents)return c.json({error:'Conflict',message:'Save your package and business details first.'},409);
+    if(order.agreement_accepted_at)return c.json({success:true,order});
+    const b=await c.req.json().catch(()=>({}));const signer=text(b.signer,120);
+    if(!b.accepted||signer.length<2)return c.json({error:'Validation Error',message:'Confirm acceptance and enter your full name.'},400);
+    const now=new Date().toISOString();const snapshot={...agreement,package_name:order.package_name_snapshot,total_cents:order.total_cents,upfront_cents:order.upfront_cents,accepted_by:signer,accepted_at:now};
+    await db.execute('UPDATE client_orders SET agreement_accepted_at=?,agreement_signer=?,agreement_snapshot_json=?,updated_at=? WHERE id=?',[now,signer,JSON.stringify(snapshot),now,order.id]);
+    await logAuditEvent(db,user.id,user.client_id,'CLIENT_AGREEMENT_ACCEPTED','CLIENT_ORDER',order.id,{version:1,signer},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,order:await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[order.id])});
+  });
+  app.post('/api/portal/order/payment-request', requireAuth, async c => {
+    const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+    const db=getDb(c.env?.DB);const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
+    if(!order?.agreement_accepted_at)return c.json({error:'Conflict',message:'Accept the in-app agreement before requesting payment.'},409);
+    const b=await c.req.json().catch(()=>({}));const choice=b.choice==='full'?'full':b.choice==='deposit'?'deposit':'';
+    if(!choice)return c.json({error:'Validation Error',message:'Choose full payment or the 50% deposit.'},400);
+    const now=new Date().toISOString();await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=?",[choice,now,order.id]);
+    await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_PAYMENT_REQUESTED','CLIENT_ORDER',order.id,{choice,amount_cents:choice==='full'?order.total_cents:order.upfront_cents},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,message:'Your payment request has been recorded. The agency will provide the approved payment instructions. Existing Whop checkout configuration has not been changed.'});
+  });
+}
