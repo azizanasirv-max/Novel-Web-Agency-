@@ -1157,7 +1157,7 @@ async function ensureWhopPlanPricing(apiKey:string, planId:string, planKey:strin
     renewal_price:recurring?expectedCents/100:0,
     billing_period:recurring?30:null
   };
-  const headers={Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json'};
+  const headers={Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-27-2','Content-Type':'application/json'};
   const endpoint='https://api.whop.com/api/v1/plans/'+encodeURIComponent(planId);
   const read=await fetch(endpoint,{method:'GET',headers});
   const current:any=await read.json().catch(()=>({}));
@@ -1203,7 +1203,7 @@ app.post('/api/webhooks/whop', async (c) => {
   if(already) return c.json({received:true,duplicate:true});
   const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
   if(!apiKey) return c.json({error:'Configuration Required'},503);
-  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1'}});
+  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-27-2'}});
   const payment:any=await paymentResponse.json().catch(()=>({}));
   if(!paymentResponse.ok) return c.json({error:'Whop Verification Failed'},502);
   if(payment.id!==paymentId || payment.status!=='paid' || payment.substatus!=='succeeded' || payment.refunded_at || whopMoney(payment.refunded_amount||0)>0) {
@@ -1940,7 +1940,7 @@ app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
   const redirectUrl=new URL('/welcome?payment_return=1',c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').toString();
   const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
     method:'POST',
-    headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json','Idempotency-Key':id},
+    headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-27-2','Content-Type':'application/json','Idempotency-Key':id},
     body:JSON.stringify({account_id:'biz_dNJUcgXngi3Nuv',plan_id:configured.plan_id,mode:'payment',redirect_url:redirectUrl,metadata:{nexus_intent_id:id,nexus_client_id:client.id}})
   });
   const checkout:any=await checkoutResponse.json().catch(()=>({}));
