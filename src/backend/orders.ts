@@ -151,6 +151,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
         company_id:company.company_id,
         product_id:productId,
         plan_type:'one_time',
+        billing_period:null,
         currency:'usd',
         initial_price:amountCents/100,
         renewal_price:0,
