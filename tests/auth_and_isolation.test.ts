@@ -768,7 +768,7 @@ describe('Whop one-time order checkout architecture', () => {
   it('creates a version-pinned inline one-time variant checkout and verifies its payment webhook', async () => {
     const db=getLocalSqliteDb();
     const now=new Date().toISOString();
-    db.prepare("INSERT INTO whop_company_config (id,company_id,created_at) VALUES ('primary','biz_test_account',?)").run(now);
+    db.prepare("UPDATE whop_company_config SET company_id=? WHERE id='primary'").run('biz_test_account');
     db.prepare(
       'INSERT INTO client_orders (id,client_id,package_key,package_name_snapshot,total_cents,upfront_cents,agreement_accepted_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)'
     ).run('order-checkout-1','client-checkout-1','basic','Basic',49900,24950,now,now,now);
