@@ -116,6 +116,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     }
     const paymentIntentId='co-pay-'+crypto.randomUUID();
     const appUrl='https://novel-web-agency.aziza-naser-et.workers.dev';
+    const redirectUrl=new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
     // Reuse the product attached to the existing Whop setup plan, but create a
     // separate hidden one-time plan for this order. Existing Whop plans are never edited.
     const basePlan=await db.queryFirst<any>("SELECT plan_id FROM whop_plan_config WHERE plan_key='setup' AND company_id=(SELECT company_id FROM whop_company_config WHERE id='primary')");
@@ -157,7 +158,6 @@ export function registerOrderRoutes(app: Hono<Env>) {
       console.error('[WHOP_ORDER_CHECKOUT_CONFIGURATION_FAILED]',{status:checkoutResponse.status,orderId:order.id});
       return c.json({error:'Checkout Unavailable',message:'Whop could not configure the secure checkout redirect. No payment was taken. Please try again.'},502);
     }
-    const redirectUrl=new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
     const now=new Date().toISOString();
     await db.execute('INSERT INTO client_order_payment_intents (id,order_id,client_id,plan_id,choice,amount_cents,checkout_url,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,\'pending\',?,?)',
       [paymentIntentId,order.id,user.client_id,createdPlan.id,choice,amountCents,purchaseUrl,now,now]);
