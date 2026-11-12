@@ -1217,36 +1217,38 @@ app.post('/api/webhooks/whop', async (c) => {
   const email=String(payment.customer_email||payment.customer?.email||payment.user?.email||payment.user_email||payment.membership?.user?.email||'').trim().toLowerCase();
   if(!email) return c.json({error:'Payment customer email missing'},409);
 
-  // New seven-stage orders are matched by signed checkout metadata and exact amount,
-  // independently of the legacy fixed-price plan catalogue.
+  // New seven-stage orders are matched to a persisted one-time checkout intent.
   const metadata=payment.plan?.metadata||payment.metadata||payment.checkout_configuration?.metadata||payment.checkout?.metadata||{};
   const orderId=String(metadata.nexus_order_id||'');
-  if(orderId){
-    if(!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Order payment amount or currency is invalid'},409);
-    const order=await db.queryFirst<any>(
-      'SELECT o.*,cl.contact_email FROM client_orders o JOIN clients cl ON cl.id=o.client_id WHERE o.id=?',
-      [orderId]
+  const paymentIntentId=String(metadata.nexus_payment_intent_id||'');
+  if(orderId||paymentIntentId){
+    if(!orderId||!paymentIntentId||!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Order payment metadata or currency is invalid'},409);
+    const intent=await db.queryFirst<any>(
+      "SELECT i.*,o.total_cents,o.paid_cents,o.payment_status,cl.contact_email FROM client_order_payment_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? AND i.order_id=? AND i.plan_id=? AND i.status='pending'",
+      [paymentIntentId,orderId,planId]
     );
-    if(!order)return c.json({error:'Unknown order'},404);
-    if(String(order.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Order customer mismatch'},403);
-    const choice=String(metadata.nexus_payment_choice||'');
-    const expected=choice==='full'?Number(order.total_cents):choice==='deposit'?Number(order.upfront_cents):0;
-    if(!expected||paidAmount!==expected||Number(metadata.nexus_expected_amount_cents)!==expected)return c.json({error:'Order payment amount mismatch'},409);
-    const existingPayment=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);
-    if(existingPayment){
+    if(!intent)return c.json({received:true,ignored:true,reason:'No matching pending order payment intent.'});
+    if(intent.client_id!==String(metadata.nexus_client_id||intent.client_id)||String(intent.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Order customer mismatch'},403);
+    if(Number(intent.amount_cents)!==paidAmount||Number(metadata.nexus_expected_amount_cents)!==paidAmount||String(intent.choice)!==String(metadata.nexus_payment_choice||''))return c.json({error:'Order payment amount mismatch'},409);
+    const alreadyPaid=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);
+    if(alreadyPaid){
+      await db.execute("UPDATE client_order_payment_intents SET status='paid',updated_at=? WHERE id=?",[new Date().toISOString(),intent.id]);
       await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,new Date().toISOString()]);
       return c.json({received:true,duplicate:true});
     }
+    const remaining=Number(intent.total_cents)-Number(intent.paid_cents||0);
+    if(remaining<paidAmount)return c.json({error:'Payment exceeds remaining order balance'},409);
     const now=new Date().toISOString();
     await db.execute(
       'INSERT INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      ['pay-'+paymentId,order.client_id,null,paidAmount,'USD','setup','succeeded',paymentId,now,now]
+      ['pay-'+paymentId,intent.client_id,null,paidAmount,'USD','setup','succeeded',paymentId,now,now]
     );
-    const cumulative=Math.min(Number(order.total_cents),Number(order.paid_cents||0)+paidAmount);
-    const status=cumulative>=Number(order.total_cents)?'paid':'partially_paid';
-    await db.execute('UPDATE client_orders SET paid_cents=?,payment_status=?,updated_at=? WHERE id=?',[cumulative,status,now,order.id]);
+    const cumulative=Number(intent.paid_cents||0)+paidAmount;
+    const status=cumulative>=Number(intent.total_cents)?'paid':'partially_paid';
+    await db.execute("UPDATE client_order_payment_intents SET status='paid',updated_at=? WHERE id=? AND status='pending'",[now,intent.id]);
+    await db.execute('UPDATE client_orders SET paid_cents=?,payment_status=?,updated_at=? WHERE id=?',[cumulative,status,now,orderId]);
     await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
-    await logAuditEvent(db,null,order.client_id,'WHOP_ORDER_PAYMENT_VERIFIED','CLIENT_ORDER',order.id,{payment_id:paymentId,choice,amount_cents:paidAmount,total_paid_cents:cumulative,webhook_id:verified.id},null);
+    await logAuditEvent(db,null,intent.client_id,'WHOP_ORDER_PAYMENT_VERIFIED','CLIENT_ORDER',orderId,{payment_id:paymentId,choice:intent.choice,amount_cents:paidAmount,total_paid_cents:cumulative,webhook_id:verified.id},null);
     return c.json({received:true,processed:true,order_payment:true,payment_status:status});
   }
 
