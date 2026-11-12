@@ -91,14 +91,61 @@ export function registerOrderRoutes(app: Hono<Env>) {
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_AGREEMENT_ACCEPTED','CLIENT_ORDER',order.id,{version:1,signer},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,order:await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[order.id])});
   });
-  app.post('/api/portal/order/payment-request', requireAuth, async c => {
+  // Create a server-priced, one-time Whop checkout for the selected order amount.
+  app.post('/api/portal/order/checkout', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-    const db=getDb(c.env?.DB);const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
-    if(!order?.agreement_accepted_at)return c.json({error:'Conflict',message:'Accept the in-app agreement before requesting payment.'},409);
-    const b=await c.req.json().catch(()=>({}));const choice=b.choice==='full'?'full':b.choice==='deposit'?'deposit':'';
+    const db=getDb(c.env?.DB);
+    const order=await db.queryFirst<any>('SELECT o.*,cl.contact_email,cl.name AS client_name FROM client_orders o JOIN clients cl ON cl.id=o.client_id WHERE o.client_id=?',[user.client_id]);
+    if(!order?.agreement_accepted_at)return c.json({error:'Conflict',message:'Accept the in-app agreement before paying.'},409);
+    if(!order.package_key||!Number.isSafeInteger(Number(order.total_cents))||Number(order.total_cents)<100)return c.json({error:'Conflict',message:'Select and save a package before paying.'},409);
+    if(['paid','skipped_test'].includes(order.payment_status))return c.json({error:'Conflict',message:'This order is already settled.'},409);
+    const b=await c.req.json().catch(()=>({}));
+    const choice=b.choice==='full'?'full':b.choice==='deposit'?'deposit':'';
     if(!choice)return c.json({error:'Validation Error',message:'Choose full payment or the 50% deposit.'},400);
-    const now=new Date().toISOString();await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=?",[choice,now,order.id]);
-    await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_PAYMENT_REQUESTED','CLIENT_ORDER',order.id,{choice,amount_cents:choice==='full'?order.total_cents:order.upfront_cents},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,message:'Your payment request has been recorded. The agency will provide the approved payment instructions. Existing Whop checkout configuration has not been changed.'});
+    const amountCents=choice==='full'?Number(order.total_cents):Number(order.upfront_cents);
+    if(!Number.isSafeInteger(amountCents)||amountCents<100)return c.json({error:'Conflict',message:'The selected payment amount is invalid.'},409);
+    const apiKey=c.env?.WHOP_API_KEY||(typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
+    if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is not configured on this deployment.'},503);
+    const company=await db.queryFirst<any>("SELECT company_id FROM whop_company_config WHERE id='primary'");
+    if(!company?.company_id||!String(company.company_id).startsWith('biz_'))return c.json({error:'Configuration Required',message:'The Whop business account is not configured.'},503);
+    const appUrl=(c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').replace(/\/$/,'');
+    const redirectUrl=new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
+    const intentKey='nexus-order-'+order.id+'-'+choice+'-'+amountCents;
+    const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json','Idempotency-Key':intentKey},
+      body:JSON.stringify({
+        account_id:company.company_id,
+        plan:{company_id:company.company_id,plan_type:'one_time',currency:'usd',initial_price:amountCents/100,renewal_price:0,title:order.package_name_snapshot+' — Website Project',description:'Novel Web Agency website project order '+order.id,force_create_new_plan:true,product:{title:'Website Design & Development',description:'One-time website project payment'}},
+        mode:'payment',
+        redirect_url:redirectUrl,
+        metadata:{nexus_order_id:order.id,nexus_client_id:user.client_id,nexus_payment_choice:choice,nexus_expected_amount_cents:String(amountCents)}
+      })
+    });
+    const checkout:any=await checkoutResponse.json().catch(()=>({}));
+    let purchaseUrl:URL|null=null;try{purchaseUrl=new URL(String(checkout.purchase_url||''));}catch{}
+    if(!checkoutResponse.ok||!purchaseUrl||purchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(purchaseUrl.hostname.toLowerCase())||!purchaseUrl.pathname.startsWith('/checkout/')){
+      console.error('[WHOP_ORDER_CHECKOUT_FAILED]',{status:checkoutResponse.status,orderId:order.id});
+      return c.json({error:'Checkout Unavailable',message:'Whop could not create a secure checkout. No payment was taken. Please try again.'},502);
+    }
+    const now=new Date().toISOString();
+    await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=? AND payment_status NOT IN ('paid','skipped_test')",[choice,now,order.id]);
+    await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{choice,amount_cents:amountCents,redirect_url:redirectUrl},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,checkout_url:purchaseUrl.toString(),redirect_url:redirectUrl,amount_cents:amountCents,expires_at:checkout.expires_at||null});
+  });
+
+  // Temporary test bypass remains available only to the existing designated test account.
+  app.post('/api/portal/order/payment-skip', requireAuth, async c => {
+    const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+    const db=getDb(c.env?.DB);
+    const client=await db.queryFirst<any>('SELECT contact_email FROM clients WHERE id=?',[user.client_id]);
+    if(String(client?.contact_email||'').trim().toLowerCase()!=='novelwebagency@gmail.com')return c.json({error:'Forbidden',message:'The temporary payment skip is restricted to the designated test client.'},403);
+    const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
+    if(!order?.agreement_accepted_at||!order?.package_key)return c.json({error:'Conflict',message:'Complete the agreement and select a package before using the test skip.'},409);
+    if(['paid','skipped_test'].includes(order.payment_status))return c.json({error:'Conflict',message:'This order is already settled.'},409);
+    const now=new Date().toISOString();
+    await db.execute("UPDATE client_orders SET payment_choice='skip',payment_status='skipped_test',updated_at=? WHERE id=?",[now,order.id]);
+    await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_PAYMENT_SKIPPED_TEST','CLIENT_ORDER',order.id,{temporary:true},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,temporary:true,payment_status:'skipped_test',message:'Temporary test payment skip applied. No payment was made.'});
   });
 }
