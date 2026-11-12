@@ -140,11 +140,22 @@ export function registerOrderRoutes(app: Hono<Env>) {
       })
     });
     const createdPlan:any=await planResponse.json().catch(()=>({}));
-    const purchaseUrl=String(createdPlan.purchase_url||'');
-    let parsedPurchaseUrl:URL|null=null;try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
-    if(!planResponse.ok||!String(createdPlan.id||'').startsWith('plan_')||!parsedPurchaseUrl||parsedPurchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())||!parsedPurchaseUrl.pathname.includes('/checkout/')){
+    if(!planResponse.ok||!String(createdPlan.id||'').startsWith('plan_')){
       console.error('[WHOP_ORDER_PLAN_CREATION_FAILED]',{status:planResponse.status,orderId:order.id});
-      return c.json({error:'Checkout Unavailable',message:'Whop could not create a secure order checkout. No payment was taken. Please try again.'},502);
+      return c.json({error:'Checkout Unavailable',message:'Whop could not create a secure order plan. No payment was taken. Please try again.'},502);
+    }
+    // Attach the post-payment return URL to Whop's hosted checkout configuration.
+    const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
+      method:'POST',
+      headers:{...headers,'Idempotency-Key':paymentIntentId},
+      body:JSON.stringify({account_id:company.company_id,plan_id:createdPlan.id,mode:'payment',redirect_url:redirectUrl,metadata})
+    });
+    const checkout:any=await checkoutResponse.json().catch(()=>({}));
+    const purchaseUrl=String(checkout.purchase_url||'');
+    let parsedPurchaseUrl:URL|null=null;try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
+    if(!checkoutResponse.ok||!parsedPurchaseUrl||parsedPurchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())||!parsedPurchaseUrl.pathname.startsWith('/checkout/')){
+      console.error('[WHOP_ORDER_CHECKOUT_CONFIGURATION_FAILED]',{status:checkoutResponse.status,orderId:order.id});
+      return c.json({error:'Checkout Unavailable',message:'Whop could not configure the secure checkout redirect. No payment was taken. Please try again.'},502);
     }
     const redirectUrl=new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
     const now=new Date().toISOString();
