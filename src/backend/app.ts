@@ -1210,20 +1210,55 @@ app.post('/api/webhooks/whop', async (c) => {
     return c.json({received:true,ignored:true,reason:'Payment is not currently paid and successful.'});
   }
   const companyId=String(payment.account?.id||payment.company?.id||payment.account_id||payment.company_id||'');
-  const planId=String(payment.plan?.id||payment.plan_id||'');
-  const configuredCompany=await db.queryFirst<any>('SELECT company_id FROM whop_company_config WHERE id=?',['primary']);
+  const configuredCompany=await db.queryFirst<any>("SELECT company_id FROM whop_company_config WHERE id='primary'");
   if(!configuredCompany || companyId!==configuredCompany.company_id) return c.json({error:'Payment company mismatch'},403);
+  const paidAmount=Math.round(whopMoney(payment.subtotal ?? payment.total ?? 0)*100);
+  const paymentCurrency=String(payment.currency||payment.subtotal?.currency||payment.total?.currency||'').toLowerCase();
+  const email=String(payment.customer_email||payment.customer?.email||payment.user?.email||payment.user_email||payment.membership?.user?.email||'').trim().toLowerCase();
+  if(!email) return c.json({error:'Payment customer email missing'},409);
+
+  // New seven-stage orders are matched by signed checkout metadata and exact amount,
+  // independently of the legacy fixed-price plan catalogue.
+  const metadata=payment.metadata||payment.checkout_configuration?.metadata||payment.checkout?.metadata||{};
+  const orderId=String(metadata.nexus_order_id||'');
+  if(orderId){
+    if(!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Order payment amount or currency is invalid'},409);
+    const order=await db.queryFirst<any>(
+      'SELECT o.*,cl.contact_email FROM client_orders o JOIN clients cl ON cl.id=o.client_id WHERE o.id=?',
+      [orderId]
+    );
+    if(!order)return c.json({error:'Unknown order'},404);
+    if(String(order.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Order customer mismatch'},403);
+    const choice=String(metadata.nexus_payment_choice||'');
+    const expected=choice==='full'?Number(order.total_cents):choice==='deposit'?Number(order.upfront_cents):0;
+    if(!expected||paidAmount!==expected||Number(metadata.nexus_expected_amount_cents)!==expected)return c.json({error:'Order payment amount mismatch'},409);
+    const existingPayment=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);
+    if(existingPayment){
+      await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,new Date().toISOString()]);
+      return c.json({received:true,duplicate:true});
+    }
+    const now=new Date().toISOString();
+    await db.execute(
+      'INSERT INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      ['pay-'+paymentId,order.client_id,null,paidAmount,'USD','setup','succeeded',paymentId,now,now]
+    );
+    const cumulative=Math.min(Number(order.total_cents),Number(order.paid_cents||0)+paidAmount);
+    const status=cumulative>=Number(order.total_cents)?'paid':'partially_paid';
+    await db.execute('UPDATE client_orders SET paid_cents=?,payment_status=?,updated_at=? WHERE id=?',[cumulative,status,now,order.id]);
+    await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
+    await logAuditEvent(db,null,order.client_id,'WHOP_ORDER_PAYMENT_VERIFIED','CLIENT_ORDER',order.id,{payment_id:paymentId,choice,amount_cents:paidAmount,total_paid_cents:cumulative,webhook_id:verified.id},null);
+    return c.json({received:true,processed:true,order_payment:true,payment_status:status});
+  }
+
+  // Preserve the existing legacy onboarding and fixed-price Whop payment flow.
+  const planId=String(payment.plan?.id||payment.plan_id||'');
   const configuredPlan=await db.queryFirst<any>('SELECT plan_key,plan_id FROM whop_plan_config WHERE plan_id=? AND company_id=?',[planId,companyId]);
   if(!configuredPlan) return c.json({error:'Unrecognized plan'},403);
   const expectedAmount=WHOP_PLAN_PRICES[configuredPlan.plan_key];
-  const paidAmount=Math.round(whopMoney(payment.subtotal ?? payment.total ?? 0)*100);
-  const paymentCurrency=String(payment.currency||payment.subtotal?.currency||payment.total?.currency||'').toLowerCase();
   if(!expectedAmount || paidAmount!==expectedAmount || paymentCurrency!=='usd') {
     console.error('[WHOP_PAYMENT_AMOUNT_MISMATCH]',{paymentId,planKey:configuredPlan.plan_key,paidAmount});
     return c.json({error:'Payment amount mismatch'},409);
   }
-  const email=String(payment.customer_email||payment.customer?.email||payment.user?.email||payment.user_email||payment.membership?.user?.email||'').trim().toLowerCase();
-  if(!email) return c.json({error:'Payment customer email missing'},409);
   const intent=await db.queryFirst<any>(
     `SELECT i.*,cl.contact_email FROM whop_checkout_intents i JOIN clients cl ON cl.id=i.client_id
      WHERE i.plan_id=? AND LOWER(cl.contact_email)=? AND i.status='pending' AND i.expires_at>?
@@ -1231,7 +1266,7 @@ app.post('/api/webhooks/whop', async (c) => {
     [planId,email,new Date().toISOString()]
   );
   if(!intent) return c.json({received:true,ignored:true,reason:'No active client checkout intent matched this payment.'});
-   if(intent.plan_key!==configuredPlan.plan_key || Number(intent.amount_cents)!==paidAmount) return c.json({error:'Checkout intent mismatch'},409);
+  if(intent.plan_key!==configuredPlan.plan_key || Number(intent.amount_cents)!==paidAmount) return c.json({error:'Checkout intent mismatch'},409);
   const now=new Date().toISOString();
   const paymentType=configuredPlan.plan_key==='setup'?'setup':'maintenance_subscription';
   await db.execute(
