@@ -6,6 +6,7 @@ import {Eye,Package,Building2,FileCheck,CreditCard,FolderKanban,Flag} from 'luci
 const stages=[['Preview',Eye],['Package',Package],['Business details',Building2],['Agreement',FileCheck],['Payment',CreditCard],['Workspace',FolderKanban],['Delivery',Flag]] as const;
 const money=(cents:number)=>new Intl.NumberFormat('en-US',{style:'currency',currency:'USD',maximumFractionDigits:2}).format((cents||0)/100);
 export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:any;onLogout?:()=>void}>=({navigate,user,onLogout})=>{
+ const [localStep,setLocalStep]=useState(0);
  const [data,setData]=useState<any>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
  const [packageKey,setPackageKey]=useState(''),[details,setDetails]=useState<any>({business_name:'',phone:'',email:user?.email||'',hours:'',services:'',assets_url:'',preview_url:''}),[signer,setSigner]=useState(''),[accepted,setAccepted]=useState(false),[choice,setChoice]=useState<'deposit'|'full'>('deposit');
  const load=async()=>{setLoading(true);setError('');try{const r=await fetch('/api/portal/order');const d=await r.json();if(!r.ok)throw new Error(d.message||'Unable to load your order.');setData(d);setPackageKey(d.order.package_key||'');setDetails((v:any)=>({...v,...d.details,business_name:d.details?.business_name||d.client.company,phone:d.details?.phone||'',email:d.details?.email||d.client.email}));}catch(e:any){setError(e.message||'Unable to load order.');}finally{setLoading(false);}};
