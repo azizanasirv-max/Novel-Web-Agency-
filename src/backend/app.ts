@@ -45,6 +45,7 @@ import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, 
 import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
 import { registerManualContractRoutes } from './contracts';
+import { registerOrderRoutes } from './orders';
 
 export const app = new Hono<Env>();
 
@@ -107,6 +108,7 @@ app.notFound((c) => {
 });
 
 registerManualContractRoutes(app);
+registerOrderRoutes(app);
 
 /**
  * Determine if current runtime context is production.
