@@ -1,5 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import { BrandLoader } from '../components/BrandLoader';
+import { WorkspaceShell } from '../components/WorkspaceShell';
+import { ClipboardList, FileText, CreditCard, CheckCircle2, LayoutDashboard } from 'lucide-react';
 
 type OnboardingData={client:any};
 const stages=['portfolio','business_info','contract','payment','onboarding','complete'];
@@ -92,9 +94,14 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
  if(loading)return <div className="min-h-screen bg-white"><BrandLoader label="Preparing your private client workspace" fullScreen/></div>;
  if(!data)return <div className="min-h-screen bg-white p-8 text-center"><p>{error||'Unable to load onboarding.'}</p><button onClick={()=>void load()} className="mt-4 underline">Try again</button></div>;
  if(stage==='existing'||stage==='complete'){navigate('/portal');return null;}
- return <main className="min-h-screen bg-white text-slate-950">
-  <header className="border-b border-slate-100"><div className="max-w-5xl mx-auto px-5 py-5 flex justify-between items-center"><div className="font-bold tracking-tight">NOVEL WEB AGENCY</div><div className="text-xs text-slate-500">Private client onboarding</div></div></header>
-  <div className={'max-w-4xl px-5'+' mx-auto py-6 sm:py-10'}>
+ return <WorkspaceShell mode="client" user={user} activeSection={stage==='invited'?'portfolio':stage==='contract_hold'?'contract':stage} items={[
+  {id:'portfolio',label:'Welcome',icon:LayoutDashboard},
+  {id:'business_info',label:'Business profile',icon:ClipboardList},
+  {id:'contract',label:'Agreement',icon:FileText},
+  {id:'payment',label:'Payment',icon:CreditCard},
+  {id:'onboarding',label:'Project setup',icon:CheckCircle2}
+]} onSelect={(id)=>{if(id!==(stage==='invited'?'portfolio':stage==='contract_hold'?'contract':stage))setMessage('Complete the current onboarding step to unlock the next step.');}}>
+  <div className="max-w-4xl mx-auto py-2 sm:py-5">
    <div className="flex items-center justify-between text-xs text-slate-500 mb-3"><span>YOUR PROJECT SETUP</span><span>Step {Math.min(step+1,6)} of 6</span></div>
    <div className="h-1.5 rounded-full bg-slate-100 overflow-hidden mb-8"><div className="h-full bg-slate-900 transition-all" style={{width:((step+1)/6*100)+'%'}}/></div>
    <nav className="grid grid-cols-3 sm:grid-cols-6 gap-2 mb-10">{titles.map((t,i)=><div key={t} className={'text-[11px] border-b-2 pb-2 '+(i<=step?'border-slate-900 text-slate-950':'border-slate-100 text-slate-400')}>{i+1}. {t}</div>)}</nav>
@@ -126,5 +133,5 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
     {[['logo_url','Logo or brand file URL'],['brand_assets','Brand colours, photos or other assets'],['website_goals','What should the website help you achieve?'],['additional_notes','Anything else we should know?']].map(([k,l])=><label key={k} className="block text-sm font-medium">{l}<textarea rows={2} value={(extra as any)[k]} onChange={e=>setExtra(v=>({...v,[k]:e.target.value}))} className="mt-2 w-full border border-slate-200 rounded-lg p-3 text-sm font-normal"/></label>)}
     <button disabled={busy} className="bg-slate-950 text-white rounded-lg px-6 py-3 text-sm font-semibold">{busy?'Saving…':'Finish onboarding and open dashboard →'}</button></form></section>:null}
   </div>
- </main>;
+ </WorkspaceShell>;
 };
