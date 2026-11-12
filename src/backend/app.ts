@@ -1219,7 +1219,7 @@ app.post('/api/webhooks/whop', async (c) => {
 
   // New seven-stage orders are matched by signed checkout metadata and exact amount,
   // independently of the legacy fixed-price plan catalogue.
-  const metadata=payment.metadata||payment.checkout_configuration?.metadata||payment.checkout?.metadata||{};
+  const metadata=payment.plan?.metadata||payment.metadata||payment.checkout_configuration?.metadata||payment.checkout?.metadata||{};
   const orderId=String(metadata.nexus_order_id||'');
   if(orderId){
     if(!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Order payment amount or currency is invalid'},409);
