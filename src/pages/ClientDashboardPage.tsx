@@ -3,7 +3,7 @@ import {Globe,ArrowUpRight,RefreshCw,CheckCircle2,Briefcase,MessageCircle,FileTe
 import {BrandLoader} from '../components/BrandLoader';
 import {WorkspaceShell} from '../components/WorkspaceShell';
 
-export const ClientDashboardPage:React.FC<{navigate:(path:string)=>void;user:any}> = ({navigate,user})=>{
+export const ClientDashboardPage:React.FC<{navigate:(path:string)=>void;user:any;onLogout?:()=>void}> = ({navigate,user,onLogout})=>{
  const [client,setClient]=useState<any>(null),[websites,setWebsites]=useState<any[]>([]),[services,setServices]=useState<any[]>([]),[projects,setProjects]=useState<any[]>([]),[payments,setPayments]=useState<any[]>([]),[requests,setRequests]=useState<any[]>([]);
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[section,setSection]=useState('overview'),[requestTitle,setRequestTitle]=useState(''),[requestDescription,setRequestDescription]=useState(''),[savingRequest,setSavingRequest]=useState(false),[notice,setNotice]=useState('');
  const load=async()=>{
@@ -25,7 +25,7 @@ export const ClientDashboardPage:React.FC<{navigate:(path:string)=>void;user:any
  const money=(cents:number,currency='USD')=>new Intl.NumberFormat(undefined,{style:'currency',currency}).format((Number(cents)||0)/100);
  const pill=(value:string)=> <span className="inline-flex rounded-full bg-emerald-50 px-3 py-1 text-[11px] font-semibold capitalize text-emerald-800">{String(value||'pending').replaceAll('_',' ')}</span>;
  const navItems=[{id:'overview',label:'Overview',icon:LayoutDashboard},{id:'website',label:'Website',icon:Globe,count:websites.length},{id:'projects',label:'Projects',icon:Activity,count:projects.length},{id:'payments',label:'Payments',icon:CreditCard,count:payments.length},{id:'requests',label:'Requests',icon:MessageSquareText,count:requests.length},{id:'account',label:'Account',icon:Settings2}];
- return <WorkspaceShell mode="client" user={user} activeSection={section} items={navItems} onSelect={setSection} onRefresh={load} loading={loading}>
+ return <WorkspaceShell mode="client" user={user} onLogout={onLogout} activeSection={section} items={navItems} onSelect={setSection} onRefresh={load} loading={loading}>
   <div className="mb-7 flex flex-wrap items-end justify-between gap-4"><div><p className="text-[10px] font-bold uppercase tracking-[.17em] text-emerald-700">Your private workspace</p><h1 className="mt-2 text-3xl font-extrabold text-slate-950">Welcome, {client?.name||user?.name}</h1><p className="mt-2 text-sm text-slate-500">{client?.company||'Your business'} · Client portal</p></div><button type="button" onClick={()=>void load()} className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-700"><RefreshCw size={15}/> Refresh</button></div>
   {error&&<div role="alert" className="mb-5 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">{error}</div>}
   {notice&&<div role="status" className="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4 text-sm text-emerald-800">{notice}</div>}
