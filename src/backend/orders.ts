@@ -116,7 +116,6 @@ export function registerOrderRoutes(app: Hono<Env>) {
     }
     const paymentIntentId='co-pay-'+crypto.randomUUID();
     const appUrl=(c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').replace(/\/$/,'');
-    const redirectUrl=new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
     // Reuse the product attached to the existing Whop setup plan, but create a
     // separate hidden one-time plan for this order. Existing Whop plans are never edited.
     const basePlan=await db.queryFirst<any>("SELECT plan_id FROM whop_plan_config WHERE plan_key='setup' AND company_id=(SELECT company_id FROM whop_company_config WHERE id='primary')");
