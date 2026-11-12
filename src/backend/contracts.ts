@@ -18,7 +18,7 @@ export function registerManualContractRoutes(app: Hono<Env>) {
   });
 
   app.put('/api/admin/clients/:id/contract', requireAdmin, async (c) => {
-    const clientId = c.req.param('id');
+    const clientId = c.req.param('id') || '';
     const body = await c.req.json().catch(() => ({}));
     const signingUrl = contractText(body.signing_url, 2048);
     const title = contractText(body.title || 'Website Services Agreement', 180) || 'Website Services Agreement';
