@@ -5,7 +5,7 @@ import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 
 const text = (v: unknown, max: number) => typeof v === 'string' ? v.trim().slice(0, max) : '';
-export const WHOP_ORDER_CHECKOUT_API_VERSION = '2026-10-27-2';
+export const WHOP_ORDER_CHECKOUT_API_VERSION = '2026-08-05-1';
 export const WHOP_ORDER_CHECKOUT_VERSION = 4;
 
 export function buildWhopOrderCheckoutPayload(input: {
@@ -18,19 +18,16 @@ export function buildWhopOrderCheckoutPayload(input: {
 }) {
   return {
     account_id: input.accountId,
-    variant: {
-      billing_type: 'one_time',
+    plan: {
+      plan_type: 'one_time',
       initial_price: input.amountCents / 100,
       currency: 'usd',
       title: input.title,
-      description: input.description,
-      visibility: 'hidden',
-      unlimited_stock: true
+      description: input.description
     },
     mode: 'payment',
     redirect_url: input.redirectUrl,
-    metadata: input.metadata,
-    force_create_new_plan: true
+    metadata: input.metadata
   };
 }
 

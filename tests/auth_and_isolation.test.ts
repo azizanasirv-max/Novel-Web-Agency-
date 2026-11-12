@@ -765,7 +765,7 @@ describe('Whop one-time order checkout architecture', () => {
       .run('user-checkout-1','sarah@acme.com','Sarah Connor','client','client-checkout-1');
   });
 
-  it('creates a version-pinned inline one-time variant checkout and verifies its payment webhook', async () => {
+  it('creates a version-pinned inline one-time plan checkout and verifies its payment webhook', async () => {
     const db=getLocalSqliteDb();
     const now=new Date().toISOString();
     db.prepare("INSERT INTO whop_company_config (id,company_id,created_at) VALUES ('primary','biz_test_account',?)").run(now);
@@ -790,7 +790,7 @@ describe('Whop one-time order checkout architecture', () => {
         return new Response(JSON.stringify({
           id:'ch_checkout_123',
           mode:'payment',
-          variant:{id:'plan_variant_123',billing_type:'one_time'},
+          plan:{id:'plan_variant_123',plan_type:'one_time'},
           purchase_url:'https://whop.com/checkout/ch_checkout_123/'
         }),{status:201,headers:{'Content-Type':'application/json'}});
       }
@@ -803,7 +803,7 @@ describe('Whop one-time order checkout architecture', () => {
           subtotal:249.50,
           currency:'usd',
           customer_email:'sarah@acme.com',
-          variant:{id:'plan_variant_123'},
+          plan:{id:'plan_variant_123'},
           metadata:{
             nexus_order_id:'order-checkout-1',
             nexus_payment_intent_id:String(db.prepare('SELECT id FROM client_order_payment_intents WHERE order_id=?').get('order-checkout-1')?.id||''),
@@ -832,19 +832,19 @@ describe('Whop one-time order checkout architecture', () => {
 
       expect(requests).toHaveLength(1);
       const checkoutHeaders=new Headers(requests[0].init?.headers);
-      expect(checkoutHeaders.get('Api-Version-Date')).toBe('2026-10-27-2');
+      expect(checkoutHeaders.get('Api-Version-Date')).toBe('2026-08-05-1');
       const payload=JSON.parse(String(requests[0].init?.body));
       expect(payload.account_id).toBe('biz_test_account');
       expect(payload.mode).toBe('payment');
-      expect(payload.force_create_new_plan).toBe(true);
-      expect(payload.variant).toMatchObject({
-        billing_type:'one_time',
+      expect(payload.plan).toMatchObject({
+        plan_type:'one_time',
         initial_price:249.5,
         currency:'usd'
       });
-      expect(payload.variant).not.toHaveProperty('plan_type');
-      expect(payload.variant).not.toHaveProperty('billing_period');
-      expect(payload.variant).not.toHaveProperty('renewal_price');
+      expect(payload.plan).not.toHaveProperty('billing_period');
+      expect(payload.plan).not.toHaveProperty('renewal_price');
+      expect(payload).not.toHaveProperty('variant');
+      expect(payload).not.toHaveProperty('force_create_new_plan');
 
       const intent=db.prepare('SELECT * FROM client_order_payment_intents WHERE order_id=?').get('order-checkout-1') as any;
       expect(intent.plan_id).toBe('plan_variant_123');
@@ -872,7 +872,7 @@ describe('Whop one-time order checkout architecture', () => {
       expect(updatedOrder.paid_cents).toBe(24950);
       expect(updatedOrder.payment_status).toBe('partially_paid');
       expect(requests).toHaveLength(2);
-      expect(new Headers(requests[1].init?.headers).get('Api-Version-Date')).toBe('2026-10-27-2');
+      expect(new Headers(requests[1].init?.headers).get('Api-Version-Date')).toBe('2026-08-05-1');
     } finally {
       fetchMock.mockRestore();
       if(previousApiKey===undefined)delete process.env.WHOP_API_KEY;
