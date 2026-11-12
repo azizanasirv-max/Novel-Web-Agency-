@@ -139,12 +139,13 @@ export function registerOrderRoutes(app: Hono<Env>) {
       method:'POST',
       headers:{...headers,'Idempotency-Key':paymentIntentId},
       body:JSON.stringify({
+        account_id:company.company_id,
         plan:{
-          company_id:company.company_id,product_id:productId,plan_type:'one_time',
+          product_id:productId,plan_type:'one_time',
           release_method:'buy_now',currency:'usd',initial_price:amountCents/100,
           renewal_price:0,title:planTitle,
           description:'One-time Novel Web Agency website project payment.',
-          visibility:'hidden',unlimited_stock:true,force_create_new_plan:true
+          visibility:'hidden',unlimited_stock:true
         },
         mode:'payment',redirect_url:redirectUrl,metadata
       })
@@ -153,7 +154,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const createdPlanId=String(checkout.plan?.id||'');
     const purchaseUrl=String(checkout.purchase_url||'');
     let parsedPurchaseUrl:URL|null=null;try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
-    if(!checkoutResponse.ok||!String(checkout.id||'').startsWith('ch_')||!createdPlanId.startsWith('plan_')||!parsedPurchaseUrl||parsedPurchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())||!parsedPurchaseUrl.pathname.startsWith('/checkout/')){
+    if(!checkoutResponse.ok||!String(checkout.id||'').startsWith('ch_')||!parsedPurchaseUrl||parsedPurchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())||!parsedPurchaseUrl.pathname.startsWith('/checkout/')){
       console.error('[WHOP_ORDER_CHECKOUT_CONFIGURATION_FAILED]',{status:checkoutResponse.status,orderId:order.id,whopError:checkout.error?.message||checkout.message||null});
       return c.json({error:'Checkout Unavailable',message:'Whop could not create a valid hosted checkout. No payment was taken. Please try again.'},502);
     }
@@ -175,6 +176,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     if(!order?.agreement_accepted_at||!order?.package_key)return c.json({error:'Conflict',message:'Complete the agreement and select a package before using the test skip.'},409);
     if(['paid','skipped_test'].includes(order.payment_status))return c.json({error:'Conflict',message:'This order is already settled.'},409);
     const now=new Date().toISOString();
+    await db.execute("UPDATE client_order_payment_intents SET status='failed',updated_at=? WHERE order_id=? AND status='pending'",[now,order.id]);
     await db.execute("UPDATE client_orders SET payment_status='skipped_test',updated_at=? WHERE id=?",[now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_PAYMENT_SKIPPED_TEST','CLIENT_ORDER',order.id,{temporary:true},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,temporary:true,payment_status:'skipped_test',message:'Temporary test payment skip applied. No payment was made.'});
