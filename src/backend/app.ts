@@ -1203,7 +1203,7 @@ app.post('/api/webhooks/whop', async (c) => {
   if(already) return c.json({received:true,duplicate:true});
   const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
   if(!apiKey) return c.json({error:'Configuration Required'},503);
-  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1'}});
+  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-27-2'}});
   const payment:any=await paymentResponse.json().catch(()=>({}));
   if(!paymentResponse.ok) return c.json({error:'Whop Verification Failed'},502);
   if(payment.id!==paymentId || payment.status!=='paid' || payment.substatus!=='succeeded' || payment.refunded_at || whopMoney(payment.refunded_amount||0)>0) {
@@ -1216,16 +1216,24 @@ app.post('/api/webhooks/whop', async (c) => {
   const paymentCurrency=String(payment.currency||payment.subtotal?.currency||payment.total?.currency||'').toLowerCase();
   const email=String(payment.customer_email||payment.customer?.email||payment.user?.email||payment.user_email||payment.membership?.user?.email||'').trim().toLowerCase();
   if(!email) return c.json({error:'Payment customer email missing'},409);
-  const planId=String(payment.plan?.id||payment.plan_id||'');
+  const planId=String(payment.variant?.id||payment.variant_id||payment.plan?.id||payment.plan_id||'');
 
   // New seven-stage orders are matched to a persisted one-time checkout intent.
-  let metadata={...(payment.plan?.metadata||{}),...(payment.checkout_configuration?.metadata||{}),...(payment.checkout?.metadata||{}),...(payment.metadata||{})};
+  let metadata={...(payment.variant?.metadata||{}),...(payment.plan?.metadata||{}),...(payment.checkout_configuration?.metadata||{}),...(payment.checkout?.metadata||{}),...(payment.metadata||{})};
   if(!metadata.nexus_order_id&&planId){
-    const pendingOrderIntent=await db.queryFirst<any>("SELECT id FROM client_order_payment_intents WHERE plan_id=? AND status='pending'",[planId]);
+    const pendingOrderIntent=await db.queryFirst<any>(
+      "SELECT id,order_id,client_id,choice,amount_cents FROM client_order_payment_intents WHERE plan_id=? AND status='pending'",
+      [planId]
+    );
     if(pendingOrderIntent){
-      const planResponse=await fetch('https://api.whop.com/api/v1/plans/'+encodeURIComponent(planId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1'}});
-      const planData:any=await planResponse.json().catch(()=>({}));
-      if(planResponse.ok)metadata=planData.metadata||metadata;
+      metadata={
+        ...metadata,
+        nexus_order_id:String(pendingOrderIntent.order_id),
+        nexus_payment_intent_id:String(pendingOrderIntent.id),
+        nexus_client_id:String(pendingOrderIntent.client_id),
+        nexus_payment_choice:String(pendingOrderIntent.choice),
+        nexus_expected_amount_cents:String(pendingOrderIntent.amount_cents)
+      };
     }
   }
   const orderId=String(metadata.nexus_order_id||'');
@@ -1233,10 +1241,11 @@ app.post('/api/webhooks/whop', async (c) => {
   if(orderId||paymentIntentId){
     if(!orderId||!paymentIntentId||!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Order payment metadata or currency is invalid'},409);
     const intent=await db.queryFirst<any>(
-      "SELECT i.*,o.total_cents,o.paid_cents,o.payment_status,cl.contact_email FROM client_order_payment_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? AND i.order_id=? AND i.plan_id=? AND i.status='pending'",
-      [paymentIntentId,orderId,planId]
+      "SELECT i.*,o.total_cents,o.paid_cents,o.payment_status,cl.contact_email FROM client_order_payment_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? AND i.order_id=? AND i.status='pending'",
+      [paymentIntentId,orderId]
     );
     if(!intent)return c.json({received:true,ignored:true,reason:'No matching pending order payment intent.'});
+    if(planId&&String(intent.plan_id)!==planId)return c.json({error:'Order variant mismatch'},409);
     if(intent.client_id!==String(metadata.nexus_client_id||intent.client_id)||String(intent.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Order customer mismatch'},403);
     if(Number(intent.amount_cents)!==paidAmount||Number(metadata.nexus_expected_amount_cents)!==paidAmount||String(intent.choice)!==String(metadata.nexus_payment_choice||''))return c.json({error:'Order payment amount mismatch'},409);
     const alreadyPaid=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);

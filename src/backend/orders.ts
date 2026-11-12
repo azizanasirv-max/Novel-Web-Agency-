@@ -5,6 +5,53 @@ import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 
 const text = (v: unknown, max: number) => typeof v === 'string' ? v.trim().slice(0, max) : '';
+export const WHOP_ORDER_CHECKOUT_API_VERSION = '2026-10-27-2';
+export const WHOP_ORDER_CHECKOUT_VERSION = 4;
+
+export function buildWhopOrderCheckoutPayload(input: {
+  accountId: string;
+  amountCents: number;
+  title: string;
+  description: string;
+  redirectUrl: string;
+  metadata: Record<string, string>;
+}) {
+  return {
+    account_id: input.accountId,
+    variant: {
+      billing_type: 'one_time',
+      initial_price: input.amountCents / 100,
+      currency: 'usd',
+      title: input.title,
+      description: input.description,
+      visibility: 'hidden',
+      unlimited_stock: true
+    },
+    mode: 'payment',
+    redirect_url: input.redirectUrl,
+    metadata: input.metadata,
+    force_create_new_plan: true
+  };
+}
+
+export function extractWhopOrderVariantId(checkout: any): string {
+  const value = checkout?.variant?.id ?? checkout?.variant_id ?? checkout?.plan?.id ?? checkout?.plan_id;
+  return typeof value === 'string' ? value : '';
+}
+
+export function isValidWhopOrderCheckoutUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:'
+      && ['whop.com', 'www.whop.com'].includes(url.hostname.toLowerCase())
+      && url.pathname.startsWith('/checkout/')
+      && !url.username
+      && !url.password;
+  } catch {
+    return false;
+  }
+}
+
 const agreement = {
   version: 1,
   title: 'Website Design & Development Agreement',
@@ -109,76 +156,90 @@ export function registerOrderRoutes(app: Hono<Env>) {
     if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is not configured on this deployment.'},503);
     const company=await db.queryFirst<any>("SELECT company_id FROM whop_company_config WHERE id='primary'");
     if(!company?.company_id||!String(company.company_id).startsWith('biz_'))return c.json({error:'Configuration Required',message:'The Whop business account is not configured.'},503);
-    // Retire links created by the earlier checkout implementation. Only v2 links
-    // created through Whop's documented inline checkout configuration are reusable.
+    // Retire links created by the earlier checkout implementation. Only v4 links created through Whop's version-pinned inline variant checkout are reusable.
     const now=new Date().toISOString();
-    await db.execute("UPDATE client_order_payment_intents SET status='failed',updated_at=? WHERE order_id=? AND status='pending' AND checkout_version<>3",[now,order.id]);
-    await db.execute("UPDATE client_orders SET payment_status=CASE WHEN paid_cents>0 THEN 'partially_paid' ELSE 'not_requested' END,updated_at=? WHERE id=? AND payment_status='pending' AND NOT EXISTS (SELECT 1 FROM client_order_payment_intents WHERE order_id=? AND status='pending' AND checkout_version=3)",[now,order.id,order.id]);
-    const existingIntent=await db.queryFirst<any>("SELECT * FROM client_order_payment_intents WHERE order_id=? AND status='pending' AND checkout_version=3",[order.id]);
+    await db.execute("UPDATE client_order_payment_intents SET status='failed',updated_at=? WHERE order_id=? AND status='pending' AND checkout_version<>4",[now,order.id]);
+    await db.execute("UPDATE client_orders SET payment_status=CASE WHEN paid_cents>0 THEN 'partially_paid' ELSE 'not_requested' END,updated_at=? WHERE id=? AND payment_status='pending' AND NOT EXISTS (SELECT 1 FROM client_order_payment_intents WHERE order_id=? AND status='pending' AND checkout_version=4)",[now,order.id,order.id]);
+    const existingIntent=await db.queryFirst<any>("SELECT * FROM client_order_payment_intents WHERE order_id=? AND status='pending' AND checkout_version=4",[order.id]);
     if(existingIntent){
       if(existingIntent.choice!==choice)return c.json({error:'Checkout Already Open',message:'A checkout is already open for this order. Complete that checkout first, or reopen the same payment option.'},409);
       let reusableUrl:URL|null=null;try{reusableUrl=new URL(String(existingIntent.checkout_url||''));}catch{}
-      if(reusableUrl&&reusableUrl.protocol==='https:'&&['whop.com','www.whop.com'].includes(reusableUrl.hostname.toLowerCase())&&String(existingIntent.plan_id||'').startsWith('plan_')){
-        return c.json({success:true,checkout_url:reusableUrl.toString(),redirect_url:new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),'https://novel-web-agency.aziza-naser-et.workers.dev').toString(),amount_cents:existingIntent.amount_cents,plan_id:existingIntent.plan_id,reused:true});
+      if(reusableUrl&&reusableUrl.protocol==='https:'&&['whop.com','www.whop.com'].includes(reusableUrl.hostname.toLowerCase())&&String(existingIntent.plan_id||'').startsWith('plan_')&&String(existingIntent.checkout_configuration_id||'').startsWith('ch_')){
+        return c.json({success:true,checkout_url:reusableUrl.toString(),redirect_url:new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),'https://novel-web-agency.aziza-naser-et.workers.dev').toString(),amount_cents:existingIntent.amount_cents,plan_id:existingIntent.plan_id,variant_id:existingIntent.plan_id,checkout_configuration_id:existingIntent.checkout_configuration_id,reused:true});
       }
       await db.execute("UPDATE client_order_payment_intents SET status='failed',updated_at=? WHERE id=? AND status='pending'",[now,existingIntent.id]);
       await db.execute("UPDATE client_orders SET payment_status=CASE WHEN paid_cents>0 THEN 'partially_paid' ELSE 'not_requested' END,updated_at=? WHERE id=? AND payment_status='pending'",[now,order.id]);
     }
+
     const paymentIntentId='co-pay-'+crypto.randomUUID();
-    const appUrl='https://novel-web-agency.aziza-naser-et.workers.dev';
+    const appUrl=String(c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').replace(/\/+$/,'');
     const redirectUrl=new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
-    // Whop's documented checkout-configuration API creates the one-time plan
-    // and the hosted checkout together, carrying metadata and the return URL.
-    const basePlan=await db.queryFirst<any>("SELECT plan_id FROM whop_plan_config WHERE plan_key='setup' AND company_id=(SELECT company_id FROM whop_company_config WHERE id='primary')");
-    if(!basePlan?.plan_id)return c.json({error:'Configuration Required',message:'Configure the existing Whop setup plan before enabling order checkout.'},503);
-    const headers={Authorization:'Bearer '+apiKey,'Accept':'application/json','Content-Type':'application/json'};
-    const baseResponse=await fetch('https://api.whop.com/api/v1/plans/'+encodeURIComponent(basePlan.plan_id),{headers});
-    const base:any=await baseResponse.json().catch(()=>({}));
-    const productId=String(base.product?.id||'');
-    if(!baseResponse.ok||!productId||String(base.company?.id||company.company_id)!==company.company_id){
-      console.error('[WHOP_ORDER_BASE_PLAN_LOOKUP_FAILED]',{status:baseResponse.status});
-      return c.json({error:'Configuration Required',message:'Could not verify the existing Whop product for order checkout.'},503);
-    }
-    const planTitle=(order.package_name_snapshot+' '+(choice==='full'?'Full':'Deposit')).slice(0,30);
-    // Whop's Plans API returns the direct hosted purchase_url for a plan.
-    // One-time plans have a null billing_period; do not send renewal_price: 0
-    // or a recurring interval, which can make Whop validate it as a renewal.
-    const planMetadata={nexus_order_id:order.id,nexus_payment_intent_id:paymentIntentId,nexus_client_id:user.client_id,nexus_payment_choice:choice,nexus_expected_amount_cents:String(amountCents)};
-    const planResponse=await fetch('https://api.whop.com/api/v1/plans',{
-      method:'POST',
-      headers:{...headers,'Idempotency-Key':paymentIntentId+'-plan'},
-      body:JSON.stringify({
-        company_id:company.company_id,
-        product_id:productId,
-        plan_type:'one_time',
-        billing_period:null,
-        currency:'usd',
-        initial_price:amountCents/100,
-        renewal_price:0,
-        title:planTitle,
-        description:'One-time Novel Web Agency website project payment.',
-        release_method:'buy_now',
-        visibility:'hidden',
-        unlimited_stock:true,
-        metadata:planMetadata
-      })
+    const planTitle=(order.package_name_snapshot+' '+(choice==='full'?'Full':'Deposit')).slice(0,80);
+    const planMetadata={
+      nexus_order_id:order.id,
+      nexus_payment_intent_id:paymentIntentId,
+      nexus_client_id:user.client_id,
+      nexus_payment_choice:choice,
+      nexus_expected_amount_cents:String(amountCents)
+    };
+    const headers={
+      Authorization:'Bearer '+apiKey,
+      Accept:'application/json',
+      'Content-Type':'application/json',
+      'Api-Version-Date':WHOP_ORDER_CHECKOUT_API_VERSION
+    };
+    const checkoutPayload=buildWhopOrderCheckoutPayload({
+      accountId:company.company_id,
+      amountCents,
+      title:planTitle,
+      description:'One-time Novel Web Agency website project payment.',
+      redirectUrl,
+      metadata:planMetadata
     });
-    const createdPlan:any=await planResponse.json().catch(()=>({}));
-    const createdPlanId=String(createdPlan.id||'');
-    const purchaseUrl=String(createdPlan.purchase_url||'');
-    let parsedPurchaseUrl:URL|null=null;try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
-    const planError=createdPlan.error&&typeof createdPlan.error==='object'?createdPlan.error:{};
-    const validHostedUrl=Boolean(parsedPurchaseUrl&&parsedPurchaseUrl.protocol==='https:'&&['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())&&parsedPurchaseUrl.pathname.replace(/\/+$/,'')==='/checkout/'+createdPlanId&&!parsedPurchaseUrl.search&&!parsedPurchaseUrl.hash);
-    if(!planResponse.ok||!createdPlanId.startsWith('plan_')||!validHostedUrl||createdPlan.plan_type!=='one_time'||createdPlan.billing_period!==null){
-      const detail=String(planError.message||createdPlan.message||'Whop did not return a valid one-time plan and hosted purchase URL.');
-      console.error('[WHOP_ORDER_PLAN_CREATE_FAILED]',{status:planResponse.status,orderId:order.id,planIdPresent:Boolean(createdPlanId),purchaseUrlPresent:Boolean(purchaseUrl),returnedPlanType:createdPlan.plan_type||null,returnedBillingPeriod:createdPlan.billing_period??null,whopError:{type:planError.type||null,code:planError.code||null,param:planError.param||null,message:detail}});
-      return c.json({error:'Checkout Unavailable',message:'Whop could not create a valid one-time hosted checkout ('+planResponse.status+'): '+detail+'. No payment was taken.'},502);
+    const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
+      method:'POST',
+      headers:{...headers,'Idempotency-Key':paymentIntentId},
+      body:JSON.stringify(checkoutPayload)
+    });
+    const checkout:any=await checkoutResponse.json().catch(()=>({}));
+    const checkoutConfigurationId=String(checkout.id||'');
+    const createdPlanId=extractWhopOrderVariantId(checkout);
+    const purchaseUrl=String(checkout.purchase_url||'');
+    const returnedBillingType=String(
+      checkout.variant?.billing_type
+      ?? checkout.variant?.plan_type
+      ?? checkout.plan?.billing_type
+      ?? checkout.plan?.plan_type
+      ?? ''
+    );
+    const returnedMode=String(checkout.mode||'');
+    const checkoutError=checkout.error&&typeof checkout.error==='object'?checkout.error:{};
+    if(
+      !checkoutResponse.ok
+      || !checkoutConfigurationId.startsWith('ch_')
+      || !createdPlanId.startsWith('plan_')
+      || !isValidWhopOrderCheckoutUrl(purchaseUrl)
+      || (returnedBillingType && returnedBillingType!=='one_time')
+      || (returnedMode && returnedMode!=='payment')
+    ){
+      const detail=String(checkoutError.message||checkout.message||'Whop did not return a valid one-time payment checkout configuration.');
+      console.error('[WHOP_ORDER_CHECKOUT_CONFIGURATION_FAILED]',{
+        status:checkoutResponse.status,
+        orderId:order.id,
+        checkoutConfigurationIdPresent:Boolean(checkoutConfigurationId),
+        variantIdPresent:Boolean(createdPlanId),
+        purchaseUrlPresent:Boolean(purchaseUrl),
+        returnedBillingType:returnedBillingType||null,
+        returnedMode:returnedMode||null,
+        whopError:{type:checkoutError.type||null,code:checkoutError.code||null,message:detail}
+      });
+      return c.json({error:'Checkout Unavailable',message:'Whop could not create a valid one-time hosted checkout ('+checkoutResponse.status+'): '+detail+'. No payment was taken.'},502);
     }
-    await db.execute('INSERT INTO client_order_payment_intents (id,order_id,client_id,plan_id,choice,amount_cents,checkout_url,status,created_at,updated_at,checkout_version) VALUES (?,?,?,?,?,?,?,\'pending\',?,?,3)',
-      [paymentIntentId,order.id,user.client_id,createdPlanId,choice,amountCents,purchaseUrl,now,now]);
+    await db.execute('INSERT INTO client_order_payment_intents (id,order_id,client_id,plan_id,choice,amount_cents,checkout_url,status,created_at,updated_at,checkout_version,checkout_configuration_id) VALUES (?,?,?,?,?,?,?,\'pending\',?,?,4,?)',
+      [paymentIntentId,order.id,user.client_id,createdPlanId,choice,amountCents,purchaseUrl,now,now,checkoutConfigurationId]);
     await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=? AND payment_status NOT IN ('paid','skipped_test')",[choice,now,order.id]);
-    await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{choice,amount_cents:amountCents,redirect_url:redirectUrl},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,checkout_url:purchaseUrl,redirect_url:redirectUrl,amount_cents:amountCents,plan_id:createdPlanId});
+    await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{choice,amount_cents:amountCents,redirect_url:redirectUrl,checkout_configuration_id:checkoutConfigurationId,variant_id:createdPlanId},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,checkout_url:purchaseUrl,redirect_url:redirectUrl,amount_cents:amountCents,plan_id:createdPlanId,variant_id:createdPlanId,checkout_configuration_id:checkoutConfigurationId});
   });
 
   // Temporary test bypass remains available only to the existing designated test account.

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createHmac } from 'node:crypto';
 import { app } from '../src/backend/app';
 import { getLocalSqliteDb, resetLocalDb } from '../src/backend/db.local';
@@ -751,5 +751,134 @@ describe('Verified client onboarding payment gates', () => {
       body: JSON.stringify({ plan_key: 'custom', amount: 1 })
     });
     expect(response.status).toBe(400);
+  });
+});
+
+
+describe('Whop one-time order checkout architecture', () => {
+  beforeEach(() => {
+    resetLocalDb();
+    const db=getLocalSqliteDb();
+    db.prepare('INSERT INTO clients (id,name,company,contact_email,status,onboarding_stage,payment_stage) VALUES (?,?,?,?,?,?,?)')
+      .run('client-checkout-1','Sarah Connor','Acme Corporation','sarah@acme.com','active','payment','awaiting_gateway');
+    db.prepare('INSERT INTO users (id,email,name,role,client_id) VALUES (?,?,?,?,?)')
+      .run('user-checkout-1','sarah@acme.com','Sarah Connor','client','client-checkout-1');
+  });
+
+  it('creates a version-pinned inline one-time variant checkout and verifies its payment webhook', async () => {
+    const db=getLocalSqliteDb();
+    const now=new Date().toISOString();
+    db.prepare("INSERT INTO whop_company_config (id,company_id,created_at) VALUES ('primary','biz_test_account',?)").run(now);
+    db.prepare(
+      'INSERT INTO client_orders (id,client_id,package_key,package_name_snapshot,total_cents,upfront_cents,agreement_accepted_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)'
+    ).run('order-checkout-1','client-checkout-1','basic','Basic',49900,24950,now,now,now);
+
+    const login=await signInClient('sarah@acme.com');
+    const cookie=login.headers.get('set-cookie')!.split(';')[0];
+    const previousApiKey=process.env.WHOP_API_KEY;
+    const previousWebhookSecret=process.env.WHOP_WEBHOOK_SECRET;
+    const rawSecret='nexus-whop-order-webhook-test-secret-32-bytes';
+    process.env.WHOP_API_KEY='whop_test_api_key';
+    process.env.WHOP_WEBHOOK_SECRET='whsec_'+Buffer.from(rawSecret).toString('base64');
+
+    const requests:Array<{url:string;init?:RequestInit}>=[];
+    const fetchMock=vi.spyOn(globalThis,'fetch');
+    fetchMock.mockImplementation(async (input:any,init?:RequestInit) => {
+      const url=String(input);
+      requests.push({url,init});
+      if(url==='https://api.whop.com/api/v1/checkout_configurations'){
+        return new Response(JSON.stringify({
+          id:'ch_checkout_123',
+          mode:'payment',
+          variant:{id:'plan_variant_123',billing_type:'one_time'},
+          purchase_url:'https://whop.com/checkout/ch_checkout_123/'
+        }),{status:201,headers:{'Content-Type':'application/json'}});
+      }
+      if(url==='https://api.whop.com/api/v1/payments/pay_test_123'){
+        return new Response(JSON.stringify({
+          id:'pay_test_123',
+          status:'paid',
+          substatus:'succeeded',
+          account:{id:'biz_test_account'},
+          subtotal:249.50,
+          currency:'usd',
+          customer_email:'sarah@acme.com',
+          variant:{id:'plan_variant_123'},
+          metadata:{
+            nexus_order_id:'order-checkout-1',
+            nexus_payment_intent_id:String(db.prepare('SELECT id FROM client_order_payment_intents WHERE order_id=?').get('order-checkout-1')?.id||''),
+            nexus_client_id:'client-checkout-1',
+            nexus_payment_choice:'deposit',
+            nexus_expected_amount_cents:'24950'
+          },
+          refunded_at:null,
+          refunded_amount:0
+        }),{status:200,headers:{'Content-Type':'application/json'}});
+      }
+      throw new Error('Unexpected Whop request in test: '+url);
+    });
+
+    try {
+      const checkoutResponse=await app.request('/api/portal/order/checkout',{
+        method:'POST',
+        headers:{Cookie:cookie,'Content-Type':'application/json'},
+        body:JSON.stringify({choice:'deposit'})
+      });
+      expect(checkoutResponse.status).toBe(200);
+      const checkout=await checkoutResponse.json() as any;
+      expect(checkout.success).toBe(true);
+      expect(checkout.checkout_configuration_id).toBe('ch_checkout_123');
+      expect(checkout.variant_id).toBe('plan_variant_123');
+
+      expect(requests).toHaveLength(1);
+      const checkoutHeaders=new Headers(requests[0].init?.headers);
+      expect(checkoutHeaders.get('Api-Version-Date')).toBe('2026-10-27-2');
+      const payload=JSON.parse(String(requests[0].init?.body));
+      expect(payload.account_id).toBe('biz_test_account');
+      expect(payload.mode).toBe('payment');
+      expect(payload.force_create_new_plan).toBe(true);
+      expect(payload.variant).toMatchObject({
+        billing_type:'one_time',
+        initial_price:249.5,
+        currency:'usd'
+      });
+      expect(payload.variant).not.toHaveProperty('plan_type');
+      expect(payload.variant).not.toHaveProperty('billing_period');
+      expect(payload.variant).not.toHaveProperty('renewal_price');
+
+      const intent=db.prepare('SELECT * FROM client_order_payment_intents WHERE order_id=?').get('order-checkout-1') as any;
+      expect(intent.plan_id).toBe('plan_variant_123');
+      expect(intent.checkout_configuration_id).toBe('ch_checkout_123');
+      expect(intent.checkout_version).toBe(4);
+      expect(intent.amount_cents).toBe(24950);
+
+      const webhookBody=JSON.stringify({type:'payment.succeeded',data:{id:'pay_test_123'}});
+      const webhookId='msg_order_checkout_test';
+      const timestamp=String(Math.floor(Date.now()/1000));
+      const signature=createHmac('sha256',rawSecret).update(webhookId+'.'+timestamp+'.'+webhookBody).digest('base64');
+      const webhookResponse=await app.request('/api/webhooks/whop',{
+        method:'POST',
+        headers:{
+          'Content-Type':'application/json',
+          'webhook-id':webhookId,
+          'webhook-timestamp':timestamp,
+          'webhook-signature':'v1,'+signature
+        },
+        body:webhookBody
+      });
+      expect(webhookResponse.status).toBe(200);
+      expect((await webhookResponse.json() as any).order_payment).toBe(true);
+      const updatedOrder=db.prepare('SELECT paid_cents,payment_status FROM client_orders WHERE id=?').get('order-checkout-1') as any;
+      expect(updatedOrder.paid_cents).toBe(24950);
+      expect(updatedOrder.payment_status).toBe('partially_paid');
+      expect(requests).toHaveLength(2);
+      expect(new Headers(requests[1].init?.headers).get('Api-Version-Date')).toBe('2026-10-27-2');
+    } finally {
+      fetchMock.mockRestore();
+      if(previousApiKey===undefined)delete process.env.WHOP_API_KEY;
+      else process.env.WHOP_API_KEY=previousApiKey;
+      if(previousWebhookSecret===undefined)delete process.env.WHOP_WEBHOOK_SECRET;
+      else process.env.WHOP_WEBHOOK_SECRET=previousWebhookSecret;
+    }
   });
 });
