@@ -154,11 +154,10 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const createdPlanId=String(checkout.plan?.id||'');
     const purchaseUrl=String(checkout.purchase_url||'');
     let parsedPurchaseUrl:URL|null=null;try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
-    if(!checkoutResponse.ok||!String(checkout.id||'').startsWith('ch_')||!parsedPurchaseUrl||parsedPurchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())||!parsedPurchaseUrl.pathname.startsWith('/checkout/')){
+    if(!checkoutResponse.ok||!String(checkout.id||'').startsWith('ch_')||!createdPlanId.startsWith('plan_')||!parsedPurchaseUrl||parsedPurchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())||!parsedPurchaseUrl.pathname.startsWith('/checkout/')){
       console.error('[WHOP_ORDER_CHECKOUT_CONFIGURATION_FAILED]',{status:checkoutResponse.status,orderId:order.id,whopError:checkout.error?.message||checkout.message||null});
       return c.json({error:'Checkout Unavailable',message:'Whop could not create a valid hosted checkout. No payment was taken. Please try again.'},502);
     }
-    const now=new Date().toISOString();
     await db.execute('INSERT INTO client_order_payment_intents (id,order_id,client_id,plan_id,choice,amount_cents,checkout_url,status,created_at,updated_at,checkout_version) VALUES (?,?,?,?,?,?,?,\'pending\',?,?,2)',
       [paymentIntentId,order.id,user.client_id,createdPlanId,choice,amountCents,purchaseUrl,now,now]);
     await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=? AND payment_status NOT IN ('paid','skipped_test')",[choice,now,order.id]);
