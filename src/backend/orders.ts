@@ -61,7 +61,9 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const db=getDb(c.env?.DB); const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
     let order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
     if(!order){const id='ord-'+crypto.randomUUID();const now=new Date().toISOString();await db.execute('INSERT INTO client_orders (id,client_id,created_at,updated_at) VALUES (?,?,?,?)',[id,user.client_id,now,now]);order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[id]);}
-    let details={};try{details=JSON.parse(order.business_details_json||'{}');}catch{}
+    let details:any={};try{details=JSON.parse(order.business_details_json||'{}');}catch{}
+    const website=await db.queryFirst<any>("SELECT preview_url FROM websites WHERE client_id=? AND preview_url IS NOT NULL AND preview_url!='' ORDER BY created_at DESC LIMIT 1",[user.client_id]);
+    details.preview_url=details.preview_url||website?.preview_url||'';
     return c.json({order,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement});
   });
   app.put('/api/portal/order', requireAuth, async c => {
