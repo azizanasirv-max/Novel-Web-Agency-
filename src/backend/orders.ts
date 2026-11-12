@@ -111,27 +111,41 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const appUrl=(c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').replace(/\/$/,'');
     const redirectUrl=new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
     const intentKey='nexus-order-'+order.id+'-'+choice+'-'+amountCents;
-    const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
-      method:'POST',
-      headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json','Idempotency-Key':intentKey},
+    // Reuse the product attached to the existing Whop setup plan, but create a
+    // separate hidden one-time plan for this order. Existing Whop plans are never edited.
+    const basePlan=await db.queryFirst<any>("SELECT plan_id FROM whop_plan_config WHERE plan_key='setup' AND company_id='primary'");
+    if(!basePlan?.plan_id)return c.json({error:'Configuration Required',message:'Configure the existing Whop setup plan before enabling order checkout.'},503);
+    const headers={Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-08-05-1','Content-Type':'application/json'};
+    const baseResponse=await fetch('https://api.whop.com/api/v1/plans/'+encodeURIComponent(basePlan.plan_id),{headers});
+    const base:any=await baseResponse.json().catch(()=>({}));
+    const productId=String(base.product?.id||'');
+    if(!baseResponse.ok||!productId||String(base.company?.id||company.company_id)!==company.company_id){
+      console.error('[WHOP_ORDER_BASE_PLAN_LOOKUP_FAILED]',{status:baseResponse.status});
+      return c.json({error:'Configuration Required',message:'Could not verify the existing Whop product for order checkout.'},503);
+    }
+    const metadata={nexus_order_id:order.id,nexus_client_id:user.client_id,nexus_payment_choice:choice,nexus_expected_amount_cents:String(amountCents)};
+    const planTitle=(order.package_name_snapshot+' '+(choice==='full'?'Full':'Deposit')).slice(0,30);
+    const planResponse=await fetch('https://api.whop.com/api/v1/plans',{
+      method:'POST',headers,
       body:JSON.stringify({
-        account_id:company.company_id,
-        plan:{company_id:company.company_id,plan_type:'one_time',currency:'usd',initial_price:amountCents/100,renewal_price:0,title:order.package_name_snapshot+' — Website Project',description:'Novel Web Agency website project order '+order.id,force_create_new_plan:true,product:{title:'Website Design & Development',description:'One-time website project payment'}},
-        mode:'payment',
-        redirect_url:redirectUrl,
-        metadata:{nexus_order_id:order.id,nexus_client_id:user.client_id,nexus_payment_choice:choice,nexus_expected_amount_cents:String(amountCents)}
+        company_id:company.company_id,product_id:productId,plan_type:'one_time',release_method:'buy_now',
+        currency:'usd',initial_price:amountCents/100,renewal_price:0,title:planTitle,
+        description:'One-time Novel Web Agency website project payment.',
+        visibility:'hidden',unlimited_stock:true,metadata
       })
     });
-    const checkout:any=await checkoutResponse.json().catch(()=>({}));
-    let purchaseUrl:URL|null=null;try{purchaseUrl=new URL(String(checkout.purchase_url||''));}catch{}
-    if(!checkoutResponse.ok||!purchaseUrl||purchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(purchaseUrl.hostname.toLowerCase())||!purchaseUrl.pathname.startsWith('/checkout/')){
-      console.error('[WHOP_ORDER_CHECKOUT_FAILED]',{status:checkoutResponse.status,orderId:order.id});
-      return c.json({error:'Checkout Unavailable',message:'Whop could not create a secure checkout. No payment was taken. Please try again.'},502);
+    const createdPlan:any=await planResponse.json().catch(()=>({}));
+    const purchaseUrl=String(createdPlan.purchase_url||'');
+    let parsedPurchaseUrl:URL|null=null;try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
+    if(!planResponse.ok||!String(createdPlan.id||'').startsWith('plan_')||!parsedPurchaseUrl||parsedPurchaseUrl.protocol!=='https:'||!['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())||!parsedPurchaseUrl.pathname.includes('/checkout/')){
+      console.error('[WHOP_ORDER_PLAN_CREATION_FAILED]',{status:planResponse.status,orderId:order.id});
+      return c.json({error:'Checkout Unavailable',message:'Whop could not create a secure order checkout. No payment was taken. Please try again.'},502);
     }
+    const redirectUrl=new URL('/portal?payment_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
     const now=new Date().toISOString();
     await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=? AND payment_status NOT IN ('paid','skipped_test')",[choice,now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{choice,amount_cents:amountCents,redirect_url:redirectUrl},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,checkout_url:purchaseUrl.toString(),redirect_url:redirectUrl,amount_cents:amountCents,expires_at:checkout.expires_at||null});
+    return c.json({success:true,checkout_url:purchaseUrl,redirect_url:redirectUrl,amount_cents:amountCents,plan_id:createdPlan.id});
   });
 
   // Temporary test bypass remains available only to the existing designated test account.
