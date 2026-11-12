@@ -167,7 +167,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const purchaseUrl=String(createdPlan.purchase_url||'');
     let parsedPurchaseUrl:URL|null=null;try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
     const planError=createdPlan.error&&typeof createdPlan.error==='object'?createdPlan.error:{};
-    const validHostedUrl=Boolean(parsedPurchaseUrl&&parsedPurchaseUrl.protocol==='https:'&&['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())&&parsedPurchaseUrl.pathname.replace(/\\/+$/,'')==='/checkout/'+createdPlanId&&!parsedPurchaseUrl.search&&!parsedPurchaseUrl.hash);
+    const validHostedUrl=Boolean(parsedPurchaseUrl&&parsedPurchaseUrl.protocol==='https:'&&['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase())&&parsedPurchaseUrl.pathname.replace(/\/+$/,'')==='/checkout/'+createdPlanId&&!parsedPurchaseUrl.search&&!parsedPurchaseUrl.hash);
     if(!planResponse.ok||!createdPlanId.startsWith('plan_')||!validHostedUrl||createdPlan.plan_type!=='one_time'||createdPlan.billing_period!==null){
       const detail=String(planError.message||createdPlan.message||'Whop did not return a valid one-time plan and hosted purchase URL.');
       console.error('[WHOP_ORDER_PLAN_CREATE_FAILED]',{status:planResponse.status,orderId:order.id,planIdPresent:Boolean(createdPlanId),purchaseUrlPresent:Boolean(purchaseUrl),returnedPlanType:createdPlan.plan_type||null,returnedBillingPeriod:createdPlan.billing_period??null,whopError:{type:planError.type||null,code:planError.code||null,param:planError.param||null,message:detail}});
