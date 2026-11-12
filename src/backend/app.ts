@@ -44,7 +44,6 @@ import {
 import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
-import { registerManualContractRoutes } from './contracts';
 import { registerOrderRoutes } from './orders';
 
 export const app = new Hono<Env>();
@@ -107,7 +106,6 @@ app.notFound((c) => {
   }, 404);
 });
 
-registerManualContractRoutes(app);
 registerOrderRoutes(app);
 
 /**
