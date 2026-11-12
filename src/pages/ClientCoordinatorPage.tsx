@@ -7,7 +7,8 @@ const titles=['Portfolio','Business information','Contract','Payment','Onboardin
 export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:any}> = ({navigate,user})=>{
  const [data,setData]=useState<OnboardingData|null>(null);
  const [loading,setLoading]=useState(true);
- const [busy,setBusy]=useState(false);\n const [checkoutPlanKey,setCheckoutPlanKey]=useState('');
+ const [busy,setBusy]=useState(false);
+ const [checkoutPlanKey,setCheckoutPlanKey]=useState('');
  const [error,setError]=useState('');
  const [message,setMessage]=useState('');
  const [profile,setProfile]=useState({contact_name:user?.name||'',company:'',category:'',phone:'',email:user?.email||'',address:'',about:'',services:'',website:''});
