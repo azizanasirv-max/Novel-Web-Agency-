@@ -44,6 +44,7 @@ import {
 import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
+import { registerManualContractRoutes } from './contracts';
 
 export const app = new Hono<Env>();
 
@@ -104,6 +105,8 @@ app.notFound((c) => {
     message: `API route not found: ${c.req.method} ${c.req.path}`
   }, 404);
 });
+
+registerManualContractRoutes(app);
 
 /**
  * Determine if current runtime context is production.
@@ -1236,7 +1239,8 @@ app.post('/api/webhooks/whop', async (c) => {
     ['pay-'+paymentId,intent.client_id,null,paidAmount,'USD',paymentType,'succeeded',paymentId,now,now]
   );
   await db.execute("UPDATE whop_checkout_intents SET status='paid',updated_at=? WHERE id=? AND status='pending'",[now,intent.id]);
-  await db.execute("UPDATE clients SET onboarding_stage='onboarding',payment_stage='paid',updated_at=? WHERE id=? AND onboarding_stage='payment'",[now,intent.client_id]);
+  const contractHold=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[intent.client_id]);
+  await db.execute("UPDATE clients SET onboarding_stage=?,payment_stage='paid',updated_at=? WHERE id=? AND onboarding_stage='payment'",[contractHold?.contract_hold?'contract_hold':'onboarding',now,intent.client_id]);
   await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
   await logAuditEvent(db,null,intent.client_id,'WHOP_PAYMENT_VERIFIED','PAYMENT',paymentId,{plan_key:configuredPlan.plan_key,amount_cents:paidAmount,webhook_id:verified.id},null);
   return c.json({received:true,processed:true});
@@ -1810,8 +1814,8 @@ app.get('/api/portal/onboarding', requireAuth, async (c) => {
   if(!client) return c.json({error:'Not Found'},404);
   let profile:Record<string,any>={};
   try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
-  if(client.onboarding_stage==='contract') await db.execute("UPDATE clients SET onboarding_stage='payment',updated_at=? WHERE id=?",[new Date().toISOString(),client.id]);
-  return c.json({client:{id:client.id,name:client.name,company:client.company,contact_email:client.contact_email,onboarding_stage:client.onboarding_stage==='contract'?'payment':(client.onboarding_stage||'existing'),payment_stage:client.payment_stage||'not_started',profile}});
+  const contract=await db.queryFirst<any>("SELECT id,title,status,manual_signing_url,opened_at,returned_at,contract_hold,admin_note FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[client.id]);
+  return c.json({client:{id:client.id,name:client.name,company:client.company,contact_email:client.contact_email,onboarding_stage:client.onboarding_stage||'existing',payment_stage:client.payment_stage||'not_started',profile,contract:contract||null}});
 });
 
 
@@ -1847,7 +1851,7 @@ app.put('/api/portal/onboarding/business-profile', requireAuth, async (c) => {
   if(!client)return c.json({error:'Not Found'},404);
   const profile={company,category,phone,email,address,about,services,website,contact_name:contactName};
   const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET name=?,company=?,business_profile_json=?,onboarding_stage='payment',updated_at=? WHERE id=?",[contactName||client.name,company,JSON.stringify(profile),now,client.id]);
+  await db.execute("UPDATE clients SET name=?,company=?,business_profile_json=?,onboarding_stage='contract',updated_at=? WHERE id=?",[contactName||client.name,company,JSON.stringify(profile),now,client.id]);
   await logAuditEvent(db,user.id,client.id,'CLIENT_BUSINESS_PROFILE_SAVED','CLIENT_ONBOARDING',client.id,{fields:['company','category','phone','email','address','about']},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,next_stage:'payment'});
 });
@@ -1862,6 +1866,8 @@ app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
   if(!client || client.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'Complete your business information before opening checkout.'},409);
+  const latestContract=await db.queryFirst<any>("SELECT returned_at,contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[client.id]);
+  if(latestContract && (!latestContract.returned_at || latestContract.contract_hold))return c.json({error:'Contract Required',message:'Return from your assigned signing page before continuing to payment. If your contract is on hold, contact the agency.'},409);
   const configured=await db.queryFirst<any>('SELECT plan_id,checkout_url FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
   if(!configured?.plan_id || !configured?.checkout_url)return c.json({error:'Configuration Required',message:'The Whop checkout plan has not been configured.'},503);
   const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
@@ -1926,6 +1932,8 @@ app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT payment_stage,onboarding_stage FROM clients WHERE id=?',[user.client_id]);
   if(client?.payment_stage!=='paid')return c.json({error:'Conflict',message:'A verified successful Whop payment is required before continuing.'},409);
+  const latestContract=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
+  if(latestContract?.contract_hold)return c.json({error:'Contract On Hold',message:'Your contract requires agency review before onboarding can continue.'},409);
   const now=new Date().toISOString();
   await db.execute("UPDATE clients SET onboarding_stage='onboarding',updated_at=? WHERE id=? AND onboarding_stage='payment'",[now,user.client_id]);
   return c.json({success:true,next_stage:'onboarding',payment_status:'paid'});
@@ -1937,6 +1945,8 @@ app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
   if(!client || !['paid','skipped_test'].includes(client.payment_stage) || client.onboarding_stage!=='onboarding') return c.json({error:'Conflict',message:'A verified payment or the designated test-only skip is required before finishing onboarding.'},409);
+  const latestContract=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
+  if(latestContract?.contract_hold)return c.json({error:'Contract On Hold',message:'Your contract requires agency review before onboarding can continue.'},409);
   const body=await c.req.json().catch(()=>({}));
   let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
   profile.logo_url=boundedText(body.logo_url,1000);
