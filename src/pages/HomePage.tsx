@@ -1,76 +1,88 @@
 import React from 'react';
-import { ArrowRight, CheckCircle2, Globe2, ShieldCheck, Sparkles, Workflow } from 'lucide-react';
+import { ArrowRight, ArrowUpRight, Check, CheckCircle2, Globe2, Layers3, MessageSquareText, ShieldCheck, Sparkles, Workflow, Zap } from 'lucide-react';
 
 interface HomePageProps {
   navigate: (path: string) => void;
   user: any | null;
 }
 
+const services = [
+  { icon: Globe2, number: '01', title: 'Professional websites', body: 'A polished, mobile-first website that makes your services clear and gives customers a simple way to reach you.' },
+  { icon: Workflow, number: '02', title: 'Managed project delivery', body: 'A structured process from business information and agreement through design, review and launch.' },
+  { icon: MessageSquareText, number: '03', title: 'Ongoing website care', body: 'A direct channel for updates and support, with project communication organized in your private workspace.' }
+];
+
+const steps = [
+  { number: '01', title: 'Understand your business', body: 'We collect the essential details about your business, services and goals before work begins.' },
+  { number: '02', title: 'Design and build', body: 'Your website is prepared for mobile and desktop, then shared for your review.' },
+  { number: '03', title: 'Review and launch', body: 'You follow progress, share feedback and keep your project details in one secure place.' }
+];
+
 export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
   const dashboardPath = user?.role === 'admin' ? '/admin' : user?.role === 'client' ? '/portal' : '/client-login';
 
   return (
-    <div className="overflow-hidden">
-      <section className="relative isolate bg-slate-950 text-white">
-        <div className="absolute inset-0 -z-10 opacity-30" style={{ backgroundImage: 'radial-gradient(circle at 75% 20%, #4f46e5 0, transparent 32%), radial-gradient(circle at 15% 80%, #0f766e 0, transparent 30%)' }} />
-        <div className="mx-auto grid max-w-7xl gap-14 px-5 py-24 sm:px-8 md:grid-cols-2 md:items-center md:py-32">
-          <div className="space-y-8">
-            <div className="inline-flex items-center gap-2 rounded-full border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-indigo-200">
-              <Sparkles className="h-3.5 w-3.5" /> Websites built for local businesses
+    <div className="nwa-public">
+      <section className="nwa-hero">
+        <div className="nwa-hero-glow nwa-hero-glow-one" />
+        <div className="nwa-hero-glow nwa-hero-glow-two" />
+        <div className="nwa-public-container nwa-hero-grid">
+          <div className="nwa-hero-copy">
+            <div className="nwa-eyebrow nwa-eyebrow-light"><Sparkles size={14}/> DIGITAL PRESENCE, BUILT WITH PURPOSE</div>
+            <h1>A better website starts with a <span>clearer first impression.</span></h1>
+            <p className="nwa-hero-description">We help local businesses present themselves professionally online with thoughtful websites, a clear delivery process and reliable ongoing support.</p>
+            <div className="nwa-hero-actions">
+              <a href="#services" className="nwa-button nwa-button-lime">Explore what we do <ArrowRight size={16}/></a>
+              <button type="button" onClick={() => navigate(dashboardPath)} className="nwa-button nwa-button-glass">{user ? 'Open my workspace' : 'Client sign in'} <ArrowUpRight size={16}/></button>
             </div>
-            <div className="space-y-5">
-              <h1 className="max-w-2xl text-4xl font-semibold tracking-tight sm:text-5xl md:text-6xl">A stronger website. A more credible business.</h1>
-              <p className="max-w-xl text-base leading-8 text-slate-300 sm:text-lg">Novel Web Agency creates professional websites and provides ongoing digital support for businesses that want to earn trust and turn more visitors into customers.</p>
-            </div>
-            <div className="flex flex-wrap gap-3">
-              <button onClick={() => navigate('/client-login')} className="inline-flex items-center gap-2 rounded-xl bg-indigo-500 px-5 py-3 text-sm font-semibold text-white shadow-lg shadow-indigo-950/40 transition hover:bg-indigo-400">Client sign in <ArrowRight className="h-4 w-4" /></button>
-              <a href="#services" className="rounded-xl border border-white/20 px-5 py-3 text-sm font-semibold text-white transition hover:bg-white/10">Explore services</a>
-            </div>
-            <div className="flex flex-wrap gap-x-6 gap-y-2 pt-2 text-xs text-slate-400">
-              <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> Clear project communication</span>
-              <span className="inline-flex items-center gap-2"><CheckCircle2 className="h-4 w-4 text-emerald-400" /> Ongoing support options</span>
+            <div className="nwa-hero-points">
+              <span><CheckCircle2 size={15}/> Mobile-first design</span>
+              <span><CheckCircle2 size={15}/> Clear project communication</span>
+              <span><CheckCircle2 size={15}/> Ongoing support options</span>
             </div>
           </div>
-          <div className="mx-auto w-full max-w-lg">
-            <div className="rounded-3xl border border-white/10 bg-white/[0.06] p-3 shadow-2xl shadow-black/30 backdrop-blur">
-              <div className="rounded-2xl bg-white p-5 text-slate-900">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                  <div className="flex items-center gap-2"><div className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-sm font-bold text-white">N</div><span className="text-sm font-semibold">Your business online</span></div>
-                  <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-semibold text-emerald-700">Professional presence</span>
+          <div className="nwa-hero-visual" aria-label="Illustration of a professionally designed business website">
+            <div className="nwa-orbit nwa-orbit-one"/>
+            <div className="nwa-orbit nwa-orbit-two"/>
+            <div className="nwa-browser">
+              <div className="nwa-browser-bar"><div className="nwa-browser-dots"><i/><i/><i/></div><div className="nwa-browser-address">yourbusiness.com</div><span className="nwa-browser-lock"><ShieldCheck size={12}/> Secure</span></div>
+              <div className="nwa-browser-content">
+                <div className="nwa-site-nav"><span className="nwa-site-logo"><span>N</span> YOUR BUSINESS</span><div><i/><i/><i/></div></div>
+                <div className="nwa-site-hero">
+                  <div className="nwa-site-kicker">WELCOME TO YOUR NEXT CHAPTER</div>
+                  <div className="nwa-site-title">Make a great<br/>first impression.</div>
+                  <div className="nwa-site-line"/><div className="nwa-site-line short"/>
+                  <div className="nwa-site-cta">Explore our services <ArrowUpRight size={11}/></div>
                 </div>
-                <div className="space-y-4 py-8">
-                  <div className="h-2 w-20 rounded bg-indigo-100" />
-                  <div className="space-y-2"><div className="h-5 w-11/12 rounded bg-slate-200" /><div className="h-5 w-8/12 rounded bg-slate-200" /></div>
-                  <div className="h-3 w-full rounded bg-slate-100" /><div className="h-3 w-10/12 rounded bg-slate-100" />
-                  <div className="flex gap-3 pt-2"><div className="h-10 w-28 rounded-lg bg-indigo-600" /><div className="h-10 w-24 rounded-lg bg-slate-100" /></div>
-                </div>
-                <div className="grid grid-cols-3 gap-2 border-t border-slate-100 pt-4 text-center">
-                  <div><Globe2 className="mx-auto h-4 w-4 text-indigo-600" /><span className="mt-1 block text-[10px] text-slate-500">Website</span></div>
-                  <div><Workflow className="mx-auto h-4 w-4 text-indigo-600" /><span className="mt-1 block text-[10px] text-slate-500">Delivery</span></div>
-                  <div><ShieldCheck className="mx-auto h-4 w-4 text-indigo-600" /><span className="mt-1 block text-[10px] text-slate-500">Support</span></div>
-                </div>
+                <div className="nwa-site-bottom"><div><Globe2 size={15}/><span>Built for your business</span></div><div><Zap size={15}/><span>Ready for every screen</span></div></div>
               </div>
             </div>
+            <div className="nwa-float-card nwa-float-card-top"><span className="nwa-float-icon"><Check size={15}/></span><span><b>Project progress</b><small>Clear at every step</small></span></div>
+            <div className="nwa-float-card nwa-float-card-bottom"><span className="nwa-float-icon nwa-float-icon-soft"><MessageSquareText size={15}/></span><span><b>One place to connect</b><small>Your private client workspace</small></span></div>
           </div>
         </div>
+        <div className="nwa-hero-bottom"><div className="nwa-public-container nwa-hero-bottom-inner"><span>DESIGNED FOR REAL BUSINESSES</span><div><span><Check size={14}/> Clear communication</span><span><Check size={14}/> Practical delivery</span><span><Check size={14}/> Professional presence</span></div></div></div>
       </section>
 
-      <section id="services" className="mx-auto max-w-7xl px-5 py-20 sm:px-8">
-        <div className="mx-auto max-w-2xl text-center"><p className="text-xs font-semibold uppercase tracking-[0.2em] text-indigo-600">How we help</p><h2 className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">Everything stays clear, from first brief to launch.</h2><p className="mt-4 text-sm leading-7 text-slate-600 dark:text-slate-400">A practical website service with a straightforward place to follow progress and communicate with the agency.</p></div>
-        <div className="mt-12 grid gap-5 md:grid-cols-3">
-          {[{icon:Globe2,title:'Professional websites',body:'A clear, mobile-friendly website that explains your services and makes it easy for customers to contact you.'},{icon:Workflow,title:'Managed delivery',body:'Project milestones, website information and next steps are organized in one place.'},{icon:ShieldCheck,title:'Ongoing support',body:'Submit updates, review responses and keep important project communication together.'}].map((item) => {
-            const Icon = item.icon;
-            return <article key={item.title} className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm dark:border-slate-800 dark:bg-slate-900"><div className="flex h-11 w-11 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950 dark:text-indigo-300"><Icon className="h-5 w-5" /></div><h3 className="mt-5 text-lg font-semibold text-slate-900 dark:text-white">{item.title}</h3><p className="mt-2 text-sm leading-7 text-slate-600 dark:text-slate-400">{item.body}</p></article>;
-          })}
+      <section id="services" className="nwa-public-section nwa-services-section">
+        <div className="nwa-public-container">
+          <div className="nwa-section-heading"><div><div className="nwa-eyebrow"><span/> WHAT WE DO</div><h2>Everything you need to show up <em>professionally.</em></h2></div><p>From the first conversation to the final review, we keep the work focused, the process understandable and your project easy to follow.</p></div>
+          <div className="nwa-service-grid">{services.map(item=>{const Icon=item.icon;return <article className="nwa-service-card" key={item.number}><div className="nwa-service-top"><span className="nwa-service-icon"><Icon size={20}/></span><span>{item.number}</span></div><h3>{item.title}</h3><p>{item.body}</p><div className="nwa-service-rule"/></article>;})}</div>
         </div>
       </section>
 
-      <section className="mx-auto max-w-7xl px-5 pb-20 sm:px-8">
-        <div className="flex flex-col items-start justify-between gap-6 rounded-3xl bg-indigo-600 p-8 text-white md:flex-row md:items-center md:p-12">
-          <div><h2 className="text-2xl font-semibold">Already working with Novel Web Agency?</h2><p className="mt-2 max-w-xl text-sm leading-6 text-indigo-100">Open your private workspace to review your website, follow project progress and send a request to the agency.</p></div>
-          <button onClick={() => navigate(dashboardPath)} className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-white px-5 py-3 text-sm font-semibold text-indigo-700 transition hover:bg-indigo-50">{user ? 'Open my workspace' : 'Client sign in'} <ArrowRight className="h-4 w-4" /></button>
+      <section className="nwa-process-section">
+        <div className="nwa-public-container nwa-process-grid">
+          <div className="nwa-process-intro"><div className="nwa-eyebrow"><span/> A STRAIGHTFORWARD PROCESS</div><h2>Good work.<br/><em>Clear steps.</em></h2><p>You always know what stage your project is at and where to go when you need something.</p><button onClick={()=>navigate(dashboardPath)} className="nwa-text-link">{user?'Go to your workspace':'Client workspace'} <ArrowUpRight size={16}/></button></div>
+          <div className="nwa-steps">{steps.map((step,index)=><article className="nwa-step" key={step.number}><div className="nwa-step-number">{step.number}</div><div className="nwa-step-content"><h3>{step.title}</h3><p>{step.body}</p></div><div className="nwa-step-check"><Check size={16}/></div></article>)}</div>
         </div>
       </section>
+
+      <section className="nwa-workspace-promo">
+        <div className="nwa-public-container"><div className="nwa-promo-card"><div className="nwa-promo-decoration"/><div className="nwa-promo-copy"><div className="nwa-eyebrow nwa-eyebrow-light"><Layers3 size={14}/> YOUR PROJECT, ORGANIZED</div><h2>Your work deserves a workspace as clear as the result.</h2><p>Clients can review website progress, follow projects, check payment records and send requests through one private portal.</p><button onClick={()=>navigate(dashboardPath)} className="nwa-button nwa-button-lime">{user?'Open my workspace':'Client sign in'} <ArrowRight size={16}/></button></div><div className="nwa-promo-preview"><div className="nwa-preview-top"><span>CLIENT WORKSPACE</span><span className="nwa-preview-status"><i/> PRIVATE</span></div><div className="nwa-preview-welcome">Your project overview</div><div className="nwa-preview-cards"><div><span>PROJECT STATUS</span><b>In progress</b><i className="nwa-preview-progress"><i/></i></div><div><span>YOUR WEBSITE</span><b>Design review</b><small>Preview available</small></div></div><div className="nwa-preview-row"><span><MessageSquareText size={14}/> Project communication</span><span>Workspace <ArrowUpRight size={12}/></span></div></div></div></div>
+      </section>
+
+      <section className="nwa-final-cta"><div className="nwa-public-container"><div><div className="nwa-eyebrow"><span/> READY WHEN YOU ARE</div><h2>Make your next online impression count.</h2><p>Explore our services or return to your private workspace.</p></div><div className="nwa-final-actions"><a href="#services" className="nwa-button nwa-button-dark">Explore services <ArrowRight size={16}/></a><button onClick={()=>navigate(dashboardPath)} className="nwa-button nwa-button-outline">{user?'Open workspace':'Client sign in'} <ArrowUpRight size={16}/></button></div></div></section>
     </div>
   );
 };
