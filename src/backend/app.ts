@@ -1222,21 +1222,21 @@ app.post('/api/webhooks/whop', async (c) => {
   const careIntentId=String(careMetadata.nexus_care_intent_id||'');
   if(careIntentId){
     if(!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Maintenance payment amount or currency is invalid'},409);
-    const careIntent=await db.queryFirst<any>("SELECT i.*,o.total_cents,o.paid_cents,o.project_status,o.delivery_url,cl.contact_email FROM client_order_care_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? AND i.status='pending'",[careIntentId]);
-    if(!careIntent)return c.json({received:true,ignored:true,reason:'No pending maintenance checkout intent.'});
-    if(Number(careIntent.amount_cents)!==paidAmount||String(careMetadata.nexus_client_id||'')!==String(careIntent.client_id)||String(careIntent.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Maintenance checkout identity or amount mismatch'},403);
+    const careIntent=await db.queryFirst<any>("SELECT i.*,o.total_cents,o.paid_cents,o.project_status,o.delivery_url,cl.contact_email FROM client_order_care_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? OR i.variant_id=? ORDER BY i.created_at DESC LIMIT 1",[careIntentId,planId]);
+    if(!careIntent)return c.json({received:true,ignored:true,reason:'No matching maintenance plan intent.'});
+    if(Number(careIntent.amount_cents)!==paidAmount||String(careMetadata.nexus_client_id||careIntent.client_id)!==String(careIntent.client_id)||String(careIntent.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Maintenance checkout identity or amount mismatch'},403);
     if(careIntent.project_status!=='delivered'||!careIntent.delivery_url||Number(careIntent.paid_cents)<Number(careIntent.total_cents))return c.json({error:'Maintenance cannot activate before live delivery and full project payment'},409);
     const duplicate=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);
     if(!duplicate){
       const now=new Date().toISOString();
       await db.execute('INSERT INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',['pay-'+paymentId,careIntent.client_id,null,paidAmount,'USD','maintenance_subscription','succeeded',paymentId,now,now]);
-      const membershipId=String(payment.membership?.id||payment.membership_id||'');
-      await db.execute("UPDATE client_order_care_intents SET status='paid',membership_id=?,updated_at=? WHERE id=? AND status='pending'",[membershipId||null,now,careIntent.id]);
-      await db.execute("UPDATE client_orders SET care_status='active',care_activated_at=?,care_membership_id=?,updated_at=? WHERE id=? AND care_status IN ('checkout_pending','pending_activation')",[now,membershipId||null,now,careIntent.order_id]);
+      const membershipId=String(payment.membership?.id||payment.membership_id||careIntent.membership_id||'');
+      await db.execute("UPDATE client_order_care_intents SET status='paid',membership_id=COALESCE(?,membership_id),updated_at=? WHERE id=?",[membershipId||null,now,careIntent.id]);
+      await db.execute("UPDATE client_orders SET care_status='active',care_activated_at=COALESCE(care_activated_at,?),care_membership_id=COALESCE(?,care_membership_id),updated_at=? WHERE id=? AND care_status IN ('checkout_pending','pending_activation','active')",[now,membershipId||null,now,careIntent.order_id]);
       await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
-      await logAuditEvent(db,null,careIntent.client_id,'WHOP_MAINTENANCE_ACTIVATED','CLIENT_ORDER',careIntent.order_id,{plan_key:careIntent.plan_key,payment_id:paymentId,amount_cents:paidAmount,membership_id:membershipId||null},null);
+      await logAuditEvent(db,null,careIntent.client_id,careIntent.status==='paid'?'WHOP_MAINTENANCE_RENEWED':'WHOP_MAINTENANCE_ACTIVATED','CLIENT_ORDER',careIntent.order_id,{plan_key:careIntent.plan_key,payment_id:paymentId,amount_cents:paidAmount,membership_id:membershipId||null},null);
     }
-    return c.json({received:true,processed:true,maintenance:true});
+    return c.json({received:true,processed:true,maintenance:true,renewal:careIntent.status==='paid'});
   }
 
   // New seven-stage orders are matched to a persisted one-time checkout intent.
