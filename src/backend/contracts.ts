@@ -35,6 +35,7 @@ export function registerManualContractRoutes(app: Hono<Env>) {
     const admin = c.get('user');
     await db.execute("INSERT INTO client_contracts (id,client_id,template_version,title,body_snapshot,status,created_by,created_at,updated_at,manual_signing_url,contract_hold,admin_note) VALUES (?,?,?,?,?,'ready_to_sign',?,?,?,?,0,?)",
       [id, clientId, 1, title, 'Agreement authored and signed externally. NexusWeb stores the client-specific signing URL and verification record.', admin.id, now, now, signingUrl, note]);
+    await db.execute("UPDATE clients SET onboarding_stage='contract',updated_at=? WHERE id=? AND payment_stage NOT IN ('paid','skipped_test')", [now, clientId]);
     await logAuditEvent(db, admin.id, clientId, 'CLIENT_CONTRACT_LINK_ASSIGNED', 'CLIENT_CONTRACT', id, { signing_host: parsed.hostname }, c.req.header('cf-connecting-ip') || null);
     return c.json({ success: true, contract: await db.queryFirst<any>('SELECT id,client_id,title,status,manual_signing_url,created_at,updated_at FROM client_contracts WHERE id=?', [id]) }, 201);
   });
