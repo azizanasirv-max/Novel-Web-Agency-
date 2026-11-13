@@ -319,7 +319,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
       method:'POST',
       headers:{Authorization:'Bearer '+apiKey,Accept:'application/json','Content-Type':'application/json','Api-Version-Date':'2026-10-27-2','Idempotency-Key':intentId},
-      body:JSON.stringify({account_id:company.company_id,plan_id:configured.plan_id,mode:'payment',redirect_url:redirectUrl,metadata:{nexus_hosting_intent_id:intentId,nexus_order_id:order.id,nexus_client_id:user.client_id,nexus_hosting_plan_key:planKey,nexus_expected_amount_cents:String(selected.amount)}})
+      body:JSON.stringify({account_id:company.company_id,variant_id:configured.plan_id,mode:'payment',redirect_url:redirectUrl,metadata:{nexus_hosting_intent_id:intentId,nexus_order_id:order.id,nexus_client_id:user.client_id,nexus_hosting_plan_key:planKey,nexus_expected_amount_cents:String(selected.amount)}})
     });
     const checkout:any=await checkoutResponse.json().catch(()=>({}));
     const checkoutUrl=String(checkout.purchase_url||'');
