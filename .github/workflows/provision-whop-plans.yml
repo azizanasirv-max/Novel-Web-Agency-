@@ -118,7 +118,7 @@ jobs:
           ].join('\n');
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
           console.log('::add-mask::'+hook.webhook_secret);
-          const outputs={product_id:product.id,setup_plan_id:planResults.setup.id,essential_plan_id:planResults.essential.id,growth_plan_id:planResults.growth.id,webhook_id:hook.id,webhook_secret:hook.webhook_secret};
+          const outputs={product_id:product.id,setup_plan_id:planResults.setup.id,hosting_plan_id:planResults.hosting.id,essential_plan_id:planResults.essential.id,growth_plan_id:planResults.growth.id,pro_plan_id:planResults.pro.id,webhook_id:hook.id,webhook_secret:hook.webhook_secret};
           for(const [k,v] of Object.entries(outputs))fs.appendFileSync(process.env.GITHUB_OUTPUT,k+'='+String(v).replace(/\n/g,'')+'\n');
           console.log(summary);
           NODE
