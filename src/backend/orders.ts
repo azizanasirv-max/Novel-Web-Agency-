@@ -298,6 +298,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const selected=plans[planKey];
     if(!selected)return c.json({error:'Validation Error',message:'Choose Hosting Only, Essential, Growth or Pro.'},400);
     if(order.hosting_status==='active'&&order.hosting_plan_key===planKey)return c.json({error:'Already Active',message:'This hosting subscription is already active.'},409);
+    if(order.hosting_status==='past_due')return c.json({error:'Payment Recovery Required',message:'A renewal payment failed. Contact Novel Web Agency to recover the existing Whop subscription; do not start a second subscription.'},409);
     if(order.hosting_status==='active')return c.json({error:'Plan Change Required',message:'Contact Novel Web Agency to change an active hosting or care subscription. This checkout will not create a second subscription.'},409);
     const configured=await db.queryFirst<any>('SELECT plan_id FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
     if(!configured?.plan_id||!String(configured.plan_id).startsWith('plan_'))return c.json({error:'Configuration Required',message:'The selected Whop subscription plan has not been provisioned.'},503);
