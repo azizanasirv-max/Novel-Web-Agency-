@@ -318,43 +318,14 @@ async function sendAgreementCopy(env: any, input: {email:string; signer:string; 
     const cancellation='You may cancel at any time before the next scheduled monthly charge. Cancellation stops future charges; the current paid service period remains available until its end.';
     const consentSnapshot={version:'care-consent-v1',plan_key:planKey,plan_name:names[planKey],amount_cents:amount,currency:'USD',first_charge_date:firstDate,billing_timezone:timezone,renewal_rule:renewalRule,cancellation_terms:cancellation,signer_name:signer,accepted_at:now};
     const consentId='care-consent-'+crypto.randomUUID();const ip=(c.req.header('cf-connecting-ip')||c.req.header('x-forwarded-for')?.split(',')[0]?.trim()||'').slice(0,100)||null;const ua=(c.req.header('user-agent')||'').slice(0,500)||null;
-    await db.execute('INSERT INTO client_order_care_consents (id,order_id,client_id,plan_key,amount_cents,first_charge_date,renewal_rule,cancellation_terms,consent_version,consent_snapshot_json,signer_name,accepted_checkbox,accepted_at,accepted_ip,accepted_user_agent,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)',[consentId,order.id,user.client_id,planKey,amount,firstDate,renewalRule,cancellation,'care-consent-v1',JSON.stringify(consentSnapshot),signer,now,ip,ua,now]);
+    await db.execute('INSERT INTO client_order_care_consents (id,order_id,client_id,plan_key,amount_cents,first_charge_date,billing_timezone,renewal_rule,cancellation_terms,consent_version,consent_snapshot_json,signer_name,accepted_checkbox,accepted_at,accepted_ip,accepted_user_agent,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?, ?,1,?,?,?,?)',[consentId,order.id,user.client_id,planKey,amount,firstDate,timezone,renewalRule,cancellation,'care-consent-v1',JSON.stringify(consentSnapshot),signer,now,ip,ua,now]);
     await db.execute("UPDATE client_orders SET handover_choice='maintenance',care_plan_key=?,care_status='pending_activation',care_selected_at=?,updated_at=? WHERE id=?",[planKey,now,now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_CARE_PLAN_CONSENT_RECORDED','CLIENT_ORDER',order.id,{consent_id:consentId,plan_key:planKey,amount_cents:amount,first_charge_date:firstDate,billing_timezone:timezone,renewal_rule:renewalRule,cancellation_terms:cancellation,signer,accepted_checkbox:true},ip);
     return c.json({success:true,consent_id:consentId,plan_key:planKey,amount_cents:amount,first_charge_date:firstDate,billing_timezone:timezone,renewal_rule:renewalRule,cancellation_terms:cancellation,status:'consent_saved',message:'Your separate care-plan consent has been saved. No charge has been made. We will confirm the first charge date when the site is ready to go live.'});
   });
   app.post('/api/portal/order/maintenance-checkout', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-    const db=getDb(c.env?.DB);const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
-    if(!order||order.handover_choice!=='maintenance'||order.care_status!=='pending_activation'||!order.care_plan_key)return c.json({error:'Conflict',message:'Select a maintenance plan first.'},409);
-    if(order.project_status!=='delivered'||!order.delivery_url||Number(order.paid_cents)<Number(order.total_cents))return c.json({error:'Not Ready',message:'Maintenance checkout opens only after the website is live and the project is fully paid.'},409);
-    const existing=await db.queryFirst<any>("SELECT * FROM client_order_care_intents WHERE order_id=? AND status='pending'",[order.id]);
-    if(existing&&existing.plan_key===order.care_plan_key){let safe=false;try{const u=new URL(existing.checkout_url);safe=u.protocol==='https:'&&['whop.com','www.whop.com'].includes(u.hostname.toLowerCase());}catch{}if(safe)return c.json({success:true,checkout_url:existing.checkout_url,reused:true,amount_cents:existing.amount_cents});}
-    if(existing)await db.execute("UPDATE client_order_care_intents SET status='failed',updated_at=? WHERE id=?",[new Date().toISOString(),existing.id]);
-    const prices:Record<string,number>={starter:4900,growth:8900,pro:13900};
-    const titles:Record<string,string>={starter:'Website Care Starter',growth:'Website Care Growth',pro:'Website Care Pro'};
-    const amount=prices[order.care_plan_key];
-    const apiKey=c.env?.WHOP_API_KEY||(typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
-    if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is not configured.'},503);
-    const company=await db.queryFirst<any>("SELECT company_id FROM whop_company_config WHERE id='primary'");
-    if(!company?.company_id||!String(company.company_id).startsWith('biz_'))return c.json({error:'Configuration Required',message:'The Whop business account is not configured.'},503);
-    const id='care-'+crypto.randomUUID();const now=new Date().toISOString();
-    const metadata={nexus_care_intent_id:id,nexus_order_id:order.id,nexus_client_id:user.client_id,nexus_care_plan_key:order.care_plan_key,nexus_expected_amount_cents:String(amount)};
-    const payload={account_id:company.company_id,variant:{billing_type:'renewal',initial_price:0,renewal_price:amount/100,billing_period:30,currency:'usd',title:titles[order.care_plan_key],description:'Monthly website maintenance. Subscription begins when the client completes checkout after website launch.',visibility:'hidden',unlimited_stock:true},mode:'payment',redirect_url:new URL('/welcome?payment_return=1&order_id='+encodeURIComponent(order.id),String(c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev')).toString(),metadata,force_create_new_plan:true};
-    const response=await fetch('https://api.whop.com/api/v1/checkout_configurations',{method:'POST',headers:{Authorization:'Bearer '+apiKey,Accept:'application/json','Content-Type':'application/json','Api-Version-Date':'2026-10-27-2','Idempotency-Key':id},body:JSON.stringify(payload)});
-    const checkout:any=await response.json().catch(()=>({}));
-    const variantId=String(checkout.variant?.id||checkout.variant_id||checkout.plan?.id||checkout.plan_id||'');
-    const configId=String(checkout.id||'');const url=String(checkout.purchase_url||'');
-    let parsed:URL|null=null;try{parsed=new URL(url);}catch{}
-    const billingType=String(checkout.variant?.billing_type||checkout.plan?.billing_type||'');
-    if(!response.ok||!variantId.startsWith('plan_')||!configId.startsWith('ch_')||!parsed||parsed.protocol!=='https:'||!['whop.com','www.whop.com'].includes(parsed.hostname.toLowerCase())||(billingType&&billingType!=='renewal')){
-      console.error('[WHOP_CARE_CHECKOUT_FAILED]',{status:response.status,planKey:order.care_plan_key,variant:!!variantId,config:!!configId,url:!!parsed,billingType});
-      return c.json({error:'Checkout Unavailable',message:'Whop could not create a verified monthly maintenance checkout. No payment was taken.'},502);
-    }
-    await db.execute("INSERT INTO client_order_care_intents (id,order_id,client_id,plan_key,variant_id,checkout_configuration_id,amount_cents,checkout_url,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?, 'pending',?,?)",[id,order.id,user.client_id,order.care_plan_key,variantId,configId,amount,url,now,now]);
-    await db.execute("UPDATE client_orders SET care_status='checkout_pending',updated_at=? WHERE id=?",[now,order.id]);
-    await logAuditEvent(db,user.id,user.client_id,'CLIENT_MAINTENANCE_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{plan_key:order.care_plan_key,amount_cents:amount,variant_id:variantId,checkout_configuration_id:configId},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,checkout_url:url,amount_cents:amount,plan_key:order.care_plan_key,variant_id:variantId,checkout_configuration_id:configId});
+    return c.json({error:'Calendar Billing Not Ready',message:'The 30-day recurring checkout is disabled because it cannot guarantee renewal on the same calendar date each month. Your care consent is saved, but no recurring checkout or charge will be created until the calendar-month payment flow is enabled.'},409);
   });
 
   // Temporary test bypass remains available only to the existing designated test account.
