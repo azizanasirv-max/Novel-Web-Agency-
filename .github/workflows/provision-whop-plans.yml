@@ -60,8 +60,10 @@ jobs:
           if(!product.id?.startsWith('prod_'))throw new Error('Whop did not return a valid product ID.');
 
           const plansSpec=[
-            {key:'essential',title:'Essential Website Care',description:'Monthly website care and ongoing support for your business website.',plan_type:'renewal',billing_period:30,initial_price:99.99,renewal_price:99.99},
-            {key:'growth',title:'Growth Website Care',description:'Monthly website care and expanded ongoing support for your business website.',plan_type:'renewal',billing_period:30,initial_price:149.99,renewal_price:149.99},
+            {key:'hosting',title:'Hosting Only',description:'Managed website hosting, SSL, basic availability monitoring and infrastructure operation. Billed every 30 days.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:25},
+            {key:'essential',title:'Essential Care',description:'Managed hosting, weekly backups, uptime monitoring, security updates, working contact and call buttons, 30 minutes of monthly edits and email support.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:49},
+            {key:'growth',title:'Growth Care',description:'Managed hosting, daily backups, monthly form and GBP checks, 90 minutes of edits, review updates, monthly report and one working day response.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:89},
+            {key:'pro',title:'Pro Care',description:'Managed hosting, 180 minutes of edits, quarterly service or area page, basic local SEO and urgent outage response.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:139},
             {key:'setup',title:'Website Launch',description:'One-time website design, development, and launch setup fee.',plan_type:'one_time',initial_price:499.99,renewal_price:0},
           ];
           const plansData=await request('/plans?account_id='+encodeURIComponent(companyId)+'&first=100');
@@ -106,11 +108,13 @@ jobs:
             '| Plan | Price | Plan ID |',
             '|---|---:|---|',
             '| Website Launch | $499.99 one-time | '+planResults.setup.id+' |',
-            '| Essential Website Care | $99.99/month | '+planResults.essential.id+' |',
-            '| Growth Website Care | $149.99/month | '+planResults.growth.id+' |',
+            '| Hosting Only | $25 / 30 days | '+planResults.hosting.id+' |',
+            '| Essential Care | $49 / 30 days | '+planResults.essential.id+' |',
+            '| Growth Care | $89 / 30 days | '+planResults.growth.id+' |',
+            '| Pro Care | $139 / 30 days | '+planResults.pro.id+' |',
             '',
             '- Webhook: '+hook.id+' (payment events enabled)',
-            '- Product and plans are reused on subsequent runs; monthly plans charge the selected monthly price immediately and renew at the same price every 30 days.'
+            '- Product and plans are reused on subsequent runs; hosting and care plans charge at activation and renew every 30 days.'
           ].join('\n');
           fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,summary+'\n');
           console.log('::add-mask::'+hook.webhook_secret);
@@ -132,13 +136,17 @@ jobs:
         env:
           PRODUCT_ID: ${{ steps.provision.outputs.product_id }}
           SETUP_PLAN_ID: ${{ steps.provision.outputs.setup_plan_id }}
+          HOSTING_PLAN_ID: ${{ steps.provision.outputs.hosting_plan_id }}
           ESSENTIAL_PLAN_ID: ${{ steps.provision.outputs.essential_plan_id }}
           GROWTH_PLAN_ID: ${{ steps.provision.outputs.growth_plan_id }}
+          PRO_PLAN_ID: ${{ steps.provision.outputs.pro_plan_id }}
           WEBHOOK_ID: ${{ steps.provision.outputs.webhook_id }}
         shell: bash
         run: |
           set -euo pipefail
           bunx wrangler d1 execute nexus_agency_db --remote --command "INSERT INTO whop_company_config (id,company_id,created_at) VALUES ('primary','biz_dNJUcgXngi3Nuv',datetime('now')) ON CONFLICT(id) DO UPDATE SET company_id=excluded.company_id;"
+          bunx wrangler d1 execute nexus_agency_db --remote --command "INSERT INTO whop_plan_config (plan_key,company_id,plan_id,checkout_url,created_at) VALUES ('hosting','biz_dNJUcgXngi3Nuv','$HOSTING_PLAN_ID','https://whop.com/checkout/$HOSTING_PLAN_ID',datetime('now')) ON CONFLICT(plan_key) DO UPDATE SET company_id=excluded.company_id,plan_id=excluded.plan_id,checkout_url=excluded.checkout_url;"
+          bunx wrangler d1 execute nexus_agency_db --remote --command "INSERT INTO whop_plan_config (plan_key,company_id,plan_id,checkout_url,created_at) VALUES ('pro','biz_dNJUcgXngi3Nuv','$PRO_PLAN_ID','https://whop.com/checkout/$PRO_PLAN_ID',datetime('now')) ON CONFLICT(plan_key) DO UPDATE SET company_id=excluded.company_id,plan_id=excluded.plan_id,checkout_url=excluded.checkout_url;"
           bunx wrangler d1 execute nexus_agency_db --remote --command "INSERT INTO whop_plan_config (plan_key,company_id,plan_id,checkout_url,created_at) VALUES ('setup','biz_dNJUcgXngi3Nuv','$SETUP_PLAN_ID','https://whop.com/checkout/$SETUP_PLAN_ID',datetime('now')) ON CONFLICT(plan_key) DO UPDATE SET company_id=excluded.company_id,plan_id=excluded.plan_id,checkout_url=excluded.checkout_url;"
           bunx wrangler d1 execute nexus_agency_db --remote --command "INSERT INTO whop_plan_config (plan_key,company_id,plan_id,checkout_url,created_at) VALUES ('essential','biz_dNJUcgXngi3Nuv','$ESSENTIAL_PLAN_ID','https://whop.com/checkout/$ESSENTIAL_PLAN_ID',datetime('now')) ON CONFLICT(plan_key) DO UPDATE SET company_id=excluded.company_id,plan_id=excluded.plan_id,checkout_url=excluded.checkout_url;"
           bunx wrangler d1 execute nexus_agency_db --remote --command "INSERT INTO whop_plan_config (plan_key,company_id,plan_id,checkout_url,created_at) VALUES ('growth','biz_dNJUcgXngi3Nuv','$GROWTH_PLAN_ID','https://whop.com/checkout/$GROWTH_PLAN_ID',datetime('now')) ON CONFLICT(plan_key) DO UPDATE SET company_id=excluded.company_id,plan_id=excluded.plan_id,checkout_url=excluded.checkout_url;"
