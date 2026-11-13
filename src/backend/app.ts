@@ -1195,9 +1195,28 @@ app.post('/api/webhooks/whop', async (c) => {
   let event:any;
   try { event=JSON.parse(rawBody); } catch { return c.json({error:'Bad Request'},400); }
   const eventType=String(event.type||'');
-  if (eventType!=='payment.succeeded') return c.json({received:true,ignored:true});
+  if (!['payment.succeeded','payment.failed'].includes(eventType)) return c.json({received:true,ignored:true});
   const paymentId=String(event.data?.id||event.data?.object?.id||event.data?.payment?.id||'');
   if (!paymentId.startsWith('pay_')) return c.json({error:'Invalid payment event'},400);
+  if(eventType==='payment.failed'){
+    const failedData=event.data?.object||event.data?.payment||event.data||{};
+    const failedMetadata={...(failedData.metadata||{}),...(failedData.checkout_configuration?.metadata||{}),...(failedData.checkout?.metadata||{})};
+    const failedIntentId=String(failedMetadata.nexus_hosting_intent_id||'');
+    const failedMembershipId=String(failedData.membership?.id||failedData.membership_id||'');
+    const db=getDb(c.env?.DB);
+    const failedIntent=await db.queryFirst<any>("SELECT * FROM client_order_hosting_intents WHERE (id=? AND ?<>'') OR (membership_id=? AND ?<>'') ORDER BY created_at DESC LIMIT 1",[failedIntentId,failedIntentId,failedMembershipId,failedMembershipId]);
+    if(failedIntent){
+      const now=new Date().toISOString();
+      const nextStatus=failedIntent.status==='active'?'past_due':'failed';
+      await db.execute('UPDATE client_order_hosting_intents SET status=?,updated_at=? WHERE id=?',[nextStatus,now,failedIntent.id]);
+      await db.execute("UPDATE client_orders SET hosting_status=?,updated_at=? WHERE id=?",[nextStatus==='past_due'?'past_due':'not_started',now,failedIntent.order_id]);
+      await db.execute('INSERT INTO client_order_hosting_events (id,hosting_intent_id,event_type,payment_id,membership_id,amount_cents,occurred_at,details_json) VALUES (?,?,?,?,?,?,?,?)',['hostevt-'+crypto.randomUUID(),failedIntent.id,'payment_failed',paymentId,failedMembershipId||null,null,now,JSON.stringify({plan_key:failedIntent.plan_key,webhook_id:verified.id})]);
+      await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
+      await logAuditEvent(db,null,failedIntent.client_id,'WHOP_HOSTING_PAYMENT_FAILED','CLIENT_ORDER',failedIntent.order_id,{plan_key:failedIntent.plan_key,payment_id:paymentId,membership_id:failedMembershipId||null},null);
+      return c.json({received:true,processed:true,hosting_subscription:true,status:nextStatus});
+    }
+    return c.json({received:true,ignored:true,reason:'No matching hosting subscription intent for failed payment.'});
+  }
   const db=getDb(c.env?.DB);
   const already=await db.queryFirst<any>('SELECT id FROM whop_webhook_events WHERE id=?',[verified.id]);
   if(already) return c.json({received:true,duplicate:true});
@@ -1839,6 +1858,8 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
   if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
+  const hosting=await db.queryFirst<any>("SELECT hosting_status,hosting_plan_key FROM client_orders WHERE client_id=? ORDER BY updated_at DESC LIMIT 1",[website.client_id]);
+  if(hosting?.hosting_status!=='active')return c.json({error:'Hosting Subscription Required',message:"Production publishing is blocked until the client's managed hosting or care subscription is active."},409);
   const now = new Date().toISOString();
   await db.execute("UPDATE websites SET status = 'active', updated_at = ? WHERE id = ?", [now, website.id]);
   await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug }, c.req.header('cf-connecting-ip') || null);
