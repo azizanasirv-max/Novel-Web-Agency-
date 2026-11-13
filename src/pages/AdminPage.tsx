@@ -28,7 +28,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -523,6 +523,7 @@ Novel Web Agency`;
         { id: 'orders', label: 'Client orders', icon: FileText, count: orders.length },
         { id: 'services', label: 'Services', icon: Briefcase, count: services.length },
         { id: 'websites', label: 'Websites', icon: Globe, count: websites.length },
+        { id: 'production-engine', label: 'Production Engine', icon: Globe, count: websites.length },
         { id: 'projects', label: 'Projects', icon: Briefcase, count: projects.length },
         { id: 'payments', label: 'Payments', icon: DollarSign, count: payments.length },
         { id: 'requests', label: 'Requests', icon: Send, count: requests.length },
@@ -755,6 +756,13 @@ Novel Web Agency`;
       )}
 
       {/* WEBSITE MANAGEMENT */}
+      {activeTab === 'production-engine' && (
+        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
+          <div><h2 className="text-lg font-semibold">Website Production Engine</h2><p className="text-sm text-slate-500 mt-1">Choose a client website to edit its actual frontend, backend API and database schema, then build an isolated preview. Cloudflare deployment credentials are only required when you create a preview.</p></div>
+          {websites.length===0 ? <p className="text-sm text-slate-500">Create a client website first in the Websites section.</p> : <div className="space-y-2">{websites.map(site=><div key={site.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div><div className="font-semibold text-sm">{site.name}</div><div className="text-xs text-slate-500">{site.slug} · {site.status}</div></div><button onClick={()=>{window.location.href='/website-editor?website_id='+encodeURIComponent(site.id)+'&tab=source';}} className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Open production engine</button></div>)}</div>}
+        </div>
+      )}
+
       {activeTab === 'websites' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Websites</h3>

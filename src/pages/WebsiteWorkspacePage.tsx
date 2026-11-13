@@ -31,7 +31,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const [assetUrl, setAssetUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [tab, setTab] = useState<'content' | 'source' | 'domains' | 'enquiries'>('content');
+  const [tab, setTab] = useState<'content' | 'source' | 'domains' | 'enquiries'>(new URLSearchParams(window.location.search).get('tab')==='source'&&user?.role==='admin'?'source':'content');
   const [sourceFiles,setSourceFiles]=useState<Record<string,string>>({});
   const [sourceFile,setSourceFile]=useState('index.html');
   const [sourceRuntime,setSourceRuntime]=useState<any>(null);
@@ -44,7 +44,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const call = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, init);
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.message || data.error || 'Request failed');
+    if (!response.ok) { const error:any = new Error(data.message || data.error || 'Request failed'); error.checks=data.checks||[]; throw error; }
     return data;
   };
 
