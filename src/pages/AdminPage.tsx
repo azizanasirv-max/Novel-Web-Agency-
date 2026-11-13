@@ -882,14 +882,14 @@ Novel Web Agency`;
       {activeTab === 'settings' && (
         <div className="max-w-3xl rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-5">
           <div>
-            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Whop hosted checkout links</h3>
-            <p className="mt-1 text-sm text-slate-500">These URLs are stored in Cloudflare D1. Update them here if you replace a checkout link in Whop. Each link must match its configured plan ID.</p>
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Legacy Whop checkout links</h3>
+            <p className="mt-1 text-sm text-slate-500">Legacy links only. New managed-hosting subscriptions use the four verified Whop plans and order-specific checkout configurations; do not use this section to change their prices.</p>
           </div>
           <form onSubmit={saveWhopCheckoutLinks} className="space-y-4">
             {([
               ['setup', 'Website Launch', '$499.99 · one-time'],
-              ['growth', 'Growth Website Care', '$149.99 · monthly'],
-              ['essential', 'Essential Website Care', '$99.99 · monthly']
+              ['growth', 'Growth Care', '$89 · every 30 days'],
+              ['essential', 'Essential Care', '$49 · every 30 days']
             ] as const).map(([key, label, price]) => (
               <label key={key} className="block text-sm font-medium text-slate-700 dark:text-slate-200">
                 <span className="flex items-center justify-between gap-3"><span>{label}</span><span className="text-xs font-normal text-slate-500">{price}</span></span>
