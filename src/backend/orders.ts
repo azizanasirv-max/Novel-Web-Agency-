@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { getDb } from './db';
 import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
+import { sendAgreementCopy } from './orderEmail';
 
 const text = (v: unknown, max: number) => typeof v === 'string' ? v.trim().slice(0, max) : '';
 export const WHOP_ORDER_CHECKOUT_API_VERSION = '2026-10-27-2';
@@ -147,7 +148,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     await db.execute('INSERT INTO client_order_agreement_acceptances (id,order_id,client_id,agreement_version,agreement_snapshot_json,agreement_sha256,signer_name,accepted_checkbox,accepted_at,accepted_ip,accepted_user_agent,email_status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,1,?,?,?,\'pending\',?,?)',[acceptanceId,order.id,user.client_id,snapshot.version,snapshotJson,snapshotHash,signer,now,ip,userAgent,now,now]);
     await db.execute('UPDATE client_orders SET agreement_accepted_at=?,agreement_signer=?,agreement_snapshot_json=?,updated_at=? WHERE id=?',[now,signer,snapshotJson,now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_AGREEMENT_ACCEPTED','CLIENT_ORDER',order.id,{agreement_version:snapshot.version,acceptance_id:acceptanceId,agreement_sha256:snapshotHash,signer,accepted_checkbox:true,accepted_at:now,user_agent:userAgent},ip);
-    const email=await sendAgreementCopy(c.env,{email:String(order.contact_email||''),signer,orderId:order.id,snapshot,acceptanceId});
+    const email=await sendAgreementCopy(c.env,{email:String(order.contact_email||''),signer,snapshot,acceptanceId});
     await db.execute('UPDATE client_order_agreement_acceptances SET email_status=?,email_sent_at=?,email_error=?,updated_at=? WHERE id=?',[email.status,email.status==='sent'?now:null,email.error||null,new Date().toISOString(),acceptanceId]);
     return c.json({success:true,order:await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[order.id]),acceptance:{id:acceptanceId,version:snapshot.version,sha256:snapshotHash,accepted_at:now,ip_address:ip,user_agent:userAgent},email_status:email.status,email_error:email.error||null,message:email.status==='sent'?'Agreement accepted. A copy has been emailed to you.':email.status==='pending_configuration'?'Agreement accepted and saved. Email delivery is waiting for the email service to be configured.':'Agreement accepted and saved. The email could not be sent; you can retry from the agreement section.'});
   });
@@ -290,7 +291,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     if(!record)return c.json({error:'Not Found',message:'No recorded agreement acceptance was found.'},404);
     if(record.email_status==='sent')return c.json({success:true,email_status:'sent',message:'The agreement copy was already emailed.'});
     let snapshot:any={};try{snapshot=JSON.parse(record.agreement_snapshot_json);}catch{return c.json({error:'Conflict',message:'The saved agreement copy cannot be read.'},409);}
-    const result=await sendAgreementCopy(c.env,{email:String(record.contact_email||''),signer:record.signer_name,orderId:record.order_id,snapshot,acceptanceId:record.id});
+    const result=await sendAgreementCopy(c.env,{email:String(record.contact_email||''),signer:record.signer_name,snapshot,acceptanceId:record.id});
     const now=new Date().toISOString();
     await db.execute('UPDATE client_order_agreement_acceptances SET email_status=?,email_sent_at=?,email_error=?,updated_at=? WHERE id=?',[result.status,result.status==='sent'?now:null,result.error||null,now,record.id]);
     return c.json({success:result.status==='sent',email_status:result.status,email_error:result.error||null,message:result.status==='sent'?'Agreement copy emailed successfully.':result.status==='pending_configuration'?'Email is not configured yet.':'Email delivery failed. Please retry later.'});
