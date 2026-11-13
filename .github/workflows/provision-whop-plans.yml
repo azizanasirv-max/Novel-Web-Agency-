@@ -64,10 +64,10 @@ jobs:
           if(!product.id?.startsWith('prod_'))throw new Error('Whop did not return a valid product ID.');
 
           const plansSpec=[
-            {key:'hosting',title:'Hosting Only',description:'Managed website hosting, SSL, basic availability monitoring and infrastructure operation. Billed every 30 days.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:25},
-            {key:'essential',title:'Essential Care',description:'Managed hosting, weekly backups, uptime monitoring, security updates, working contact and call buttons, 30 minutes of monthly edits and email support.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:49},
-            {key:'growth',title:'Growth Care',description:'Managed hosting, daily backups, monthly form and GBP checks, 90 minutes of edits, review updates, monthly report and one working day response.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:89},
-            {key:'pro',title:'Pro Care',description:'Managed hosting, 180 minutes of edits, quarterly service or area page, basic local SEO and urgent outage response.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:139},
+            {key:'hosting',title:'Hosting Only',description:'Managed hosting, SSL, basic availability monitoring and infrastructure operation. No included content edits or ongoing SEO. Billed every 30 days.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:25},
+            {key:'essential',title:'Essential Care',description:'Everything in Hosting Only, weekly backups, uptime monitoring, security updates, working call button and contact form, 30 minutes of edits monthly, email support and a two-working-day response target.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:49},
+            {key:'growth',title:'Growth Care',description:'Everything in Essential, daily backups, monthly form/call-button/GBP-link checks, 90 minutes of edits monthly, latest reviews section updates, one-working-day response target and monthly report.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:89},
+            {key:'pro',title:'Pro Care',description:'Everything in Growth, 180 minutes of edits monthly, one new service or area page per quarter, basic local SEO, same-day urgent response including after-hours outages and a quarterly planning call.',plan_type:'renewal',billing_period:30,initial_price:0,renewal_price:139},
             {key:'setup',title:'Website Launch',description:'One-time website design, development, and launch setup fee.',plan_type:'one_time',initial_price:499.99,renewal_price:0},
           ];
           const plansData=await request('/plans?account_id='+encodeURIComponent(companyId)+'&first=100');
