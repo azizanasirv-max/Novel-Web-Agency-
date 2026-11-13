@@ -278,6 +278,10 @@ export function registerOrderRoutes(app: Hono<Env>) {
     if(!choice)return c.json({error:'Validation Error',message:'Choose full handover or ongoing maintenance.'},400);
     const planKey=choice==='maintenance'?String(b.plan_key||''):'';
     if(choice==='maintenance'&&!['starter','growth','pro'].includes(planKey))return c.json({error:'Validation Error',message:'Choose one of the available monthly maintenance plans.'},400);
+    if(choice==='maintenance'){
+      const consent=await db.queryFirst<any>('SELECT id,plan_key FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id]);
+      if(!consent||consent.plan_key!==planKey)return c.json({error:'Care Consent Required',message:'Save the separate care-plan consent and agree to its price, first-charge, renewal and cancellation terms first.'},409);
+    }
     if(order.care_status==='active')return c.json({error:'Conflict',message:'An active maintenance subscription cannot be replaced here.'},409);
     const now=new Date().toISOString();
     await db.execute("UPDATE client_orders SET handover_choice=?,care_plan_key=?,care_status=?,care_selected_at=?,updated_at=? WHERE id=?",[choice,choice==='maintenance'?planKey:null,choice==='maintenance'?'pending_activation':'declined',choice==='maintenance'?now:null,now,order.id]);
