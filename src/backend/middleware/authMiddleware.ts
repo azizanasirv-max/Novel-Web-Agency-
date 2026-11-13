@@ -22,6 +22,8 @@ export interface Env {
     CF_SAAS_ZONE_ID?: string;
     CF_SAAS_ORIGIN?: string;
     CF_SAAS_TARGET?: string;
+    GITHUB_TOKEN?: string;
+    GITHUB_REPOSITORY?: string;
   };
   Variables: {
     user: User;

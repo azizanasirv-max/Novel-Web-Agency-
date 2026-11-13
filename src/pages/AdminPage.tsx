@@ -33,6 +33,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
   const [websites, setWebsites] = useState<any[]>([]);
+  const [websiteBuilds, setWebsiteBuilds] = useState<Record<string, any[]>>({});
   const [prospects, setProspects] = useState<Prospect[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
@@ -129,7 +130,15 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
       }
       if (webRes.ok) {
         const d = await webRes.json();
-        setWebsites(d.websites || []);
+        const websiteList = d.websites || [];
+        setWebsites(websiteList);
+        const buildEntries = await Promise.all(websiteList.map(async (site: any) => {
+          const response = await fetch('/api/admin/websites/' + encodeURIComponent(site.id) + '/builds');
+          if (!response.ok) return [site.id, []] as const;
+          const payload = await response.json();
+          return [site.id, payload.builds || []] as const;
+        }));
+        setWebsiteBuilds(Object.fromEntries(buildEntries));
       }
       if (prosRes.ok) {
         const d = await prosRes.json();
@@ -763,7 +772,7 @@ Novel Web Agency`;
             <table className="w-full text-left text-xs">
               <thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-3">Website</th><th className="py-3 px-3">Client</th><th className="py-3 px-3">Slug</th><th className="py-3 px-3">Status</th><th className="py-3 px-3">Client preview</th></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {websites.map(site => <tr key={site.id}><td className="py-3 px-3 font-semibold">{site.name}</td><td className="py-3 px-3">{clients.find(client => client.id === site.client_id)?.company || site.client_id}</td><td className="py-3 px-3 font-mono">/{site.slug}</td><td className="py-3 px-3 uppercase">{site.status}</td><td className="py-3 px-3 min-w-64"><form onSubmit={async e => { e.preventDefault(); const form=e.currentTarget; const res=await fetch("/api/admin/websites/"+site.id+"/preview",{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({preview_url:(form.elements.namedItem("preview_url") as HTMLInputElement).value})}); const result=await res.json(); if(!res.ok){setWebsiteMessage(result.message||"Could not save preview.");return;} setWebsiteMessage("Preview link saved for client review."); await fetchAllData(); }} className="flex gap-2"><input type="url" defaultValue={site.preview_url||""} name="preview_url" placeholder="https://preview.example.com" className="min-w-0 w-48 px-2 py-1 rounded border bg-transparent"/><button className="text-indigo-600 font-semibold">Save</button></form><div className="mt-1 text-[10px] text-slate-500">Approval: {site.approval_status||"not_ready"}</div></td></tr>)}
+                {websites.map(site => <tr key={site.id}><td className="py-3 px-3 font-semibold">{site.name}</td><td className="py-3 px-3">{clients.find(client => client.id === site.client_id)?.company || site.client_id}</td><td className="py-3 px-3 font-mono">/{site.slug}</td><td className="py-3 px-3 uppercase">{site.status}</td><td className="py-3 px-3 min-w-64 space-y-2"><div className="text-[10px] text-slate-500">Approval: {site.approval_status||"not_ready"}</div><button onClick={async()=>{try{const response=await fetch('/api/admin/websites/'+encodeURIComponent(site.id)+'/builds',{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.message||'Build failed');setWebsiteBuilds(v=>({...v,[site.id]:[data.build,...(v[site.id]||[])]}));setWebsiteMessage('Build #'+data.build.build_number+' created. Preview link copied when clipboard access is available.');await navigator.clipboard.writeText(data.preview_url).catch(()=>{});}catch(error:any){setWebsiteMessage(error.message);}}} className="rounded bg-indigo-600 text-white px-3 py-2 text-xs">Build & create preview</button>{(websiteBuilds[site.id]||[]).slice(0,1).map((build:any)=><div key={build.id} className="rounded border p-2 space-y-2"><div className="text-[10px]">Build #{build.build_number} · {build.status}</div><button onClick={async()=>{try{const response=await fetch('/api/admin/websites/'+site.id+'/builds/'+build.id+'/preview-link',{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.message||'Could not create preview link');await navigator.clipboard.writeText(data.preview_url);setWebsiteMessage('Preview link copied. Share it securely with the client.');}catch(error:any){setWebsiteMessage(error.message);}}} className="text-indigo-600 text-xs underline">Copy preview link</button>{build.status==='ready'&&<button onClick={async()=>{const response=await fetch('/api/admin/websites/'+site.id+'/builds/'+build.id+'/internal-approve',{method:'POST'});const data=await response.json();if(!response.ok){setWebsiteMessage(data.message||'Internal approval failed');return;}setWebsiteMessage('Internal approval recorded. Send the preview link to the client for review.');await fetchAllData();}} className="ml-3 text-xs font-semibold text-emerald-700">Approve internally</button>}</div>)}</td></tr>)}
               </tbody>
             </table>
           </div>

@@ -45,6 +45,7 @@ import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, 
 import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
 import { registerOrderRoutes } from './orders';
+import { registerProductionEngineRoutes } from './productionEngine';
 
 export const app = new Hono<Env>();
 
@@ -107,6 +108,7 @@ app.notFound((c) => {
 });
 
 registerOrderRoutes(app);
+registerProductionEngineRoutes(app);
 
 /**
  * Determine if current runtime context is production.
@@ -1656,42 +1658,14 @@ app.get('/api/portal/my-services', requireAuth, async (c) => {
 });
 
 
-// Website preview and client approval are part of the existing website record.
+// Legacy manual preview and website-level approval are disabled. All approvals reference immutable builds.
 app.put('/api/admin/websites/:id/preview', requireAdmin, async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const previewUrl = typeof body.preview_url === 'string' ? body.preview_url.trim() : '';
-  if (previewUrl && (!/^https?:\/\//i.test(previewUrl) || previewUrl.length > 2048)) {
-    return c.json({ error: 'Validation Error', message: 'Enter a valid http or https preview URL.' }, 400);
-  }
-  const db = getDb(c.env?.DB);
-  const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
-  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
-  const now = new Date().toISOString();
-  await db.execute(
-    "UPDATE websites SET preview_url = ?, approval_status = ?, approved_at = NULL, updated_at = ? WHERE id = ?",
-    [previewUrl || null, previewUrl ? 'review' : 'not_ready', now, website.id]
-  );
-  await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PREVIEW_UPDATED', 'WEBSITE', website.id, { preview_url_set: Boolean(previewUrl) }, c.req.header('cf-connecting-ip') || null);
-  return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]) });
+  return c.json({ error: 'Gone', message: 'Manual preview URLs are disabled. Create a versioned production build instead.' }, 410);
 });
-
 app.post('/api/portal/websites/:id/approve', requireAuth, async (c) => {
-  const user = c.get('user');
-  if (user.role !== 'client' || !user.client_id) return c.json({ error: 'Forbidden' }, 403);
-  const db = getDb(c.env?.DB);
-  const website = await db.queryFirst<Website>("SELECT * FROM websites WHERE id = ? AND client_id = ?", [c.req.param('id'), user.client_id]);
-  if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
-  if (!website.preview_url || website.approval_status !== 'review') {
-    return c.json({ error: 'Conflict', message: 'This website is not currently waiting for your approval.' }, 409);
-  }
-  const now = new Date().toISOString();
-  await db.execute("UPDATE websites SET approval_status = 'approved', status = 'active', approved_at = ?, updated_at = ? WHERE id = ?", [now, now, website.id]);
-  await logAuditEvent(db, user.id, user.client_id, 'WEBSITE_PREVIEW_APPROVED', 'WEBSITE', website.id, null, c.req.header('cf-connecting-ip') || null);
-  return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]) });
+  return c.json({ error: 'Gone', message: 'Approval must reference the exact immutable build shown in client review.' }, 410);
 });
 
-
-// ----------------------------------------------------
 // Stage 7: Tenant website editor, media and domain provisioning
 // ----------------------------------------------------
 function parseWebsiteContent(raw: string): any {
@@ -1838,13 +1812,15 @@ app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
     });
     if (!hostname?.id) throw new Error('Cloudflare did not return a custom hostname ID.');
 
+    const cnameTarget = (c.env?.CF_SAAS_TARGET || origin).trim().toLowerCase().replace(/\\.$/, '');
     const records = [
-      { type: 'CNAME', name: domain.domain_name, content: origin, proxied: true },
+      { type: 'CNAME', name: domain.domain_name, content: cnameTarget, proxied: false },
       ...(hostname.ownership_verification ? [{ type: 'TXT', name: hostname.ownership_verification.name, content: hostname.ownership_verification.value, proxied: false }] : [])
     ];
     const instructions = {
       state: hostname.status,
       fallback_origin: origin,
+      cname_target: cnameTarget,
       records,
       ssl_validation: hostname.ssl?.validation_records || [],
       message: 'Add the listed DNS records at the customer domain provider. Cloudflare will activate the hostname and TLS certificate after validation. The SaaS zone wildcard route sends customer traffic to this Worker.'
@@ -1870,8 +1846,13 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
   const hosting=await db.queryFirst<any>("SELECT hosting_status,hosting_plan_key FROM client_orders WHERE client_id=? ORDER BY updated_at DESC LIMIT 1",[website.client_id]);
   if(hosting?.hosting_status!=='active')return c.json({error:'Hosting Subscription Required',message:"Production publishing is blocked until the client's managed hosting or care subscription is active."},409);
+  const latestBuild = await db.queryFirst<any>("SELECT * FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1", [website.id]);
+  if (!latestBuild || latestBuild.status !== 'approved' || !latestBuild.client_approved_at || !latestBuild.internal_approved_at) {
+    return c.json({ error: 'Build Approval Required', message: 'The latest immutable build must pass internal and client approval before publishing.' }, 409);
+  }
   const now = new Date().toISOString();
-  await db.execute("UPDATE websites SET status = 'active', updated_at = ? WHERE id = ?", [now, website.id]);
+  await db.execute("UPDATE website_builds SET status = 'published', published_at = ?, updated_at = ? WHERE id = ? AND status = 'approved'", [now, now, latestBuild.id]);
+  await db.execute("UPDATE websites SET config_json = ?, status = 'active', updated_at = ? WHERE id = ?", [latestBuild.snapshot_json, now, website.id]);
   await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug }, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]), public_url: '/site/' + website.slug });
 });

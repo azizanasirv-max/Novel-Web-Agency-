@@ -72,6 +72,37 @@ export default {
       return new Response('Not found', { status: 404 });
     }
 
+    if (pathname.startsWith('/__preview/')) {
+      const buildId = decodeURIComponent(pathname.slice('/__preview/'.length)).replaceAll('/', '');
+      const token = url.searchParams.get('token') || '';
+      if (!buildId || !token || token.length > 128) return new Response('Not found', { status: 404 });
+      try {
+        const db = getDb(env?.DB);
+        const build = await db.queryFirst<any>('SELECT id, website_id, snapshot_json, preview_token_hash, preview_expires_at FROM website_builds WHERE id = ?', [buildId]);
+        if (!build || new Date(build.preview_expires_at).getTime() < Date.now()) return new Response('Preview expired or unavailable', { status: 404 });
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const tokenHash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+        if (tokenHash !== build.preview_token_hash) return new Response('Not found', { status: 404 });
+        const website = await db.queryFirst<any>('SELECT id, name, slug FROM websites WHERE id = ?', [build.website_id]);
+        if (!website) return new Response('Preview unavailable', { status: 404 });
+        return renderWebsite({ ...website, config_json: build.snapshot_json, status: 'preview' });
+      } catch (error) {
+        console.error('[WEBSITE_PREVIEW]', error);
+        return new Response('Preview unavailable', { status: 503 });
+      }
+    }
+
+    if (pathname === '/.well-known/novel-web-agency-domain-check') {
+      try {
+        const db = getDb(env?.DB);
+        const domain = await db.queryFirst<any>("SELECT id, website_id FROM domains WHERE LOWER(domain_name) = ? AND status IN ('dns_verification','active')", [url.hostname.toLowerCase()]);
+        if (!domain) return Response.json({ error: 'Domain not provisioned' }, { status: 404 });
+        return Response.json({ domain_id: domain.id, website_id: domain.website_id }, { headers: { 'cache-control': 'no-store' } });
+      } catch (error) {
+        return new Response('Domain verification unavailable', { status: 503 });
+      }
+    }
+
     const hostname = url.hostname.toLowerCase();
     const isPreviewPath = pathname.startsWith('/site/');
     try {
