@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap');
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&family=Playfair+Display:wght@500;600;700&display=swap');
 @import "tailwindcss";
 
 @custom-variant dark (&:where(.dark, .dark *));
@@ -61,3 +61,50 @@ button,a,input,select,textarea{font:inherit}
 .nwa-footer-bottom{min-height:55px;display:flex;align-items:center;justify-content:space-between;gap:20px;padding:12px max(24px,calc((100% - 1160px)/2));border-top:1px solid #e2e9e2;color:#8a968d;font-size:9px}
 @media(max-width:800px){.nwa-header-inner{width:calc(100% - 30px);height:auto;min-height:68px;flex-wrap:wrap;gap:10px;padding:10px 0}.nwa-header-nav{order:3;width:100%;justify-content:center;gap:24px;padding:7px 0 2px;border-top:1px solid #eef1ed}.nwa-header-nav button,.nwa-header-nav a{font-size:10px}.nwa-header-actions{margin-left:auto}.nwa-header-user{display:none}.nwa-footer-main{grid-template-columns:1fr 1fr;gap:30px;padding:38px 0}.nwa-footer-brand{grid-column:1/-1}.nwa-footer-secure{align-self:start}}
 @media(max-width:480px){.nwa-header-inner{width:calc(100% - 24px)}.nwa-header-mark{width:34px;height:34px}.nwa-header-name{font-size:10px}.nwa-header-name small{font-size:7px}.nwa-header-nav{gap:17px;justify-content:space-between}.nwa-header-nav button,.nwa-header-nav a{font-size:9px}.nwa-header-login{height:34px;padding:0 10px;font-size:9px}.nwa-header-theme{width:33px;height:33px}.nwa-footer-main{width:calc(100% - 34px);gap:25px 17px}.nwa-footer-bottom{align-items:flex-start;flex-direction:column;gap:6px;padding:14px 17px;font-size:8px}}
+
+
+/* Refined Novel visual system: warm ivory, deep evergreen and antique brass. */
+:root{
+  --nwa-ink:#1d3026;
+  --nwa-muted:#718076;
+  --nwa-line:#e7e2d7;
+  --nwa-paper:#f7f5ef;
+  --nwa-green:#245a43;
+  --nwa-green-soft:#eaf0e8;
+  --nwa-lime:#d7b77a;
+  --nwa-nav:#14291f;
+  --nwa-shadow:0 14px 36px rgba(31,48,37,.065);
+  --pub-ink:#1d3026;
+  --pub-muted:#718076;
+  --pub-green:#245a43;
+  --pub-deep:#14291f;
+  --pub-lime:#d7b77a;
+  --pub-line:#e7e2d7;
+}
+body{background:var(--nwa-paper)!important;color:var(--nwa-ink)}
+h1,h2,.nwa-workspace h1,.nwa-public h1,.nwa-public h2{font-family:'Playfair Display',Georgia,serif!important;letter-spacing:-.035em}
+.nwa-workspace{background:#f7f5ef}
+.nwa-sidebar{background:#14291f}
+.nwa-brand-mark{background:#d7b77a;color:#14291f}
+.nwa-nav button:hover,.nwa-nav button.active{background:#294638;color:#fff}
+.nwa-nav button.active{box-shadow:inset 3px 0 #d7b77a}
+.nwa-topbar{background:#fffdf8;border-color:#e7e2d7}
+.nwa-workspace .bg-slate-950,.nwa-workspace button.bg-slate-950,.nwa-workspace a.bg-slate-950{background:#245a43!important;color:#fff!important}
+.nwa-workspace .bg-slate-950:hover,.nwa-workspace button.bg-slate-950:hover,.nwa-workspace a.bg-slate-950:hover{background:#183e2d!important}
+.nwa-workspace .bg-white{background:#fffdf8}
+.nwa-workspace .text-slate-950{color:#1d3026!important}
+.nwa-workspace .border-slate-200,.nwa-workspace .border-slate-300{border-color:#e7e2d7!important}
+.nwa-workspace input,.nwa-workspace select,.nwa-workspace textarea{background:#fffdf8;color:#1d3026;border-color:#dedfd5}
+.nwa-workspace input:focus,.nwa-workspace select:focus,.nwa-workspace textarea:focus{outline:2px solid #245a4330;border-color:#8da995!important}
+.nwa-public{--pub-ink:#1d3026;--pub-muted:#718076;--pub-green:#245a43;--pub-deep:#14291f;--pub-lime:#d7b77a;--pub-line:#e7e2d7;background:#fffdf8}
+.nwa-hero:before{background:linear-gradient(118deg,#14291f 0%,#1b3c2c 58%,#28553c 100%)}
+.nwa-hero:after{background-image:radial-gradient(#d7b77a .65px,transparent .65px)}
+.nwa-hero-copy h1 span{color:#e0c28d}
+.nwa-button-lime{background:#d7b77a;color:#203328;border-color:#d7b77a}
+.nwa-button-lime:hover{background:#e5c995}
+.nwa-site-cta,.nwa-header-login{background:#245a43}
+.nwa-header-mark{background:#14291f;color:#e0c28d}
+.nwa-header-nav button:hover,.nwa-header-nav a:hover,.nwa-header-nav .is-active{color:#245a43}
+.nwa-site-footer{background:#f7f5ef;border-color:#e7e2d7}
+.nwa-footer-secure{background:#fffdf8;border-color:#e7e2d7}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.nwa-button,.nwa-nav button{transition:none}}
