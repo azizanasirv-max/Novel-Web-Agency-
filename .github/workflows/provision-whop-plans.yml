@@ -2,6 +2,10 @@ name: Provision Novel Web Agency Whop Product, Plans and Webhook
 
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: ["Novel Web Agency - Verify & Deploy"]
+    types: [completed]
+    branches: [main]
 
 permissions:
   contents: read
