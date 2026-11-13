@@ -1139,7 +1139,7 @@ async function verifyWhopWebhook(rawBody: string, c: any): Promise<{id:string;ti
   return candidates.some((candidate:string)=>candidate.length===expected.length && secureHashEquals(candidate,expected)) ? {id,timestamp} : null;
 }
 
-const WHOP_PLAN_PRICES: Record<string,number> = { setup:49999, essential:9999, growth:14999 };
+const WHOP_PLAN_PRICES: Record<string,number> = { setup:49999, hosting:2500, essential:4900, growth:8900, pro:13900 };
 
 /**
  * Keep Whop's first charge aligned with the public plan price.
@@ -1219,6 +1219,27 @@ app.post('/api/webhooks/whop', async (c) => {
   const planId=String(payment.variant?.id||payment.variant_id||payment.plan?.id||payment.plan_id||'');
 
   const careMetadata={...(payment.variant?.metadata||{}),...(payment.plan?.metadata||{}),...(payment.checkout_configuration?.metadata||{}),...(payment.checkout?.metadata||{}),...(payment.metadata||{})};
+  const hostingIntentId=String(careMetadata.nexus_hosting_intent_id||'');
+  if(hostingIntentId){
+    if(!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Hosting subscription amount or currency is invalid'},409);
+    const hostingIntent=await db.queryFirst<any>("SELECT i.*,o.total_cents,o.paid_cents,o.project_status,o.delivery_url,cl.contact_email FROM client_order_hosting_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? AND i.status IN ('pending','active')",[hostingIntentId]);
+    if(!hostingIntent)return c.json({received:true,ignored:true,reason:'No matching active hosting subscription intent.'});
+    if(String(hostingIntent.plan_id)!==planId||Number(hostingIntent.amount_cents)!==paidAmount||String(hostingIntent.client_id)!==String(careMetadata.nexus_client_id||'')||String(hostingIntent.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Hosting subscription identity, plan or amount mismatch'},403);
+    if(hostingIntent.status==='pending'&&(hostingIntent.project_status!=='delivered'||!hostingIntent.delivery_url||Number(hostingIntent.paid_cents)<Number(hostingIntent.total_cents)))return c.json({error:'Hosting cannot activate before project delivery and full project payment'},409);
+    const duplicate=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);
+    if(!duplicate){
+      const now=new Date().toISOString();
+      const membershipId=String(payment.membership?.id||payment.membership_id||'');
+      await db.execute('INSERT INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',['pay-'+paymentId,hostingIntent.client_id,null,paidAmount,'USD','maintenance_subscription','succeeded',paymentId,now,now]);
+      await db.execute("UPDATE client_order_hosting_intents SET status='active',membership_id=COALESCE(?,membership_id),first_payment_id=COALESCE(first_payment_id,?),activated_at=COALESCE(activated_at,?),updated_at=? WHERE id=?",[membershipId||null,paymentId,now,now,hostingIntent.id]);
+      const nextBilling=new Date(Date.now()+30*24*60*60*1000).toISOString();
+      await db.execute("UPDATE client_orders SET hosting_status='active',hosting_plan_key=?,hosting_membership_id=COALESCE(?,hosting_membership_id),hosting_activated_at=COALESCE(hosting_activated_at,?),hosting_next_billing_at=?,care_status='active',care_plan_key=CASE WHEN ?='hosting' THEN NULL ELSE ? END,care_activated_at=COALESCE(care_activated_at,?),updated_at=? WHERE id=?",[hostingIntent.plan_key,membershipId||null,now,nextBilling,hostingIntent.plan_key,hostingIntent.plan_key==='hosting'?'':hostingIntent.plan_key,now,now,hostingIntent.order_id]);
+      await db.execute('INSERT INTO client_order_hosting_events (id,hosting_intent_id,event_type,payment_id,membership_id,amount_cents,occurred_at,details_json) VALUES (?,?,?,?,?,?,?,?)',['hostevt-'+crypto.randomUUID(),hostingIntent.id,hostingIntent.status==='pending'?'subscription_activated':'subscription_renewed',paymentId,membershipId||null,paidAmount,now,JSON.stringify({plan_key:hostingIntent.plan_key,billing_period_days:30})]);
+      await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
+      await logAuditEvent(db,null,hostingIntent.client_id,hostingIntent.status==='pending'?'WHOP_HOSTING_SUBSCRIPTION_ACTIVATED':'WHOP_HOSTING_SUBSCRIPTION_RENEWED','CLIENT_ORDER',hostingIntent.order_id,{plan_key:hostingIntent.plan_key,payment_id:paymentId,amount_cents:paidAmount,membership_id:membershipId||null,billing_period_days:30},null);
+    }
+    return c.json({received:true,processed:true,hosting_subscription:true,renewal:hostingIntent.status==='active'});
+  }
   const careIntentId=String(careMetadata.nexus_care_intent_id||'');
   if(careIntentId||planId){
     if(!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Maintenance payment amount or currency is invalid'},409);
