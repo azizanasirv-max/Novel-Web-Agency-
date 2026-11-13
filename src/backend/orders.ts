@@ -290,24 +290,36 @@ async function sendAgreementCopy(env: any, input: {email:string; signer:string; 
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_HANDOVER_CHOICE_SAVED','CLIENT_ORDER',order.id,{choice,plan_key:planKey||null},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,choice,care_status:choice==='maintenance'?'pending_activation':'declined',message:choice==='maintenance'?'Maintenance selected. No charge will be made until the live-site checkout is completed.':'Full handover selected.'});
   });
+  app.post('/api/portal/order/agreement-email', requireAuth, async c => {
+    const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+    const db=getDb(c.env?.DB);
+    const record=await db.queryFirst<any>("SELECT a.*,cl.contact_email FROM client_order_agreement_acceptances a JOIN clients cl ON cl.id=a.client_id WHERE a.client_id=? ORDER BY a.accepted_at DESC LIMIT 1",[user.client_id]);
+    if(!record)return c.json({error:'Not Found',message:'No recorded agreement acceptance was found.'},404);
+    if(record.email_status==='sent')return c.json({success:true,email_status:'sent',message:'The agreement copy was already emailed.'});
+    let snapshot:any={};try{snapshot=JSON.parse(record.agreement_snapshot_json);}catch{return c.json({error:'Conflict',message:'The saved agreement copy cannot be read.'},409);}
+    const result=await sendAgreementCopy(c.env,{email:String(record.contact_email||''),signer:record.signer_name,orderId:record.order_id,snapshot,acceptanceId:record.id});
+    const now=new Date().toISOString();
+    await db.execute('UPDATE client_order_agreement_acceptances SET email_status=?,email_sent_at=?,email_error=?,updated_at=? WHERE id=?',[result.status,result.status==='sent'?now:null,result.error||null,now,record.id]);
+    return c.json({success:result.status==='sent',email_status:result.status,email_error:result.error||null,message:result.status==='sent'?'Agreement copy emailed successfully.':result.status==='pending_configuration'?'Email is not configured yet.':'Email delivery failed. Please retry later.'});
+  });
   app.post('/api/portal/order/care-consent', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
     const db=getDb(c.env?.DB);const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
-    if(!order||order.project_status!=='delivered'||!order.delivery_url||Number(order.paid_cents)<Number(order.total_cents))return c.json({error:'Not Ready',message:'Care consent is available after the site is live and the project balance is paid.'},409);
+    if(!order)return c.json({error:'Not Found'},404);
     const b=await c.req.json().catch(()=>({}));const planKey=String(b.plan_key||'');const signer=text(b.signer,120);
     if(b.accepted!==true||!['starter','growth','pro'].includes(planKey)||signer.length<2)return c.json({error:'Validation Error',message:'Choose a care plan, tick its separate consent box and enter your full name.'},400);
     if(order.care_status==='active')return c.json({error:'Conflict',message:'An active care subscription cannot be replaced here.'},409);
     const prices:Record<string,number>={starter:4900,growth:8900,pro:13900};const names:Record<string,string>={starter:'Starter',growth:'Growth',pro:'Pro'};
-    const amount=prices[planKey];const now=new Date().toISOString();const firstDate=now.slice(0,10);
+    const amount=prices[planKey];const now=new Date().toISOString();const firstDate='upon_site_launch';
     const timezone=text(b.timezone,80)||'UTC';try{new Intl.DateTimeFormat('en-US',{timeZone:timezone});}catch{return c.json({error:'Validation Error',message:'Invalid billing timezone.'},400);}
-    const renewalRule='Same calendar day each month; when a month has no matching day, charge on its final day and resume the original day in the following month.';
+    const renewalRule='After the first successful payment on the site launch date, charge on the same calendar day each month. If a month has no matching day, charge on its final day and resume the original day in the following month.';
     const cancellation='You may cancel at any time before the next scheduled monthly charge. Cancellation stops future charges; the current paid service period remains available until its end.';
     const consentSnapshot={version:'care-consent-v1',plan_key:planKey,plan_name:names[planKey],amount_cents:amount,currency:'USD',first_charge_date:firstDate,billing_timezone:timezone,renewal_rule:renewalRule,cancellation_terms:cancellation,signer_name:signer,accepted_at:now};
     const consentId='care-consent-'+crypto.randomUUID();const ip=(c.req.header('cf-connecting-ip')||c.req.header('x-forwarded-for')?.split(',')[0]?.trim()||'').slice(0,100)||null;const ua=(c.req.header('user-agent')||'').slice(0,500)||null;
     await db.execute('INSERT INTO client_order_care_consents (id,order_id,client_id,plan_key,amount_cents,first_charge_date,renewal_rule,cancellation_terms,consent_version,consent_snapshot_json,signer_name,accepted_checkbox,accepted_at,accepted_ip,accepted_user_agent,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?)',[consentId,order.id,user.client_id,planKey,amount,firstDate,renewalRule,cancellation,'care-consent-v1',JSON.stringify(consentSnapshot),signer,now,ip,ua,now]);
     await db.execute("UPDATE client_orders SET handover_choice='maintenance',care_plan_key=?,care_status='pending_activation',care_selected_at=?,updated_at=? WHERE id=?",[planKey,now,now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_CARE_PLAN_CONSENT_RECORDED','CLIENT_ORDER',order.id,{consent_id:consentId,plan_key:planKey,amount_cents:amount,first_charge_date:firstDate,billing_timezone:timezone,renewal_rule:renewalRule,cancellation_terms:cancellation,signer,accepted_checkbox:true},ip);
-    return c.json({success:true,consent_id:consentId,plan_key:planKey,amount_cents:amount,first_charge_date:firstDate,billing_timezone:timezone,renewal_rule:renewalRule,cancellation_terms:cancellation,status:'consent_saved',message:'Your separate care-plan consent has been saved. No charge has been made.'});
+    return c.json({success:true,consent_id:consentId,plan_key:planKey,amount_cents:amount,first_charge_date:firstDate,billing_timezone:timezone,renewal_rule:renewalRule,cancellation_terms:cancellation,status:'consent_saved',message:'Your separate care-plan consent has been saved. No charge has been made. We will confirm the first charge date when the site is ready to go live.'});
   });
   app.post('/api/portal/order/maintenance-checkout', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
