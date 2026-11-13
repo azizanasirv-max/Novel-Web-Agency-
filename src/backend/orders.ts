@@ -121,7 +121,7 @@ async function sendAgreementCopy(env: any, input: {email:string; signer:string; 
     let details:any={};try{details=JSON.parse(order.business_details_json||'{}');}catch{}
     const website=await db.queryFirst<any>("SELECT preview_url FROM websites WHERE client_id=? AND preview_url IS NOT NULL AND preview_url!='' ORDER BY created_at DESC LIMIT 1",[user.client_id]);
     details.preview_url=details.preview_url||website?.preview_url||'';
-    return c.json({order,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement});
+    return c.json({order,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement,careConsent:await db.queryFirst<any>('SELECT id,plan_key,amount_cents,first_charge_date,billing_timezone,renewal_rule,cancellation_terms,consent_version,signer_name,accepted_at FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id])});
   });
   app.put('/api/portal/order', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
@@ -273,7 +273,9 @@ async function sendAgreementCopy(env: any, input: {email:string; signer:string; 
     if(!order)return c.json({order:null,payments:[],agreement:null});
     const payments=await db.query<any>('SELECT id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at FROM payments WHERE client_id=? ORDER BY created_at DESC',[user.client_id]);
     let agreementSnapshot=null;try{agreementSnapshot=order.agreement_snapshot_json?JSON.parse(order.agreement_snapshot_json):null;}catch{}
-    return c.json({order,payments,agreement:agreementSnapshot});
+    const acceptance=await db.queryFirst<any>('SELECT id,agreement_version,agreement_sha256,signer_name,accepted_checkbox,accepted_at,accepted_ip,accepted_user_agent,email_status,email_sent_at,email_error FROM client_order_agreement_acceptances WHERE order_id=?',[order.id]);
+    const careConsent=await db.queryFirst<any>('SELECT id,plan_key,amount_cents,first_charge_date,billing_timezone,renewal_rule,cancellation_terms,consent_version,signer_name,accepted_at FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id]);
+    return c.json({order,payments,agreement:agreementSnapshot,acceptance,careConsent});
   });
   app.post('/api/portal/order/handover-choice', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
