@@ -16,6 +16,7 @@ export interface Env {
     WHOP_WEBHOOK_SECRET?: string;
     RESEND_API_KEY?: string;
     RESEND_FROM_EMAIL?: string;
+    EMAIL_FROM?: string;
     RATE_LIMIT_SECRET?: string;
     CF_API_TOKEN?: string;
     CF_SAAS_ZONE_ID?: string;
