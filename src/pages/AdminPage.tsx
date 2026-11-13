@@ -20,6 +20,7 @@ import {
   Settings
 } from 'lucide-react';
 import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
+import { ProductionWorkspacePage } from './ProductionWorkspacePage';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -757,10 +758,7 @@ Novel Web Agency`;
 
       {/* WEBSITE MANAGEMENT */}
       {activeTab === 'production-engine' && (
-        <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <div><h2 className="text-lg font-semibold">Website Production Engine</h2><p className="text-sm text-slate-500 mt-1">Choose a client website to edit its actual frontend, backend API and database schema, then build an isolated preview. Cloudflare deployment credentials are only required when you create a preview.</p></div>
-          {websites.length===0 ? <p className="text-sm text-slate-500">Create a client website first in the Websites section.</p> : <div className="space-y-2">{websites.map(site=><div key={site.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div><div className="font-semibold text-sm">{site.name}</div><div className="text-xs text-slate-500">{site.slug} · {site.status}</div></div><button onClick={()=>{window.location.href='/website-editor?website_id='+encodeURIComponent(site.id)+'&tab=source';}} className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Open production engine</button></div>)}</div>}
-        </div>
+        <ProductionWorkspacePage user={user} navigate={navigate} />
       )}
 
       {activeTab === 'websites' && (
