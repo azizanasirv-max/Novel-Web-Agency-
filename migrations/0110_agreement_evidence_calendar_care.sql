@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS client_order_care_consents (
   plan_key TEXT NOT NULL CHECK (plan_key IN ('starter','growth','pro')),
   amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
   first_charge_date TEXT NOT NULL,
+  billing_timezone TEXT NOT NULL DEFAULT 'UTC',
   renewal_rule TEXT NOT NULL,
   cancellation_terms TEXT NOT NULL,
   consent_version TEXT NOT NULL,
