@@ -384,6 +384,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     if(status==='confirmed'){
       await db.execute("UPDATE client_order_hosting_intents SET status='cancelled',updated_at=? WHERE id=?",[now,request.hosting_intent_id]);
       await db.execute("UPDATE client_orders SET hosting_status='cancelled',hosting_next_billing_at=NULL,updated_at=? WHERE id=?",[now,request.order_id]);
+      await db.execute("UPDATE websites SET status='suspended',updated_at=? WHERE client_id=? AND status='active'",[now,request.client_id]);
     }
     await logAuditEvent(db,c.get('user').id,request.client_id,'HOSTING_CANCELLATION_'+status.toUpperCase(),'CLIENT_ORDER',request.order_id,{request_id:id,agency_note:note},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,status,message:status==='confirmed'?'Cancellation recorded after Whop membership cancellation.':'Cancellation request rejected; subscription remains unchanged.'});
