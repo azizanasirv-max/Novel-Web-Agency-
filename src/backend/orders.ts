@@ -54,15 +54,15 @@ export function isValidWhopOrderCheckoutUrl(value: string): boolean {
 }
 
 const agreement = {
-  version: 1,
+  version: 2,
   title: 'Website Design & Development Agreement',
   sections: [
-    { title: 'Project scope', body: 'Novel Web Agency will deliver the website services included in the package selected in this order. Additional work outside that scope requires written approval and may be quoted separately.' },
-    { title: 'Client responsibilities', body: 'The client will provide accurate business information, brand assets, content, approvals and access reasonably required to complete the project.' },
-    { title: 'Timeline and revisions', body: 'Work begins after the required initial payment and receipt of essential materials. Delivery dates are estimates and may change when client feedback or materials are delayed. Included revisions are limited to the selected package scope.' },
-    { title: 'Payment', body: 'The selected upfront amount is due before production begins. Any remaining balance is due before final handover or publication. Third-party fees, domain renewals and optional ongoing care are separate unless expressly included.' },
-    { title: 'Ownership and third parties', body: 'After all agreed project fees are paid, the client receives the agreed website deliverables. Third-party platforms, fonts, plugins and services remain subject to their own licence terms.' },
-    { title: 'Cancellation and communication', body: 'Either party should raise concerns promptly in writing. Work already completed and approved third-party costs remain payable. Project communication and approvals are recorded in the client workspace.' }
+    { title: 'Project scope', body: 'We will build the website features included in the package you selected. Anything outside that package needs your written approval and may cost extra.' },
+    { title: 'Client responsibilities', body: 'You will send accurate business details, text, photos, logos and any access we need. You will review drafts and reply to our questions.' },
+    { title: 'Timeline and revisions', body: 'We start after the 50% deposit and the materials we need. We will share an estimated timeline. Delays in receiving your content or feedback can move the launch date. Your package includes only the listed revisions.' },
+    { title: 'Payment', body: 'Pay the 50% deposit before work starts. Pay the remaining 50% when the finished website is delivered, before handover or launch. Domain, hosting, third-party tools and optional care fees are separate unless your package says otherwise.' },
+    { title: 'Ownership and third parties', body: 'After all project payments clear, we give you the website files and agreed access. Third-party tools, fonts and plugins follow their own licence rules.' },
+    { title: 'Cancellation and communication', body: 'Tell us in writing if you want to stop or change the project. You must pay for work already completed and third-party costs you approved. Project updates and approvals stay in your client portal.' }
   ]
 };
 
