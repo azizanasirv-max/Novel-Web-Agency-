@@ -335,6 +335,24 @@ export function registerOrderRoutes(app: Hono<Env>) {
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_HOSTING_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{intent_id:intentId,plan_key:planKey,amount_cents:selected.amount,whop_plan_id:configured.plan_id,checkout_configuration_id:checkoutId},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,checkout_url:checkoutUrl,plan_key:planKey,amount_cents:selected.amount,billing_period_days:30});
   });
+  app.get('/api/portal/order/website-export', requireAuth, async c => {
+    const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+    const db=getDb(c.env?.DB);
+    const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
+    if(!order||Number(order.paid_cents)<Number(order.total_cents))return c.json({error:'Not Ready',message:'The website project export is available after the full project balance is paid.'},409);
+    const websites=await db.query<any>('SELECT id,client_id,name,slug,status,config_json,preview_url,approval_status,approved_at,created_at,updated_at FROM websites WHERE client_id=? ORDER BY created_at DESC',[user.client_id]);
+    const result=[];
+    for(const website of websites){
+      const domains=await db.query<any>('SELECT domain_name,is_primary,status,cf_ssl_status,created_at,updated_at FROM domains WHERE website_id=? AND client_id=?',[website.id,user.client_id]);
+      const assets=await db.query<any>('SELECT id,file_name,content_type,byte_size,data_base64,created_at FROM website_assets WHERE website_id=? AND client_id=? ORDER BY created_at',[website.id,user.client_id]);
+      result.push({...website,domains,assets:assets.map((asset:any)=>({...asset,content_base64:asset.data_base64||null}))});
+    }
+    const payload={export_type:'novel-web-agency-website-data',export_version:1,exported_at:new Date().toISOString(),client_id:user.client_id,ownership_notice:'This export contains your website configuration/content and available embedded media data. It does not include Novel Web Agency hosting infrastructure or internal tools. A source-code package is provided when source files are generated and stored by the Website Production Engine.',websites:result};
+    c.header('Content-Type','application/json; charset=utf-8');
+    c.header('Content-Disposition','attachment; filename="novel-website-data-export.json"');
+    c.header('Cache-Control','no-store');
+    return c.body(JSON.stringify(payload,null,2));
+  });
   app.post('/api/portal/order/hosting-cancel-request', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
     const db=getDb(c.env?.DB);
