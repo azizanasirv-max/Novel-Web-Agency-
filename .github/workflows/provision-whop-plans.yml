@@ -79,7 +79,7 @@ jobs:
             console.log('Provisioning Whop plan',spec.key,JSON.stringify(payload));
           if(!plan) plan=await request('/plans','POST',payload,'nexus-website-plan-'+spec.key+(spec.key==='setup'?'-v3':'-v1'));
             else {
-              const mismatch=plan.plan_type!==spec.plan_type||Number(plan.initial_price)!==spec.initial_price||Number(plan.renewal_price)!==spec.renewal_price||(spec.billing_period?Number(plan.billing_period)!==spec.billing_period:plan.billing_period!==null)||String(plan.currency).toLowerCase()!=='usd';
+              const mismatch=plan.title!==spec.title||plan.description!==spec.description||plan.plan_type!==spec.plan_type||Number(plan.initial_price)!==spec.initial_price||Number(plan.renewal_price)!==spec.renewal_price||(spec.billing_period?Number(plan.billing_period)!==spec.billing_period:plan.billing_period!==null)||String(plan.currency).toLowerCase()!=='usd';
               if(mismatch) { const patch={title:spec.title,description:spec.description,currency:'usd',initial_price:spec.initial_price,renewal_price:spec.renewal_price,billing_period:spec.billing_period??null,visibility:'visible',unlimited_stock:true,...(spec.billing_period?{billing_period:spec.billing_period}:{})}; plan=await request('/plans/'+encodeURIComponent(plan.id),'PATCH',patch); }
             }
             const actual={plan_type:plan.plan_type,billing_period:plan.billing_period==null?null:Number(plan.billing_period),initial_price:Number(plan.initial_price),renewal_price:Number(plan.renewal_price),currency:String(plan.currency||plan.base_currency||'').toLowerCase()};
