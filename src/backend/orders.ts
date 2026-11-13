@@ -54,15 +54,22 @@ export function isValidWhopOrderCheckoutUrl(value: string): boolean {
 }
 
 const agreement = {
-  version: 2,
-  title: 'Website Design & Development Agreement',
+  version: 3,
+  title: 'Website Design, Ownership & Managed Hosting Agreement',
   sections: [
     { title: 'Project scope', body: 'We will build the website features included in the package you selected. Anything outside that package needs your written approval and may cost extra.' },
     { title: 'Client responsibilities', body: 'You will send accurate business details, text, photos, logos and any access we need. You will review drafts and reply to our questions.' },
     { title: 'Timeline and revisions', body: 'We start after the 50% deposit and the materials we need. We will share an estimated timeline. Delays in receiving your content or feedback can move the launch date. Your package includes only the listed revisions.' },
-    { title: 'Payment', body: 'Pay the 50% deposit before work starts. Pay the remaining 50% when the finished website is delivered, before handover or launch. Domain, hosting, third-party tools and optional care fees are separate unless your package says otherwise.' },
-    { title: 'Ownership and third parties', body: 'After all project payments clear, we give you the website files and agreed access. Third-party tools, fonts and plugins follow their own licence rules.' },
-    { title: 'Cancellation and communication', body: 'Tell us in writing if you want to stop or change the project. You must pay for work already completed and third-party costs you approved. Project updates and approvals stay in your client portal.' }
+    { title: 'Project payment', body: 'Pay the 50% deposit before production starts. Pay the remaining 50% after the completed website is ready and before production launch. Domain registration and third-party services are separate unless your package says otherwise.' },
+    { title: 'Client ownership and agency authorization', body: 'After all project payments clear, you own the website created specifically for your business, including its original source code, design, content, business data and project assets, subject to third-party licences. You authorize Novel Web Agency to build, host, deploy, operate, secure, back up and maintain the website for as long as you use our managed hosting service. This authorization does not transfer ownership of your website to the Agency.' },
+    { title: 'Mandatory managed hosting', body: 'Novel Web Agency builds and operates websites exclusively within its managed hosting infrastructure. Every production website must have an active Novel Web Agency hosting subscription. The available subscriptions are Hosting Only ($25 every 30 days), Essential ($49 every 30 days), Growth ($89 every 30 days) and Pro ($139 every 30 days). Essential, Growth and Pro include hosting; their prices are not added to the $25 Hosting Only price. A production launch is not available until the first hosting subscription payment is confirmed.' },
+    { title: 'Billing and renewal', body: 'The first hosting or care subscription payment is due when the website is approved for production launch. The subscription renews automatically every 30 days from the first successful payment, not on a fixed calendar date. Whop processes recurring payments. You may cancel future renewals through the available account or by contacting the Agency; cancellation does not refund a service period already paid.' },
+    { title: 'Hosting scope and care limits', body: 'Hosting Only includes managed hosting, SSL, basic availability monitoring and infrastructure operation. It does not include routine content edits, ongoing SEO, feature development or unlimited technical support. Essential, Growth and Pro include the care services and monthly editing time stated in the selected plan. Work outside the selected plan requires your approval and may be billed separately. Failures caused by Agency-managed hosting, Agency code or Agency platform operations are investigated and corrected without an additional repair fee. Changes made by you, another developer or an unrelated provider may require separately quoted work.' },
+    { title: 'Infrastructure and domain', body: 'You own your registered domain and business content. Novel Web Agency owns or controls its hosting accounts, servers, deployment systems and internal operating tools. You receive the website access and controls described in your client portal. The Agency may configure your domain for the hosted website with your authorization.' },
+    { title: 'Backups, availability and response', body: 'Backup frequency, monitoring, support channels and response targets depend on the selected subscription. Response targets are targets for an initial response or recovery effort, not a guarantee of uninterrupted availability or a guaranteed resolution time. Backups are subject to the retention and restoration scope of the selected plan.' },
+    { title: 'Cancellation, export and exit', body: 'If hosting is cancelled or payment remains unpaid, the Agency may suspend production hosting after notice and the applicable contractual grace period. You retain ownership of your website and may request an export of your source code, content and eligible project data. Exports do not include Agency infrastructure, internal systems, credentials, proprietary tools or third-party assets that cannot legally be transferred. The Agency will provide an export within 30 days after the effective end date, subject to applicable law and the agreement.' },
+    { title: 'Third-party services and liability', body: 'Third-party software, fonts, plugins, APIs and integrations remain subject to their own licences and provider terms. The Agency is not responsible for outages or changes caused by third-party providers. To the extent permitted by applicable law, liability is limited as stated in the signed service terms; nothing in this agreement excludes liability that cannot legally be excluded.' },
+    { title: 'Cancellation and communication', body: 'Tell us in writing if you want to stop or change the project. You must pay for work already completed and third-party costs you approved. Project updates, approvals, subscription selection and service requests stay in your client portal.' }
   ]
 };
 
@@ -270,23 +277,61 @@ export function registerOrderRoutes(app: Hono<Env>) {
     return c.json({order,payments,agreement:agreementSnapshot,acceptance,careConsent});
   });
   app.post('/api/portal/order/handover-choice', requireAuth, async c => {
+    return c.json({error:'Removed',message:'Full handover is not offered. All production websites remain on Novel Web Agency managed hosting. Choose a hosting or care subscription instead.'},410);
+  });
+  app.post('/api/portal/order/care-consent', requireAuth, async c => {
+    return c.json({error:'Removed',message:'Care-plan consent is now recorded in the mandatory managed-hosting subscription checkout.'},410);
+  });
+  app.post('/api/portal/order/maintenance-checkout', requireAuth, async c => {
+    return c.json({error:'Use Hosting Checkout',message:'Use the managed hosting subscription checkout to select Hosting Only, Essential, Growth or Pro.'},410);
+  });
+  app.post('/api/portal/order/hosting-checkout', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-    const db=getDb(c.env?.DB);const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
+    const db=getDb(c.env?.DB);
+    const order=await db.queryFirst<any>('SELECT o.*,cl.contact_email,cl.name AS client_name FROM client_orders o JOIN clients cl ON cl.id=o.client_id WHERE o.client_id=?',[user.client_id]);
     if(!order)return c.json({error:'Not Found'},404);
-    if(order.project_status!=='delivered'||!order.delivery_url||Number(order.paid_cents)<Number(order.total_cents))return c.json({error:'Not Ready',message:'Choose handover or maintenance after the website is live and the project balance is fully paid.'},409);
-    const b=await c.req.json().catch(()=>({}));const choice=b.choice==='maintenance'?'maintenance':b.choice==='handover'?'handover':'';
-    if(!choice)return c.json({error:'Validation Error',message:'Choose full handover or ongoing maintenance.'},400);
-    const planKey=choice==='maintenance'?String(b.plan_key||''):'';
-    if(choice==='maintenance'&&!['starter','growth','pro'].includes(planKey))return c.json({error:'Validation Error',message:'Choose one of the available monthly maintenance plans.'},400);
-    if(choice==='maintenance'){
-      const consent=await db.queryFirst<any>('SELECT id,plan_key FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id]);
-      if(!consent||consent.plan_key!==planKey)return c.json({error:'Care Consent Required',message:'Save the separate care-plan consent and agree to its price, first-charge, renewal and cancellation terms first.'},409);
-    }
-    if(order.care_status==='active')return c.json({error:'Conflict',message:'An active maintenance subscription cannot be replaced here.'},409);
+    if(order.project_status!=='delivered'||!order.delivery_url||Number(order.paid_cents)<Number(order.total_cents))return c.json({error:'Not Ready',message:'Hosting checkout becomes available after the website is ready and the full project balance is paid. The website will not be launched before hosting is active.'},409);
+    const b=await c.req.json().catch(()=>({}));
+    const planKey=String(b.plan_key||'');
+    const plans:Record<string,{amount:number;label:string}>={hosting:{amount:2500,label:'Hosting Only'},essential:{amount:4900,label:'Essential Care'},growth:{amount:8900,label:'Growth Care'},pro:{amount:13900,label:'Pro Care'}};
+    const selected=plans[planKey];
+    if(!selected)return c.json({error:'Validation Error',message:'Choose Hosting Only, Essential, Growth or Pro.'},400);
+    if(order.hosting_status==='active'&&order.hosting_plan_key===planKey)return c.json({error:'Already Active',message:'This hosting subscription is already active.'},409);
+    if(order.hosting_status==='active')return c.json({error:'Plan Change Required',message:'Contact Novel Web Agency to change an active hosting or care subscription. This checkout will not create a second subscription.'},409);
+    const configured=await db.queryFirst<any>('SELECT plan_id FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
+    if(!configured?.plan_id||!String(configured.plan_id).startsWith('plan_'))return c.json({error:'Configuration Required',message:'The selected Whop subscription plan has not been provisioned.'},503);
+    const apiKey=c.env?.WHOP_API_KEY||(typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
+    if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is not configured.'},503);
+    const company=await db.queryFirst<any>("SELECT company_id FROM whop_company_config WHERE id='primary'");
+    if(!company?.company_id)return c.json({error:'Configuration Required',message:'The Whop business account is not configured.'},503);
     const now=new Date().toISOString();
-    await db.execute("UPDATE client_orders SET handover_choice=?,care_plan_key=?,care_status=?,care_selected_at=?,updated_at=? WHERE id=?",[choice,choice==='maintenance'?planKey:null,choice==='maintenance'?'pending_activation':'declined',choice==='maintenance'?now:null,now,order.id]);
-    await logAuditEvent(db,user.id,user.client_id,'CLIENT_HANDOVER_CHOICE_SAVED','CLIENT_ORDER',order.id,{choice,plan_key:planKey||null},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,choice,care_status:choice==='maintenance'?'pending_activation':'declined',message:choice==='maintenance'?'Maintenance selected. No charge will be made until the live-site checkout is completed.':'Full handover selected.'});
+    const existing=await db.queryFirst<any>("SELECT * FROM client_order_hosting_intents WHERE order_id=? AND status='pending'",[order.id]);
+    if(existing){
+      if(existing.plan_key!==planKey)return c.json({error:'Checkout Already Open',message:'A subscription checkout is already pending. Complete it first or contact the Agency to reset it.'},409);
+      try{const u=new URL(existing.checkout_url);if(u.protocol==='https:'&&['whop.com','www.whop.com'].includes(u.hostname))return c.json({success:true,checkout_url:u.toString(),plan_key:planKey,amount_cents:existing.amount_cents,reused:true});}catch{}
+      await db.execute("UPDATE client_order_hosting_intents SET status='failed',updated_at=? WHERE id=?",[now,existing.id]);
+    }
+    const intentId='hosting-'+crypto.randomUUID();
+    const appUrl=String(c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').replace(/\/+$/,'');
+    const redirectUrl=new URL('/welcome?hosting_return=1&order_id='+encodeURIComponent(order.id),appUrl).toString();
+    const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
+      method:'POST',
+      headers:{Authorization:'Bearer '+apiKey,Accept:'application/json','Content-Type':'application/json','Api-Version-Date':'2026-10-27-2','Idempotency-Key':intentId},
+      body:JSON.stringify({account_id:company.company_id,plan_id:configured.plan_id,mode:'payment',redirect_url:redirectUrl,metadata:{nexus_hosting_intent_id:intentId,nexus_order_id:order.id,nexus_client_id:user.client_id,nexus_hosting_plan_key:planKey,nexus_expected_amount_cents:String(selected.amount)}})
+    });
+    const checkout:any=await checkoutResponse.json().catch(()=>({}));
+    const checkoutUrl=String(checkout.purchase_url||'');
+    const checkoutId=String(checkout.id||'');
+    let validUrl=false;try{const u=new URL(checkoutUrl);validUrl=u.protocol==='https:'&&['whop.com','www.whop.com'].includes(u.hostname.toLowerCase())&&u.pathname.startsWith('/checkout/');}catch{}
+    if(!checkoutResponse.ok||!checkoutId.startsWith('ch_')||!validUrl){
+      const message=String(checkout.error?.message||checkout.message||'Whop did not return a valid recurring checkout.');
+      console.error('[WHOP_HOSTING_CHECKOUT_FAILED]',{status:checkoutResponse.status,orderId:order.id,planKey,checkoutIdPresent:Boolean(checkoutId),purchaseUrlPresent:Boolean(checkoutUrl),message});
+      return c.json({error:'Checkout Unavailable',message:'Whop could not create the managed hosting checkout ('+checkoutResponse.status+'): '+message+'. No payment was taken.'},502);
+    }
+    await db.execute('INSERT INTO client_order_hosting_intents (id,order_id,client_id,plan_key,plan_id,checkout_configuration_id,amount_cents,checkout_url,status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,\'pending\',?,?)',[intentId,order.id,user.client_id,planKey,configured.plan_id,checkoutId,selected.amount,checkoutUrl,now,now]);
+    await db.execute("UPDATE client_orders SET hosting_plan_key=?,hosting_status='checkout_pending',updated_at=? WHERE id=?",[planKey,now,order.id]);
+    await logAuditEvent(db,user.id,user.client_id,'CLIENT_HOSTING_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{intent_id:intentId,plan_key:planKey,amount_cents:selected.amount,whop_plan_id:configured.plan_id,checkout_configuration_id:checkoutId},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,checkout_url:checkoutUrl,plan_key:planKey,amount_cents:selected.amount,billing_period_days:30});
   });
   app.post('/api/portal/order/agreement-email', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
