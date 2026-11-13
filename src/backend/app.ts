@@ -1208,7 +1208,7 @@ app.post('/api/webhooks/whop', async (c) => {
     if(failedIntent){
       const now=new Date().toISOString();
       const nextStatus=failedIntent.status==='active'?'past_due':'failed';
-      await db.execute('UPDATE client_order_hosting_intents SET status=?,updated_at=? WHERE id=?',[nextStatus,now,failedIntent.id]);
+      if(nextStatus==='failed')await db.execute('UPDATE client_order_hosting_intents SET status=?,updated_at=? WHERE id=?',[nextStatus,now,failedIntent.id]);
       await db.execute("UPDATE client_orders SET hosting_status=?,updated_at=? WHERE id=?",[nextStatus==='past_due'?'past_due':'not_started',now,failedIntent.order_id]);
       await db.execute('INSERT INTO client_order_hosting_events (id,hosting_intent_id,event_type,payment_id,membership_id,amount_cents,occurred_at,details_json) VALUES (?,?,?,?,?,?,?,?)',['hostevt-'+crypto.randomUUID(),failedIntent.id,'payment_failed',paymentId,failedMembershipId||null,null,now,JSON.stringify({plan_key:failedIntent.plan_key,webhook_id:verified.id})]);
       await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
