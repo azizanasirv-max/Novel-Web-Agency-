@@ -70,3 +70,45 @@ CREATE INDEX IF NOT EXISTS idx_order_care_charges_due
   ON client_order_care_charges(status, due_date);
 CREATE INDEX IF NOT EXISTS idx_order_care_charges_payment
   ON client_order_care_charges(payment_id);
+
+-- Calendar-anchored maintenance authorization. Charges are created individually
+-- through Whop's saved-payment-method API; no 30-day recurring plan is used.
+CREATE TABLE IF NOT EXISTS client_order_calendar_care (
+  id TEXT PRIMARY KEY,
+  order_id TEXT NOT NULL UNIQUE REFERENCES client_orders(id) ON DELETE CASCADE,
+  client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
+  plan_key TEXT NOT NULL CHECK (plan_key IN ('starter','growth','pro')),
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  status TEXT NOT NULL DEFAULT 'consent_saved'
+    CHECK (status IN ('consent_saved','setup_pending','authorized','pending_launch','active','past_due','cancelled')),
+  member_id TEXT,
+  payment_method_id TEXT,
+  setup_intent_id TEXT,
+  first_charge_date TEXT,
+  billing_day INTEGER CHECK (billing_day BETWEEN 1 AND 31 OR billing_day IS NULL),
+  next_charge_date TEXT,
+  last_charge_date TEXT,
+  consent_id TEXT NOT NULL REFERENCES client_order_care_consents(id),
+  cancellation_notice TEXT NOT NULL,
+  cancelled_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_care_due
+  ON client_order_calendar_care(status,next_charge_date);
+
+CREATE TABLE IF NOT EXISTS client_order_calendar_care_charges (
+  id TEXT PRIMARY KEY,
+  care_id TEXT NOT NULL REFERENCES client_order_calendar_care(id) ON DELETE CASCADE,
+  due_date TEXT NOT NULL,
+  amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
+  whop_payment_id TEXT UNIQUE,
+  status TEXT NOT NULL DEFAULT 'pending'
+    CHECK (status IN ('pending','succeeded','failed')),
+  failure_message TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE(care_id,due_date)
+);
+CREATE INDEX IF NOT EXISTS idx_calendar_care_charges_status
+  ON client_order_calendar_care_charges(status,due_date);
