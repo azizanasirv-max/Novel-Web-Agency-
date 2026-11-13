@@ -1199,8 +1199,13 @@ app.post('/api/webhooks/whop', async (c) => {
   const paymentId=String(event.data?.id||event.data?.object?.id||event.data?.payment?.id||'');
   if (!paymentId.startsWith('pay_')) return c.json({error:'Invalid payment event'},400);
   if(eventType==='payment.failed'){
-    const failedData=event.data?.object||event.data?.payment||event.data||{};
-    const failedMetadata={...(failedData.metadata||{}),...(failedData.checkout_configuration?.metadata||{}),...(failedData.checkout?.metadata||{})};
+    const failedApiKey=c.env?.WHOP_API_KEY||(typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
+    if(!failedApiKey)return c.json({error:'Configuration Required'},503);
+    const failedResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+failedApiKey,'Api-Version-Date':'2026-10-27-2'}});
+    const failedPayment:any=await failedResponse.json().catch(()=>({}));
+    if(!failedResponse.ok||failedPayment.id!==paymentId)return c.json({error:'Whop Verification Failed'},502);
+    const failedData=failedPayment;
+    const failedMetadata={...(failedData.variant?.metadata||{}),...(failedData.plan?.metadata||{}),...(failedData.checkout_configuration?.metadata||{}),...(failedData.checkout?.metadata||{}),...(failedData.metadata||{})};
     const failedIntentId=String(failedMetadata.nexus_hosting_intent_id||'');
     const failedMembershipId=String(failedData.membership?.id||failedData.membership_id||'');
     const db=getDb(c.env?.DB);
