@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { getDb } from './db';
 import { Env, requireAdmin, requireAuth } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
+import { registerSourceEngineRoutes } from './sourceEngine';
 
 const MAX_SNAPSHOT_BYTES = 64 * 1024;
 const PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1000;
@@ -34,6 +35,7 @@ function validateSnapshot(raw: string): { snapshot: Record<string, any> | null; 
 }
 
 export function registerProductionEngineRoutes(app: Hono<Env>) {
+  registerSourceEngineRoutes(app);
   app.get('/api/admin/websites/:id/builds', requireAdmin, async c => {
     const db = getDb(c.env?.DB);
     const website = await db.queryFirst<any>('SELECT id FROM websites WHERE id = ?', [c.req.param('id')]);

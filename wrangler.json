@@ -26,7 +26,8 @@
   "vars": {
     "ENVIRONMENT": "production",
     "APP_NAME": "Novel Web Agency",
-    "APP_URL": "https://novel-web-agency.aziza-naser-et.workers.dev"
+    "APP_URL": "https://novel-web-agency.aziza-naser-et.workers.dev",
+    "CF_ACCOUNT_ID": "febd9ecbc19025554b0074dd8d3deac5"
   },
   "triggers": {
     "crons": [
