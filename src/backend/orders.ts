@@ -120,7 +120,8 @@ export function registerOrderRoutes(app: Hono<Env>) {
     let details:any={};try{details=JSON.parse(order.business_details_json||'{}');}catch{}
     const website=await db.queryFirst<any>("SELECT preview_url FROM websites WHERE client_id=? AND preview_url IS NOT NULL AND preview_url!='' ORDER BY created_at DESC LIMIT 1",[user.client_id]);
     details.preview_url=details.preview_url||website?.preview_url||'';
-    return c.json({order,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement,careConsent:await db.queryFirst<any>('SELECT id,plan_key,amount_cents,first_charge_date,billing_timezone,renewal_rule,cancellation_terms,consent_version,signer_name,accepted_at FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id])});
+    const hostingCancellation=await db.queryFirst<any>('SELECT id,status,requested_at,processed_at,agency_note FROM client_order_hosting_cancellation_requests WHERE order_id=? ORDER BY requested_at DESC LIMIT 1',[order.id]);
+    return c.json({order,hostingCancellation,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement,careConsent:await db.queryFirst<any>('SELECT id,plan_key,amount_cents,first_charge_date,billing_timezone,renewal_rule,cancellation_terms,consent_version,signer_name,accepted_at FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id])});
   });
   app.put('/api/portal/order', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
@@ -332,6 +333,41 @@ export function registerOrderRoutes(app: Hono<Env>) {
     await db.execute("UPDATE client_orders SET hosting_plan_key=?,hosting_status='checkout_pending',updated_at=? WHERE id=?",[planKey,now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_HOSTING_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{intent_id:intentId,plan_key:planKey,amount_cents:selected.amount,whop_plan_id:configured.plan_id,checkout_configuration_id:checkoutId},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,checkout_url:checkoutUrl,plan_key:planKey,amount_cents:selected.amount,billing_period_days:30});
+  });
+  app.post('/api/portal/order/hosting-cancel-request', requireAuth, async c => {
+    const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+    const db=getDb(c.env?.DB);
+    const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
+    if(!order||!['active','past_due'].includes(order.hosting_status))return c.json({error:'Not Active',message:'There is no active hosting subscription to cancel.'},409);
+    const intent=await db.queryFirst<any>("SELECT * FROM client_order_hosting_intents WHERE order_id=? AND status='active' ORDER BY activated_at DESC LIMIT 1",[order.id]);
+    if(!intent?.membership_id)return c.json({error:'Subscription Reference Missing',message:'The Whop membership reference is missing. Contact support to request cancellation.'},409);
+    const pending=await db.queryFirst<any>("SELECT id FROM client_order_hosting_cancellation_requests WHERE order_id=? AND status='pending'",[order.id]);
+    if(pending)return c.json({success:true,request_id:pending.id,status:'pending',message:'Your cancellation request is already being processed.'});
+    const b=await c.req.json().catch(()=>({}));
+    const id='host-cancel-'+crypto.randomUUID();const now=new Date().toISOString();
+    await db.execute('INSERT INTO client_order_hosting_cancellation_requests (id,order_id,client_id,hosting_intent_id,status,requested_at,client_note) VALUES (?,?,?,? ,\'pending\',?,?)',[id,order.id,user.client_id,intent.id,now,text(b.note,1000)||null]);
+    await logAuditEvent(db,user.id,user.client_id,'HOSTING_CANCELLATION_REQUESTED','CLIENT_ORDER',order.id,{request_id:id,hosting_intent_id:intent.id},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,request_id:id,status:'pending',message:'Your cancellation request has been received. Hosting remains active until the recurring Whop membership is cancelled and the current paid period ends.'});
+  });
+  app.get('/api/admin/hosting-cancellations', requireAdmin, async c => {
+    const db=getDb(c.env?.DB);
+    return c.json({requests:await db.query<any>("SELECT r.*,cl.name AS client_name,cl.company AS client_company,cl.contact_email,o.hosting_plan_key,o.hosting_membership_id FROM client_order_hosting_cancellation_requests r JOIN clients cl ON cl.id=r.client_id JOIN client_orders o ON o.id=r.order_id ORDER BY CASE WHEN r.status='pending' THEN 0 ELSE 1 END,r.requested_at DESC")});
+  });
+  app.patch('/api/admin/hosting-cancellations/:id', requireAdmin, async c => {
+    const db=getDb(c.env?.DB);const id=c.req.param('id');const request=await db.queryFirst<any>('SELECT * FROM client_order_hosting_cancellation_requests WHERE id=?',[id]);
+    if(!request)return c.json({error:'Not Found'},404);
+    if(request.status!=='pending')return c.json({error:'Already Processed'},409);
+    const b=await c.req.json().catch(()=>({}));const status=b.status==='confirmed'?'confirmed':b.status==='rejected'?'rejected':'';
+    if(!status)return c.json({error:'Validation Error',message:'Set status to confirmed or rejected.'},400);
+    if(status==='confirmed'&&b.whop_cancelled!==true)return c.json({error:'Whop Cancellation Required',message:'First cancel the matching membership in Whop. Then confirm that action here.'},409);
+    const now=new Date().toISOString();const note=text(b.agency_note,1000)||null;
+    await db.execute('UPDATE client_order_hosting_cancellation_requests SET status=?,processed_at=?,processed_by=?,agency_note=? WHERE id=?',[status,now,c.get('user').id,note,id]);
+    if(status==='confirmed'){
+      await db.execute("UPDATE client_order_hosting_intents SET status='cancelled',updated_at=? WHERE id=?",[now,request.hosting_intent_id]);
+      await db.execute("UPDATE client_orders SET hosting_status='cancelled',hosting_next_billing_at=NULL,updated_at=? WHERE id=?",[now,request.order_id]);
+    }
+    await logAuditEvent(db,c.get('user').id,request.client_id,'HOSTING_CANCELLATION_'+status.toUpperCase(),'CLIENT_ORDER',request.order_id,{request_id:id,agency_note:note},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,status,message:status==='confirmed'?'Cancellation recorded after Whop membership cancellation.':'Cancellation request rejected; subscription remains unchanged.'});
   });
   app.post('/api/portal/order/agreement-email', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
