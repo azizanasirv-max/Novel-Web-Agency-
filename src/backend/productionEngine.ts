@@ -59,7 +59,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     if (new Date(build.preview_expires_at).getTime() < Date.now() || build.status === 'superseded' || build.status === 'failed') return c.json({ error: 'Gone', message: 'This build preview has expired or been superseded. Create a new build.' }, 410);
     const token = randomToken();
     await db.execute('UPDATE website_builds SET preview_token_hash = ?, updated_at = ? WHERE id = ?', [await sha256(token), new Date().toISOString(), build.id]);
-    const base = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\\/+$/, '');
+    const base = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '');
     return c.json({ success: true, preview_url: base + '/__preview/' + encodeURIComponent(build.id) + '?token=' + token, expires_at: build.preview_expires_at });
   });
 
