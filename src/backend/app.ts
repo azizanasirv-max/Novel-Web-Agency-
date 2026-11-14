@@ -47,6 +47,8 @@ import crypto from 'node:crypto';
 import { registerOrderRoutes } from './orders';
 import { registerProductionEngineRoutes } from './productionEngine';
 import { registerWebsitePromptRoutes } from './websitePrompts';
+import { registerIntegrationRoutes } from './integrations';
+import { registerMediaRoutes } from './media';
 
 export const app = new Hono<Env>();
 
@@ -111,6 +113,8 @@ app.notFound((c) => {
 registerOrderRoutes(app);
 registerProductionEngineRoutes(app);
 registerWebsitePromptRoutes(app);
+registerIntegrationRoutes(app);
+registerMediaRoutes(app);
 
 /**
  * Determine if current runtime context is production.
