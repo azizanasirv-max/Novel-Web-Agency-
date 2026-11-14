@@ -54,7 +54,7 @@ export async function getClientIntegrationSecret(db: any, env: any, clientId: st
 }
 
 export async function getCredentialSecretById(db:any,env:any,credentialId:string,clientId:string,websiteId:string):Promise<string|null>{
-  const row=await db.queryFirst<any>('SELECT * FROM client_integration_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND (website_id=? OR website_id IS NULL)',[credentialId,clientId,websiteId]);
+  const row=await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND (website_id=? OR website_id IS NULL)',[credentialId,clientId,websiteId]);
   if(!row)return null;
   const value=await decryptSecret(row,env);
   await db.execute('UPDATE client_integration_credentials SET last_used_at=? WHERE id=?',[new Date().toISOString(),row.id]);
@@ -63,7 +63,7 @@ export async function getCredentialSecretById(db:any,env:any,credentialId:string
 
 /** Server-side agent resolver. No route returns the decrypted value to a browser or model. */
 export async function getAgentAuthorizedIntegrationSecret(db:any,env:any,websiteId:string,feature:string):Promise<string|null>{
-  const row=await db.queryFirst<any>(`SELECT c.* FROM website_integrations i
+  const row=await db.queryFirst(`SELECT c.* FROM website_integrations i
     JOIN integration_agent_permissions p ON p.integration_id=i.id AND p.website_id=i.website_id
     JOIN client_integration_credentials c ON c.id=i.credential_id
     WHERE i.website_id=? AND i.feature=? AND i.mode='external' AND i.status='connected'
@@ -77,7 +77,7 @@ export async function getAgentAuthorizedIntegrationSecret(db:any,env:any,website
 export function registerIntegrationRoutes(app: Hono<Env>) {
   app.post('/api/integrations/credentials/:id/test', requireAdmin, async c => {
     const db = getDb(c.env?.DB);
-    const row = await db.queryFirst<any>('SELECT * FROM client_integration_credentials WHERE id = ? AND revoked_at IS NULL', [c.req.param('id')]);
+    const row = await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id = ? AND revoked_at IS NULL', [c.req.param('id')]);
     if (!row) return c.json({error:'Not Found',message:'Credential not found.'},404);
     try {
       const value = await decryptSecret(row,c.env);
@@ -107,7 +107,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if (user.role === 'client' && requestedClient && requestedClient !== user.client_id) return c.json({error:'Forbidden'},403);
     const websiteId = c.req.query('website_id') || null;
     if (websiteId) {
-      const website = await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id = ?', [websiteId]);
+      const website = await db.queryFirst('SELECT id,client_id FROM websites WHERE id = ?', [websiteId]);
       if (!website || website.client_id !== clientId) return c.json({error:'Not Found',message:'Website not found for this client.'},404);
     }
     const rows = await db.query<any>(
@@ -131,12 +131,12 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const db = getDb(c.env?.DB);
     const clientId = user.role === 'admin' ? String(body.client_id || '') : String(user.client_id || '');
     if (!clientId) return c.json({error:'Validation Error',message:'A client must be selected.'},400);
-    const client = await db.queryFirst<any>('SELECT id FROM clients WHERE id = ?', [clientId]);
+    const client = await db.queryFirst('SELECT id FROM clients WHERE id = ?', [clientId]);
     if (!client) return c.json({error:'Not Found',message:'Client not found.'},404);
     if (user.role === 'client' && clientId !== user.client_id) return c.json({error:'Forbidden'},403);
     const websiteId = body.website_id ? String(body.website_id) : null;
     if (websiteId) {
-      const website = await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id = ?', [websiteId]);
+      const website = await db.queryFirst('SELECT id,client_id FROM websites WHERE id = ?', [websiteId]);
       if (!website || website.client_id !== clientId) return c.json({error:'Validation Error',message:'Website does not belong to this client.'},400);
     }
     let sealed;
@@ -155,7 +155,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   app.delete('/api/integrations/credentials/:id', requireAuth, async c => {
     const user = c.get('user');
     const db = getDb(c.env?.DB);
-    const row = await db.queryFirst<any>('SELECT * FROM client_integration_credentials WHERE id = ? AND revoked_at IS NULL',[c.req.param('id')]);
+    const row = await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id = ? AND revoked_at IS NULL',[c.req.param('id')]);
     if (!row) return c.json({error:'Not Found',message:'Credential not found.'},404);
     if (user.role === 'client' && row.client_id !== user.client_id) return c.json({error:'Forbidden'},403);
     const now = new Date().toISOString();
@@ -166,7 +166,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   app.get('/api/integrations/config', requireAuth, async c => {
     const user=c.get('user'),db=getDb(c.env?.DB),clientId=user.role==='admin'?String(c.req.query('client_id')||''):String(user.client_id||''),websiteId=String(c.req.query('website_id')||'');
     if(!clientId||!websiteId)return c.json({error:'Validation Error',message:'Select a client and website.'},400);
-    const site=await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
     if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     return c.json({integrations:await db.query('SELECT id,feature,provider,credential_owner,mode,status,credential_id,settings_json,updated_at FROM website_integrations WHERE client_id=? AND website_id=? ORDER BY feature',[clientId,websiteId])});
   });
@@ -178,14 +178,14 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const owner=body.credential_owner==='agency'?'agency':'client';
     const credentialId=typeof body.credential_id==='string'&&body.credential_id?body.credential_id:null;
     if(!clientId||!websiteId||!FEATURES.has(feature))return c.json({error:'Validation Error',message:'Choose a client, website and supported feature.'},400);
-    const site=await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
     if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     if(mode==='external'&&!credentialId)return c.json({error:'Credential Required',message:'An external provider requires a connected credential. Choose NexusWeb built-in instead if you do not want to connect one.'},400);
     if(credentialId){
-      const credential=await db.queryFirst<any>('SELECT id,client_id,website_id,revoked_at FROM client_integration_credentials WHERE id=?',[credentialId]);
+      const credential=await db.queryFirst('SELECT id,client_id,website_id,revoked_at FROM client_integration_credentials WHERE id=?',[credentialId]);
       if(!credential||credential.client_id!==clientId||credential.revoked_at||(credential.website_id&&credential.website_id!==websiteId))return c.json({error:'Invalid Credential',message:'The selected credential is not available to this client and website.'},400);
     }
-    const existing=await db.queryFirst<any>('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[websiteId,feature]);
+    const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[websiteId,feature]);
     const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString(),integrationStatus=mode==='native'?'connected':'not_connected';
     if(existing)await db.execute('UPDATE website_integrations SET provider=?,credential_owner=?,mode=?,status=?,credential_id=?,updated_at=? WHERE id=?',[provider,owner,mode,integrationStatus,credentialId,now,id]);
     else await db.execute('INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[id,clientId,websiteId,feature,provider,owner,mode,integrationStatus,credentialId,now,now]);
@@ -196,7 +196,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   app.get('/api/integrations/agent-permissions',requireAuth,async c=>{
     const user=c.get('user'),db=getDb(c.env?.DB),clientId=user.role==='admin'?String(c.req.query('client_id')||''):String(user.client_id||''),websiteId=String(c.req.query('website_id')||'');
     if(!clientId||!websiteId)return c.json({error:'Validation Error'},400);
-    const site=await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
     if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     return c.json({permissions:await db.query('SELECT integration_id,can_read_metadata,can_execute_actions FROM integration_agent_permissions WHERE client_id=? AND website_id=?',[clientId,websiteId])});
   });
@@ -205,10 +205,10 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
     const clientId=user.role==='admin'?String(body.client_id||''):String(user.client_id||''),websiteId=String(body.website_id||''),integrationId=String(body.integration_id||'');
     if(!clientId||!websiteId||!integrationId)return c.json({error:'Validation Error'},400);
-    const integration=await db.queryFirst<any>('SELECT id FROM website_integrations WHERE id=? AND client_id=? AND website_id=?',[integrationId,clientId,websiteId]);
+    const integration=await db.queryFirst('SELECT id FROM website_integrations WHERE id=? AND client_id=? AND website_id=?',[integrationId,clientId,websiteId]);
     if(!integration||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     const read=body.can_read_metadata===true?1:0,execute=body.can_execute_actions===true?1:0,now=new Date().toISOString();
-    const prior=await db.queryFirst<any>('SELECT id FROM integration_agent_permissions WHERE website_id=? AND integration_id=?',[websiteId,integrationId]);
+    const prior=await db.queryFirst('SELECT id FROM integration_agent_permissions WHERE website_id=? AND integration_id=?',[websiteId,integrationId]);
     if(prior)await db.execute('UPDATE integration_agent_permissions SET can_read_metadata=?,can_execute_actions=?,updated_at=? WHERE id=?',[read,execute,now,prior.id]);
     else await db.execute('INSERT INTO integration_agent_permissions (id,client_id,website_id,integration_id,can_read_metadata,can_execute_actions,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)',['perm-'+crypto.randomUUID(),clientId,websiteId,integrationId,read,execute,now,now]);
     await logAuditEvent(db,user.id,clientId,'AGENT_INTEGRATION_PERMISSION_UPDATED','INTEGRATION_AGENT_PERMISSION',integrationId,{can_read_metadata:!!read,can_execute_actions:!!execute},c.req.header('cf-connecting-ip')||null);
