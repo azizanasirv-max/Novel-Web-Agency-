@@ -32,9 +32,21 @@ async function encryptSecret(value: string, env: any) {
 }
 
 async function decryptSecret(record: any, env: any): Promise<string> {
-  const key = await encryptionKey(env);
-  const decrypted = await crypto.subtle.decrypt({name:'AES-GCM',iv:fromB64(record.iv)}, key, fromB64(record.encrypted_value));
-  return new TextDecoder().decode(decrypted);
+  const iv=fromB64(record.iv),ciphertext=fromB64(record.encrypted_value);
+  try {
+    const key=await encryptionKey(env);
+    return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},key,ciphertext));
+  } catch {
+    // Backward compatibility for credentials encrypted before the dedicated vault secret was introduced.
+    const legacyRoot=String(env?.RATE_LIMIT_SECRET||'');
+    if(legacyRoot.length<32)throw new Error('Credential decryption failed.');
+    const material=await crypto.subtle.importKey('raw',encoder.encode(legacyRoot),'HKDF',false,['deriveKey']);
+    const legacyKey=await crypto.subtle.deriveKey(
+      {name:'HKDF',hash:'SHA-256',salt:encoder.encode('Novel Web Agency credential vault v1'),info:encoder.encode('AES-256-GCM tenant credential encryption')},
+      material,{name:'AES-GCM',length:256},false,['decrypt']
+    );
+    return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv},legacyKey,ciphertext));
+  }
 }
 
 /** Internal server-side resolver. Never expose its return value to browser responses or logs. */
