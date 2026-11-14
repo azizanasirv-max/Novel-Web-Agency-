@@ -78,7 +78,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     if (!validation.snapshot) return c.json({ error: 'Build Validation Failed', message: validation.error, checks: validation.checks }, 422);
     // Only agency-approved assets enter an immutable production snapshot.
     const approvedMedia=await db.query<any>('SELECT id,file_name,content_type,byte_size,imagekit_url AS url,created_at FROM website_assets WHERE client_id=? AND website_id=? AND approval_status=? ORDER BY created_at DESC LIMIT 40',[website.client_id,website.id,'approved']);
-    const catalogServices=await db.query<any>('SELECT name,description,price_label AS price,duration_minutes,category FROM website_service_catalog WHERE client_id=? AND website_id=? AND is_active=1 ORDER BY sort_order,name',[website.client_id,website.id]);
+    const catalogServices=await db.query<any>('SELECT name,description,price_label AS price,duration_minutes,category FROM website_service_catalog WHERE client_id=? AND website_id=? AND is_active=1 ORDER BY sort_order,name LIMIT 20',[website.client_id,website.id]);
     const staffDirectory=await db.query<any>('SELECT id,name,role FROM website_staff WHERE client_id=? AND website_id=? AND is_active=1 ORDER BY name',[website.client_id,website.id]);
     const staffAvailability=await db.query<any>('SELECT staff_id,weekday,start_time,end_time FROM website_staff_availability WHERE client_id=? AND website_id=? AND is_available=1 ORDER BY weekday,start_time',[website.client_id,website.id]);
     const snapshot=validation.snapshot;
