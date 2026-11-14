@@ -185,6 +185,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       const credential=await db.queryFirst('SELECT id,client_id,website_id,revoked_at FROM client_integration_credentials WHERE id=?',[credentialId]);
       if(!credential||credential.client_id!==clientId||credential.revoked_at||(credential.website_id&&credential.website_id!==websiteId))return c.json({error:'Invalid Credential',message:'The selected credential is not available to this client and website.'},400);
     }
+    if(credentialId)await db.execute('UPDATE client_integration_credentials SET integration_kind=?,credential_owner=? WHERE id=?',[feature,owner,credentialId]);
     const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[websiteId,feature]);
     const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString(),integrationStatus=mode==='native'?'connected':'not_connected';
     if(existing)await db.execute('UPDATE website_integrations SET provider=?,credential_owner=?,mode=?,status=?,credential_id=?,updated_at=? WHERE id=?',[provider,owner,mode,integrationStatus,credentialId,now,id]);
