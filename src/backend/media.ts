@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { getDb } from './db';
-import { requireAuth, Env } from './middleware/authMiddleware';
+import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 import crypto from 'node:crypto';
 
