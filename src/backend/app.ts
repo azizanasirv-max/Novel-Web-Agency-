@@ -1895,7 +1895,7 @@ app.post('/api/public/websites/:id/enquiries', async (c) => {
   else await db.execute('INSERT INTO website_customers(id,client_id,website_id,name,email,phone,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)',['cust-'+crypto.randomUUID(),website.client_id,website.id,name,email||null,phone,submittedAt,submittedAt]);
   await db.execute('INSERT INTO website_enquiries (id, client_id, website_id, name, email, phone, service, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.client_id, website.id, name, email || null, phone, service || null, message, submittedAt]);
   let externalSync='not_configured';
-  const external=await db.queryFirst<any>(\"SELECT * FROM website_integrations WHERE website_id=? AND feature='enquiries' AND mode='external' LIMIT 1\",[website.id]);
+  const external=await db.queryFirst<any>("SELECT * FROM website_integrations WHERE website_id=? AND feature='enquiries' AND mode='external' LIMIT 1",[website.id]);
   if(external?.status==='connected'){
     let settings:any={};try{settings=JSON.parse(external.settings_json||'{}')}catch{}
     const result=await executeConfiguredIntegrationAction(db,c.env,website.id,'enquiries',boundedText(settings.action_name,80)||'create_enquiry',{customer:{name,email:email||null,phone},service:service||null,message,enquiry_id:id});
