@@ -31,7 +31,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const [assetUrl, setAssetUrl] = useState('');
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
-  const [tab, setTab] = useState<'content' | 'source' | 'domains' | 'enquiries'>(new URLSearchParams(window.location.search).get('tab')==='source'&&user?.role==='admin'?'source':'content');
+  const [tab, setTab] = useState<'content' | 'source' | 'domains' | 'enquiries' | 'integrations'>(new URLSearchParams(window.location.search).get('tab')==='source'&&user?.role==='admin'?'source':'content');
   const [sourceFiles,setSourceFiles]=useState<Record<string,string>>({});
   const [sourceFile,setSourceFile]=useState('index.html');
   const [sourceRuntime,setSourceRuntime]=useState<any>(null);
@@ -40,6 +40,10 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const [sourceSecrets,setSourceSecrets]=useState<Record<string,string>>({});
   const [secretName,setSecretName]=useState(''); const [secretValue,setSecretValue]=useState(''); const [sourceChecks,setSourceChecks]=useState<any[]>([]);
   const [enquiries, setEnquiries] = useState<any[]>([]);
+  const [integrations, setIntegrations] = useState<any[]>([]);
+  const [integrationProvider, setIntegrationProvider] = useState('google_business_profile');
+  const [integrationLabel, setIntegrationLabel] = useState('');
+  const [integrationKey, setIntegrationKey] = useState('');
 
   const call = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, init);
@@ -73,7 +77,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     setSelected(website.id);
     setBusy(true); setMessage('');
     try {
-      const [detail, domainData, enquiryData] = await Promise.all([
+      const [detail, domainData, enquiryData, integrationData] = await Promise.all([
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/content'),
         call('/api/portal/domains?website_id=' + encodeURIComponent(website.id)),
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/enquiries')
@@ -83,6 +87,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       setAssetUrl(next.hero_asset_id ? '/media/' + next.hero_asset_id : '');
       setDomains(domainData.domains || []);
       setEnquiries(enquiryData.enquiries || []);
+      setIntegrations(integrationData.credentials || []);
     } catch (e: any) { setMessage(e.message); }
     finally { setBusy(false); }
   };
@@ -156,6 +161,30 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     finally { setBusy(false); }
   };
 
+  const saveIntegration = async () => {
+    if (!current || !integrationLabel.trim() || !integrationKey.trim()) return;
+    setBusy(true); setMessage('');
+    try {
+      await call('/api/integrations/credentials',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({website_id:current.id,provider:integrationProvider,label:integrationLabel.trim(),api_key:integrationKey})});
+      setIntegrationKey(''); setIntegrationLabel('');
+      const data=await call('/api/integrations/credentials?website_id='+encodeURIComponent(current.id));
+      setIntegrations(data.credentials||[]);
+      setMessage('Credential encrypted and saved. Its value cannot be viewed again.');
+    } catch(e:any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+  const revokeIntegration = async (id:string) => {
+    if (!current || !window.confirm('Revoke this integration credential? Connected actions will no longer be able to use it.')) return;
+    setBusy(true); setMessage('');
+    try {
+      await call('/api/integrations/credentials/'+encodeURIComponent(id),{method:'DELETE'});
+      const data=await call('/api/integrations/credentials?website_id='+encodeURIComponent(current.id));
+      setIntegrations(data.credentials||[]);
+      setMessage('Credential revoked.');
+    } catch(e:any) { setMessage(e.message); }
+    finally { setBusy(false); }
+  };
+
   const addDomain = async (event: React.FormEvent) => {
     event.preventDefault();
     if (!current) return;
@@ -181,8 +210,18 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       {current?.status === 'active' && <a className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm" target="_blank" rel="noreferrer" href={'/site/' + encodeURIComponent(current.slug)}>View live website <ExternalLink size={15}/></a>}
     </div>
     {isAdmin && <div className="rounded-xl border bg-white dark:bg-slate-900 p-4"><label className="block text-xs font-semibold mb-2">Choose client website</label><select className="w-full rounded-lg border p-2.5 bg-transparent" value={current?.id || ''} onChange={e => { const w = websites.find(x => x.id === e.target.value); if (w) void loadCurrent(w); }}><option value="">Select website</option>{websites.map(w => <option key={w.id} value={w.id}>{w.name} · {w.slug}</option>)}</select></div>}
-    <div className="flex gap-2 border-b"><button onClick={() => setTab('content')} className={'px-4 py-3 text-sm '+(tab==='content'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Website editor</button><button onClick={() => setTab('source')} className={'px-4 py-3 text-sm '+(tab==='source'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Source code engine</button><button onClick={() => setTab('domains')} className={'px-4 py-3 text-sm '+(tab==='domains'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Domain</button><button onClick={() => setTab('enquiries')} className={'px-4 py-3 text-sm '+(tab==='enquiries'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Enquiries ({enquiries.length})</button></div>
+    <div className="flex gap-2 border-b"><button onClick={() => setTab('content')} className={'px-4 py-3 text-sm '+(tab==='content'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Website editor</button><button onClick={() => setTab('source')} className={'px-4 py-3 text-sm '+(tab==='source'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Source code engine</button><button onClick={() => setTab('domains')} className={'px-4 py-3 text-sm '+(tab==='domains'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Domain</button><button onClick={() => setTab('enquiries')} className={'px-4 py-3 text-sm '+(tab==='enquiries'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Enquiries ({enquiries.length})</button><button onClick={() => setTab('integrations')} className={'px-4 py-3 text-sm '+(tab==='integrations'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Integrations & API keys</button></div>
     {message && <div role="status" className="rounded-lg border p-3 text-sm flex items-center gap-2"><AlertCircle size={16}/>{message}</div>}
+    {tab==='integrations' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-5">
+      <div><h2 className="text-lg font-semibold">Client integrations</h2><p className="mt-1 text-sm text-slate-500">Credentials are encrypted server-side, scoped to this website, and never displayed again after saving. Do not enter agency-owned provider keys here.</p></div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm font-medium">Provider<select value={integrationProvider} onChange={e=>setIntegrationProvider(e.target.value)} className="mt-1 w-full rounded-lg border p-3 bg-transparent"><option value="google_business_profile">Google Business Profile</option><option value="google_maps">Google Maps</option><option value="google_analytics">Google Analytics</option><option value="meta">Meta</option><option value="stripe">Stripe</option><option value="other">Other provider</option></select></label>
+        <label className="text-sm font-medium">Credential label<input value={integrationLabel} onChange={e=>setIntegrationLabel(e.target.value)} maxLength={80} placeholder="e.g. Client Google API" className="mt-1 w-full rounded-lg border p-3 bg-transparent"/></label>
+        <label className="text-sm font-medium sm:col-span-2">API key / access token<input type="password" autoComplete="new-password" value={integrationKey} onChange={e=>setIntegrationKey(e.target.value)} maxLength={8192} placeholder="Paste the client-owned credential" className="mt-1 w-full rounded-lg border p-3 bg-transparent"/></label>
+      </div>
+      <button disabled={busy||!integrationLabel.trim()||!integrationKey.trim()} onClick={()=>void saveIntegration()} className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-40">Encrypt and save credential</button>
+      <div className="border-t pt-4"><h3 className="font-semibold">Saved credentials</h3>{integrations.length===0?<p className="mt-2 text-sm text-slate-500">No client credentials stored for this website.</p>:<div className="mt-3 divide-y">{integrations.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-medium text-sm">{item.label}</p><p className="text-xs text-slate-500">{item.provider.replaceAll('_',' ')} · {item.last_used_at?'Used '+new Date(item.last_used_at).toLocaleString():'Not used yet'}</p></div><button disabled={busy} onClick={()=>void revokeIntegration(item.id)} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">Revoke</button></div>)}</div>}</div>
+    </section>}
     {tab==='content' && <div className="grid lg:grid-cols-[1fr_320px] gap-5">
       <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4">
         <h2 className="font-semibold">Business information</h2>
