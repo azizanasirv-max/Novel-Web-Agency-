@@ -92,7 +92,9 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
         providerVerified=response.ok;
         if(!response.ok)return c.json({success:false,provider_verified:false,message:'Resend rejected this API key. Check the key and account permissions.'},200);
       }
-      await db.execute('UPDATE client_integration_credentials SET last_used_at = ? WHERE id = ?', [new Date().toISOString(),row.id]);
+      const testedAt=new Date().toISOString();
+      await db.execute('UPDATE client_integration_credentials SET last_used_at = ?, connection_status = ? WHERE id = ?', [testedAt,providerVerified?'connected':'not_connected',row.id]);
+      if(providerVerified)await db.execute('UPDATE website_integrations SET status = \'connected\',updated_at=? WHERE credential_id=?',[testedAt,row.id]);
       return c.json({success:true,provider_verified:providerVerified,message:providerVerified?'Credential decryption and provider API authentication both succeeded.':'Credential encryption and server-side decryption verified. This provider does not yet have a live connectivity adapter.'});
     } catch { return c.json({success:false,message:'Credential decryption failed. Check the vault encryption secret.'},503); }
   });
