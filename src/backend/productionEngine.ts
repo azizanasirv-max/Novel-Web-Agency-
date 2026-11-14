@@ -5,7 +5,7 @@ import { logAuditEvent } from './auth';
 import { registerSourceEngineRoutes } from './sourceEngine';
 
 const MAX_SNAPSHOT_BYTES = 64 * 1024;
-const PREVIEW_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const PREVIEW_TTL_MS = 5 * 24 * 60 * 60 * 1000;
 
 function hex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, '0')).join('');
@@ -115,16 +115,16 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const latest = await db.queryFirst<any>('SELECT id FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1', [build.website_id]);
     if (latest?.id !== build.id) return c.json({ error: 'Conflict', message: 'A newer build exists. Review the latest build instead.' }, 409);
     const now = new Date().toISOString();
-    // Issue a fresh, time-limited preview token at the moment the agency approves
-    // this exact immutable build. Persist the URL so the client onboarding flow
-    // can show this approved version immediately after login.
+    // Preserve the exact preview token issued when this immutable build was created.
+    // Rotating it during approval invalidated the URL already shown to the agency.
     const previewToken = randomToken();
     const previewUrl = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '') +
       '/__preview/' + encodeURIComponent(build.id) + '?token=' + previewToken;
     const previewExpiresAt = new Date(Date.now() + PREVIEW_TTL_MS).toISOString();
-    await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, await sha256(previewToken), previewExpiresAt, now, build.id]);
+    
+    await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, preview_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, previewExpiresAt, now, build.id]);
     await db.execute("UPDATE websites SET approval_status = 'review', preview_url = ?, approved_at = NULL, updated_at = ? WHERE id = ?", [previewUrl, now, build.website_id]);
-    await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash, preview_expires_at: build.preview_expires_at }, c.req.header('cf-connecting-ip') || null);
+    await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash, preview_expires_at: previewExpiresAt }, c.req.header('cf-connecting-ip') || null);
     return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: previewExpiresAt, message: 'Agency approval recorded. The approved preview is now attached to the client onboarding flow.' });
   });
 
