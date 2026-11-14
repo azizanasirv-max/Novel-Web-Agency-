@@ -5,6 +5,7 @@ import { logAuditEvent } from './auth';
 import crypto from 'node:crypto';
 
 const PROVIDERS = new Set(['google_business_profile','google_maps','google_analytics','meta','stripe','other']);
+const FEATURES = new Set(['booking','email','sms','payments','maps','analytics','chat','other']);
 const encoder = new TextEncoder();
 const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
@@ -77,7 +78,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       if (!website || website.client_id !== clientId) return c.json({error:'Not Found',message:'Website not found for this client.'},404);
     }
     const rows = await db.query<any>(
-      `SELECT id,client_id,website_id,provider,label,created_at,updated_at,last_used_at
+      `SELECT id,client_id,website_id,provider,label,credential_owner,connection_method,connection_status,created_at,updated_at,last_used_at
        FROM client_integration_credentials WHERE client_id = ? AND revoked_at IS NULL
        AND (? IS NULL OR website_id = ? OR website_id IS NULL) ORDER BY updated_at DESC`,
       [clientId, websiteId, websiteId]
@@ -91,6 +92,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const provider = typeof body.provider === 'string' ? body.provider : '';
     const label = typeof body.label === 'string' ? body.label.trim().slice(0,80) : '';
     const secret = typeof body.api_key === 'string' ? body.api_key.trim() : '';
+    const credentialOwner = body.credential_owner === 'agency' ? 'agency' : 'client';
+    const connectionMethod = ['api_key','oauth','delegated'].includes(body.connection_method) ? body.connection_method : 'api_key';
     if (!PROVIDERS.has(provider) || !label || !secret || secret.length > 8192) return c.json({error:'Validation Error',message:'Provide a supported provider, label, and credential under 8 KB.'},400);
     const db = getDb(c.env?.DB);
     const clientId = user.role === 'admin' ? String(body.client_id || '') : String(user.client_id || '');
@@ -112,8 +115,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       'INSERT INTO client_integration_credentials (id,client_id,website_id,provider,label,encrypted_value,iv,created_by,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
       [id,clientId,websiteId,provider,label,sealed.encrypted_value,sealed.iv,user.id,now,now]
     );
-    await logAuditEvent(db,user.id,clientId,'INTEGRATION_CREDENTIAL_CREATED','INTEGRATION_CREDENTIAL',id,{provider,label,website_id:websiteId},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,credential:{id,provider,label,website_id:websiteId,created_at:now},message:'Credential encrypted and stored. Its value cannot be viewed again.'},201);
+    await logAuditEvent(db,user.id,clientId,'INTEGRATION_CREDENTIAL_CREATED','INTEGRATION_CREDENTIAL',id,{provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,credential:{id,provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod,connection_status:'connected',created_at:now},message:'Credential encrypted and stored. Its value cannot be viewed again.'},201);
   });
 
   app.delete('/api/integrations/credentials/:id', requireAuth, async c => {
