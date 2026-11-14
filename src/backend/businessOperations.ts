@@ -3,6 +3,7 @@ import { getDb } from './db';
 import { requireAdmin, requireAuth, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 import { notifyWebsiteOwner, notifyWebsiteOwnerSms } from './notifications';
+import { executeConfiguredIntegrationAction } from './integrations';
 import crypto from 'node:crypto';
 
 const t=(v:any,n=500)=>typeof v==='string'?v.trim().slice(0,n):'';
@@ -37,7 +38,14 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
   await db.execute('INSERT INTO website_estimates(id,client_id,website_id,customer_id,customer_name,customer_email,customer_phone,service,description,location,preferred_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[estimateId,site.client_id,site.id,customer.id,name,email||null,phone,service||null,description,location||null,preferredDate||null,'new',stamp,stamp]);
   await notifyWebsiteOwner(db,c.env,site.client_id,site.id,'New estimate request',name+' requested an estimate for '+(service||'a service')+'. Phone: '+phone+'. Details: '+description);
   await notifyWebsiteOwnerSms(db,c.env,site.client_id,site.id,'New estimate request from '+name+'. Call '+phone+'.');
-  return c.json({success:true,message:'Your estimate request has been received.',estimate_id:estimateId},201);
+  const external=await db.queryFirst<any>(\"SELECT * FROM website_integrations WHERE website_id=? AND feature='estimates' AND mode='external' LIMIT 1\",[site.id]);
+  let externalSync:'not_configured'|'synced'|'failed'='not_configured';
+  if(external?.status==='connected'){
+   let settings:any={};try{settings=JSON.parse(external.settings_json||'{}')}catch{}
+   const result=await executeConfiguredIntegrationAction(db,c.env,site.id,'estimates',t(settings.action_name||'create_estimate',80),{customer:{name,email:email||null,phone},service:service||null,description,location:location||null,preferred_date:preferredDate||null,estimate_id:estimateId});
+   externalSync=result.ok?'synced':'failed';
+  }
+  return c.json({success:true,message:externalSync==='failed'?'Your request was saved in the business website. External provider synchronization needs attention.':'Your estimate request has been received.',estimate_id:estimateId,external_sync:externalSync},201);
  });
 
  // Common read APIs for admin and client portal.
