@@ -98,13 +98,14 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const createdAt = now.toISOString();
     const expiresAt = new Date(now.getTime() + PREVIEW_TTL_MS).toISOString();
     const snapshotJson = JSON.stringify(snapshot);
+    const base = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '');
+    const previewUrl = base + '/__preview/' + encodeURIComponent(id) + '?token=' + token;
     const tests = { engine: 'nexus-managed-runtime-v1', mode: 'worker-rendered-snapshot', checks: validation.checks, media: { approved_assets_included: approvedMedia.length, selected_hero_asset_id: snapshot.hero_asset_id || null }, note: 'These checks validate the current managed website content renderer. They do not compile arbitrary source code or test arbitrary third-party APIs.' };
     await db.execute("UPDATE website_builds SET status = 'superseded', updated_at = ? WHERE website_id = ? AND status IN ('ready','client_review','approved')", [createdAt, website.id]);
     await db.execute('INSERT INTO website_builds (id, website_id, client_id, build_number, source_hash, snapshot_json, status, preview_token_hash, preview_expires_at, test_results_json, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.id, website.client_id, buildNumber, sourceHash, snapshotJson, 'ready', tokenHash, expiresAt, JSON.stringify(tests), c.get('user').id, createdAt, createdAt]);
-    await db.execute("UPDATE websites SET approval_status = 'not_ready', approved_at = NULL, preview_url = NULL, updated_at = ? WHERE id = ?", [createdAt, website.id]);
+    await db.execute("UPDATE websites SET approval_status = 'not_ready', approved_at = NULL, preview_url = ?, updated_at = ? WHERE id = ?", [previewUrl, createdAt, website.id]);
     await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_BUILD_CREATED', 'WEBSITE_BUILD', id, { build_number: buildNumber, source_hash: sourceHash }, c.req.header('cf-connecting-ip') || null);
-    const base = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '');
-    return c.json({ success: true, build: { id, build_number: buildNumber, source_hash: sourceHash, status: 'ready', expires_at: expiresAt, tests }, preview_url: base + '/__preview/' + encodeURIComponent(id) + '?token=' + token, preview_token_delivery: 'This link is shown once. Copy it and share it securely; only its hash is stored.', next_step: 'Review this preview, then approve this exact build internally.' }, 201);
+    return c.json({ success: true, build: { id, build_number: buildNumber, source_hash: sourceHash, status: 'ready', expires_at: expiresAt, tests }, preview_url: previewUrl, preview_token_delivery: 'This link is shown once. Copy it and share it securely; only its hash is stored.', next_step: 'Review this preview, then approve this exact build internally.' }, 201);
   });
 
   app.post('/api/admin/websites/:id/builds/:buildId/internal-approve', requireAdmin, async c => {
@@ -115,15 +116,16 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const latest = await db.queryFirst<any>('SELECT id FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1', [build.website_id]);
     if (latest?.id !== build.id) return c.json({ error: 'Conflict', message: 'A newer build exists. Review the latest build instead.' }, 409);
     const now = new Date().toISOString();
-    // Preserve the exact preview token issued when this immutable build was created.
-    // Rotating it during approval invalidated the URL already shown to the agency.
-    const previewToken = randomToken();
-    const previewUrl = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '') +
-      '/__preview/' + encodeURIComponent(build.id) + '?token=' + previewToken;
-    const previewExpiresAt = new Date(Date.now() + PREVIEW_TTL_MS).toISOString();
-    
-    await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, preview_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, previewExpiresAt, now, build.id]);
-    await db.execute("UPDATE websites SET approval_status = 'review', preview_url = ?, approved_at = NULL, updated_at = ? WHERE id = ?", [previewUrl, now, build.website_id]);
+    // Keep the original build token and URL. Replacing either here made the
+    // preview URL returned by build creation fail immediately after approval.
+    const previewExpiresAt = build.preview_expires_at;
+    const website = await db.queryFirst<any>('SELECT preview_url FROM websites WHERE id = ?', [build.website_id]);
+    const previewUrl = website?.preview_url || '';
+    if (!previewUrl || new Date(previewExpiresAt).getTime() <= Date.now()) {
+      return c.json({ error: 'Preview Expired', message: 'Generate a fresh five-day preview link before approving this build.' }, 409);
+    }
+    await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, now, build.id]);
+    await db.execute("UPDATE websites SET approval_status = 'review', approved_at = NULL, updated_at = ? WHERE id = ?", [now, build.website_id]);
     await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash, preview_expires_at: previewExpiresAt }, c.req.header('cf-connecting-ip') || null);
     return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: previewExpiresAt, message: 'Agency approval recorded. The approved preview is now attached to the client onboarding flow.' });
   });
