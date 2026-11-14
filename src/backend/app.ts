@@ -1892,6 +1892,13 @@ app.post('/api/public/websites/:id/enquiries', async (c) => {
   return c.json({ success: true, message: 'Your enquiry has been sent.' }, 201);
 });
 
+app.get('/api/admin/websites/:id/enquiries', requireAdmin, async c => {
+  const db=getDb(c.env?.DB);
+  const website=await db.queryFirst<Website>('SELECT * FROM websites WHERE id=?',[c.req.param('id')]);
+  if(!website)return c.json({error:'Not Found',message:'Website not found.'},404);
+  return c.json({enquiries:await db.query('SELECT id,name,email,phone,service,message,status,created_at FROM website_enquiries WHERE website_id=? AND client_id=? ORDER BY created_at DESC LIMIT 200',[website.id,website.client_id])});
+});
+
 app.get('/api/portal/websites/:id/enquiries', requireAuth, async (c) => {
   const user = c.get('user'); const db = getDb(c.env?.DB);
   const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
