@@ -26,14 +26,14 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
  app.get('/api/public/websites/:id/availability',async c=>{
   const db=getDb(c.env?.DB),site=await db.queryFirst<any>("SELECT id FROM websites WHERE id=? AND status='active'",[c.req.param('id')]);
   if(!site)return c.json({error:'Not Found'},404);
-  const date=t(c.req.query('date'),10);if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date))return c.json({error:'Validation Error',message:'Provide date as YYYY-MM-DD.'},400);
+  const date=t(c.req.query('date'),10);if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return c.json({error:'Validation Error',message:'Provide date as YYYY-MM-DD.'},400);
   const day=new Date(date+'T00:00:00Z').getUTCDay();
   const staff=await db.query<any>(`SELECT s.id,s.name,s.role,a.start_time,a.end_time FROM website_staff s
    JOIN website_staff_availability a ON a.staff_id=s.id AND a.client_id=s.client_id AND a.website_id=s.website_id
    WHERE s.website_id=? AND s.is_active=1 AND a.weekday=? AND a.is_available=1 ORDER BY s.name,a.start_time`,[site.id,day]);
   const bookings=await db.query<any>("SELECT staff_id,requested_time FROM website_bookings WHERE website_id=? AND requested_date=? AND status IN ('new','confirmed') AND staff_id IS NOT NULL",[site.id,date]);
-  const busy=new Set(bookings.map((b:any)=>b.staff_id+'|'+b.requested_time));
-  return c.json({date,weekday:day,staff:staff.map((s:any)=>({...s,is_booked:busy.has(s.id+'|'+s.start_time)}))});
+  const booked=new Map<string,string[]>();for(const b of bookings){const list=booked.get(b.staff_id)||[];list.push(b.requested_time);booked.set(b.staff_id,list);}
+  return c.json({date,weekday:day,staff:staff.map((s:any)=>({...s,booked_times:booked.get(s.id)||[]}))});
  });
  // Public estimate request intake. Stored in NexusWeb first; external workflow is optional.
  app.post('/api/public/websites/:id/estimates',async c=>{
