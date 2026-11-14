@@ -81,7 +81,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/content'),
         call('/api/portal/domains?website_id=' + encodeURIComponent(website.id)),
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/enquiries'),
-        call('/api/integrations/credentials?website_id=' + encodeURIComponent(website.id))
+        call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id=' + encodeURIComponent(website.id))
       ]);
       const next = { ...emptyContent, ...(detail.content || {}) };
       setContent(next);
@@ -166,9 +166,9 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     if (!current || !integrationLabel.trim() || !integrationKey.trim()) return;
     setBusy(true); setMessage('');
     try {
-      await call('/api/integrations/credentials',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({website_id:current.id,provider:integrationProvider,label:integrationLabel.trim(),api_key:integrationKey})});
+      await call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({website_id:current.id,provider:integrationProvider,label:integrationLabel.trim(),api_key:integrationKey})});
       setIntegrationKey(''); setIntegrationLabel('');
-      const data=await call('/api/integrations/credentials?website_id='+encodeURIComponent(current.id));
+      const data=await call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id='+encodeURIComponent(current.id));
       setIntegrations(data.credentials||[]);
       setMessage('Credential encrypted and saved. Its value cannot be viewed again.');
     } catch(e:any) { setMessage(e.message); }
@@ -178,7 +178,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     if (!current || !window.confirm('Revoke this integration credential? Connected actions will no longer be able to use it.')) return;
     setBusy(true); setMessage('');
     try {
-      await call('/api/integrations/credentials/'+encodeURIComponent(id),{method:'DELETE'});
+      await call('/api/integrations/credentials/'+encodeURIComponent(id)+'?scope='+(isAdmin?'admin':'client'),{method:'DELETE'});
       const data=await call('/api/integrations/credentials?website_id='+encodeURIComponent(current.id));
       setIntegrations(data.credentials||[]);
       setMessage('Credential revoked.');
