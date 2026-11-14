@@ -441,8 +441,10 @@ app.post('/api/admin/clients/:id/manual-login-link', requireAdmin, async (c) => 
     [tokenId, user.email.toLowerCase(), tokenHash, 'magic_link', expiresAt, now.toISOString()]
   );
 
-  const configuredAppUrl = c.env?.APP_URL || getPublicOrigin(c);
-  const appUrl = configuredAppUrl.replace(/\/+$/, '');
+  // Invitation links must use the same public origin that served the admin
+  // request. APP_URL may be a stale Studio/development URL and can send clients
+  // to a host that is not connected to the production session cookie.
+  const appUrl = getPublicOrigin(c).replace(/\/+$/, '');
   const loginUrl = `${appUrl}/login#token=${rawToken}`;
 
   await logAuditEvent(
