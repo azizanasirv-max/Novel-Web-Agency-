@@ -1,45 +1,45 @@
 type ProviderResult={ok:boolean;provider:string;message:string;httpStatus?:number;data?:any};
-const jsonSecret=(secret:string):any=>{try{return JSON.parse(secret)}catch{return {apiKey:secret}}};
-const safeText=(v:any,max=200)=>typeof v==='string'?v.trim().slice(0,max):'';
-async function request(url:string,init:RequestInit):Promise<{response:Response;data:any}>{const response=await fetch(url,{...init,signal:AbortSignal.timeout(12000)});const data=await response.json().catch(()=>({}));return{response,data};}
-export async function verifyProviderConnection(feature:string,providerName:string,secret:string):Promise<ProviderResult>{
- const p=providerName.toLowerCase(),v=jsonSecret(secret);
+const text=(v:any,max=500)=>typeof v==='string'?v.trim().slice(0,max):'';
+const secretObject=(raw:string):Record<string,any>=>{try{const v=JSON.parse(raw);return v&&typeof v==='object'&&!Array.isArray(v)?v:{apiKey:raw}}catch{return{apiKey:raw}}};
+function safeEndpoint(raw:string):URL|null{
  try{
-  if(p.includes('stripe')){const key=safeText(v.access_token||v.apiKey||v.secretKey||secret,500);const x=await request('https://api.stripe.com/v1/account',{headers:{Authorization:'Bearer '+key}});return{ok:x.response.ok,provider:'stripe',httpStatus:x.response.status,message:x.response.ok?'Stripe account authentication succeeded.':safeText(x.data.error?.message)||'Stripe rejected the credential.'};}
-  if(p.includes('resend')){const key=safeText(v.apiKey||v.api_key||secret,500);const x=await request('https://api.resend.com/domains',{headers:{Authorization:'Bearer '+key}});return{ok:x.response.ok,provider:'resend',httpStatus:x.response.status,message:x.response.ok?'Resend API authentication succeeded.':safeText(x.data.message)||'Resend rejected the API key.'};}
-  if(p.includes('twilio')){const sid=safeText(v.accountSid||v.account_sid),token=safeText(v.authToken||v.auth_token||v.apiKey);if(!sid||!token)return{ok:false,provider:'twilio',message:'Twilio credentials must be JSON containing accountSid and authToken.'};const x=await request('https://api.twilio.com/2010-04-01/Accounts/'+encodeURIComponent(sid)+'.json',{headers:{Authorization:'Basic '+btoa(sid+':'+token)}});return{ok:x.response.ok,provider:'twilio',httpStatus:x.response.status,message:x.response.ok?'Twilio account authentication succeeded.':safeText(x.data.message)||'Twilio rejected the credentials.'};}
-  if(p.includes('cal.com')||p.includes('calcom')){const key=safeText(v.apiKey||v.api_key||secret,500);const x=await request('https://api.cal.com/v2/event-types?take=1',{headers:{Authorization:'Bearer '+key,'cal-api-version':'2024-08-13'}});return{ok:x.response.ok,provider:'cal.com',httpStatus:x.response.status,message:x.response.ok?'Cal.com API authentication succeeded.':safeText(x.data.message)||'Cal.com rejected the API key.'};}
-  return{ok:false,provider:p||'unknown',message:'No live verification adapter is available for this provider yet.'};
- }catch{return{ok:false,provider:p||'unknown',message:'Provider API request failed or timed out.'};}
+  const u=new URL(raw);
+  if(u.protocol!=='https:'||u.username||u.password||u.port&&u.port!=='443')return null;
+  const h=u.hostname.toLowerCase();
+  if(h==='localhost'||h.endsWith('.localhost')||h.endsWith('.local')||h==='metadata.google.internal'||h==='169.254.169.254'||/^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|0\.|::1$|fc|fd|fe80)/i.test(h))return null;
+  return u;
+ }catch{return null}
+}
+async function callApi(url:URL,init:RequestInit){const response=await fetch(url.toString(),{...init,redirect:'manual',signal:AbortSignal.timeout(12000)});const raw=await response.text();let data:any={};try{data=raw?JSON.parse(raw):{}}catch{data={message:raw.slice(0,500)}}return{response,data};}
+function configuredHeaders(secret:Record<string,any>,settings:any):Record<string,string>{
+ const headers:Record<string,string>={'Accept':'application/json'};
+ const token=text(secret.apiKey||secret.api_key||secret.token||secret.access_token,2000);
+ const auth=text(settings.auth_scheme||'Bearer',30);
+ if(token)headers[String(settings.auth_header||'Authorization')]=auth.toLowerCase()==='none'?token:auth+' '+token;
+ const extra=settings.headers&&typeof settings.headers==='object'&&!Array.isArray(settings.headers)?settings.headers:{};
+ for(const [k,v] of Object.entries(extra))if(/^[A-Za-z0-9-]{1,60}$/.test(k)&&typeof v==='string'&&!/authorization|cookie|host/i.test(k))headers[k]=v.slice(0,500);
+ return headers;
+}
+export async function verifyProviderConnection(feature:string,providerName:string,secret:string,settings:any={}):Promise<ProviderResult>{
+ const base=safeEndpoint(text(settings.base_url,1000)),path=text(settings.verify_path||settings.actions?.verify?.path,500);
+ if(!base)return{ok:false,provider:providerName,message:'Configure a valid HTTPS API base_url in provider settings.'};
+ if(!path.startsWith('/')||path.startsWith('//'))return{ok:false,provider:providerName,message:'Configure verify_path as an absolute API path beginning with one slash.'};
+ base.pathname=base.pathname.replace(/\/$/,'')+path;
+ const method=text(settings.verify_method||'GET',10).toUpperCase();
+ if(!['GET','POST'].includes(method))return{ok:false,provider:providerName,message:'Connection verification supports GET or POST.'};
+ try{const x=await callApi(base,{method,headers:configuredHeaders(secretObject(secret),settings)});return{ok:x.response.ok,provider:providerName,httpStatus:x.response.status,message:x.response.ok?'Provider API connection verified.':'Provider API rejected the connection test.'};}
+ catch{return{ok:false,provider:providerName,message:'Provider API request failed or timed out.'};}
 }
 export async function executeProviderAction(input:{feature:string;provider:string;secret:string;action:string;payload:any;settings?:any}):Promise<ProviderResult>{
- const {feature,provider,secret,action,payload,settings={}}=input,p=provider.toLowerCase(),v=jsonSecret(secret);
- try{
-  if(feature==='payments'&&p.includes('stripe')&&action==='create_checkout'){
-   const key=safeText(v.access_token||v.apiKey||v.secretKey||secret,500),amount=Number(payload.amount),currency=safeText(payload.currency||'usd',3).toLowerCase(),name=safeText(payload.name||'Website order'),success=safeText(payload.success_url,1000),cancel=safeText(payload.cancel_url,1000);
-   if(!Number.isInteger(amount)||amount<50||amount>100000000||!/^[a-z]{3}$/.test(currency)||!/^https:\/\//.test(success)||!/^https:\/\//.test(cancel))return{ok:false,provider:'stripe',message:'Provide a valid amount in minor currency units, currency, and HTTPS success/cancel URLs.'};
-   const form=new URLSearchParams({'mode':'payment','success_url':success,'cancel_url':cancel,'line_items[0][price_data][currency]':currency,'line_items[0][price_data][unit_amount]':String(amount),'line_items[0][price_data][product_data][name]':name,'line_items[0][quantity]':'1'});
-   const x=await request('https://api.stripe.com/v1/checkout/sessions',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/x-www-form-urlencoded'},body:form.toString()});
-   return{ok:x.response.ok,provider:'stripe',httpStatus:x.response.status,message:x.response.ok?'Stripe Checkout session created.':safeText(x.data.error?.message)||'Stripe could not create checkout.',data:x.response.ok?{checkout_url:x.data.url,session_id:x.data.id}:undefined};
-  }
-  if(feature==='sms'&&p.includes('twilio')&&action==='send_sms'){
-   const sid=safeText(v.accountSid||v.account_sid),token=safeText(v.authToken||v.auth_token||v.apiKey),from=safeText(v.from||v.fromNumber||settings.from),to=safeText(payload.to,30),body=safeText(payload.message,1500);
-   if(!sid||!token||!from||!/^\+[1-9]\d{7,14}$/.test(to)||!body)return{ok:false,provider:'twilio',message:'Twilio requires accountSid, authToken, a verified From number, an E.164 destination and message.'};
-   const form=new URLSearchParams({From:from,To:to,Body:body});const x=await request('https://api.twilio.com/2010-04-01/Accounts/'+encodeURIComponent(sid)+'/Messages.json',{method:'POST',headers:{Authorization:'Basic '+btoa(sid+':'+token),'Content-Type':'application/x-www-form-urlencoded'},body:form.toString()});
-   return{ok:x.response.ok,provider:'twilio',httpStatus:x.response.status,message:x.response.ok?'SMS accepted by Twilio.':safeText(x.data.message)||'Twilio could not send the SMS.',data:x.response.ok?{message_sid:x.data.sid,status:x.data.status}:undefined};
-  }
-  if(feature==='booking'&&(p.includes('cal.com')||p.includes('calcom'))&&action==='create_booking'){
-   const key=safeText(v.apiKey||v.api_key||secret,500),eventTypeId=Number(payload.event_type_id||settings.event_type_id),start=safeText(payload.start,40),name=safeText(payload.name,100),email=safeText(payload.email,180),timeZone=safeText(payload.time_zone||'UTC',80);
-   if(!Number.isInteger(eventTypeId)||!start||!name||!/^\S+@\S+\.\S+$/.test(email))return{ok:false,provider:'cal.com',message:'Cal.com booking requires event_type_id, start, attendee name and valid email.'};
-   const x=await request('https://api.cal.com/v2/bookings',{method:'POST',headers:{Authorization:'Bearer '+key,'cal-api-version':'2024-08-13','Content-Type':'application/json'},body:JSON.stringify({eventTypeId,start,attendee:{name,email,timeZone,language:'en'}})});
-   return{ok:x.response.ok,provider:'cal.com',httpStatus:x.response.status,message:x.response.ok?'Booking created with Cal.com.':safeText(x.data.message)||'Cal.com could not create the booking.',data:x.response.ok?{booking_id:x.data.data?.id||x.data.id,status:x.data.status}:undefined};
-  }
-  if(feature==='email'&&p.includes('resend')&&action==='send_email'){
-   const key=safeText(v.apiKey||v.api_key||secret,500),from=safeText(v.from||settings.from||payload.from),to=safeText(payload.to,180),subject=safeText(payload.subject,180),text=safeText(payload.text,5000);
-   if(!from||!/^\S+@\S+\.\S+$/.test(to)||!subject||!text)return{ok:false,provider:'resend',message:'Resend requires a verified from address, recipient, subject and message.'};
-   const x=await request('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from,to:[to],subject,text})});
-   return{ok:x.response.ok,provider:'resend',httpStatus:x.response.status,message:x.response.ok?'Email accepted by Resend.':safeText(x.data.message)||'Resend could not send the email.',data:x.response.ok?{email_id:x.data.id}:undefined};
-  }
-  return{ok:false,provider,message:'This action is not supported by the selected provider.'};
- }catch{return{ok:false,provider,message:'Provider API request failed or timed out.'};}
+ const {feature,provider,secret,action,payload,settings={}}=input;
+ const actionConfig=settings.actions?.[action];
+ if(!actionConfig||typeof actionConfig!=='object')return{ok:false,provider,message:'This action is not configured for the selected provider.'};
+ const method=text(actionConfig.method||'POST',10).toUpperCase(),path=text(actionConfig.path,500);
+ if(!['GET','POST','PUT','PATCH','DELETE'].includes(method)||!path.startsWith('/')||path.startsWith('//'))return{ok:false,provider,message:'Provider action requires a valid HTTP method and absolute API path.'};
+ const base=safeEndpoint(text(settings.base_url,1000));if(!base)return{ok:false,provider,message:'Provider base_url must be a valid public HTTPS endpoint.'};
+ base.pathname=base.pathname.replace(/\/$/,'')+path;
+ if(method==='GET'&&payload&&typeof payload==='object')for(const [k,v] of Object.entries(payload))if(/^[A-Za-z0-9_.-]{1,80}$/.test(k)&&['string','number','boolean'].includes(typeof v))base.searchParams.set(k,String(v));
+ const headers=configuredHeaders(secretObject(secret),settings);headers['Content-Type']='application/json';
+ try{const x=await callApi(base,{method,headers,body:method==='GET'||method==='DELETE'?undefined:JSON.stringify(payload??{})});return{ok:x.response.ok,provider,httpStatus:x.response.status,message:x.response.ok?'Provider action completed.':'Provider returned an unsuccessful response.',data:x.response.ok?x.data:undefined};}
+ catch{return{ok:false,provider,message:'Provider API request failed or timed out.'};}
 }
