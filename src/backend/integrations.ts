@@ -153,11 +153,11 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       if(!credential||credential.client_id!==clientId||credential.revoked_at||(credential.website_id&&credential.website_id!==websiteId))return c.json({error:'Invalid Credential',message:'The selected credential is not available to this client and website.'},400);
     }
     const existing=await db.queryFirst<any>('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[websiteId,feature]);
-    const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString();
-    if(existing)await db.execute('UPDATE website_integrations SET provider=?,credential_owner=?,mode=?,status=?,credential_id=?,updated_at=? WHERE id=?',[provider,owner,mode,'connected',credentialId,now,id]);
-    else await db.execute('INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[id,clientId,websiteId,feature,provider,owner,mode,'connected',credentialId,now,now]);
+    const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString(),integrationStatus=mode==='native'?'connected':'not_connected';
+    if(existing)await db.execute('UPDATE website_integrations SET provider=?,credential_owner=?,mode=?,status=?,credential_id=?,updated_at=? WHERE id=?',[provider,owner,mode,integrationStatus,credentialId,now,id]);
+    else await db.execute('INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[id,clientId,websiteId,feature,provider,owner,mode,integrationStatus,credentialId,now,now]);
     await logAuditEvent(db,user.id,clientId,'WEBSITE_INTEGRATION_CONFIGURED','WEBSITE_INTEGRATION',id,{feature,provider,mode,credential_owner:owner},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,integration:{id,feature,provider,credential_owner:owner,mode,status:'connected',credential_id:credentialId}});
+    return c.json({success:true,integration:{id,feature,provider,credential_owner:owner,mode,status:integrationStatus,credential_id:credentialId}});
   });
 
   app.put('/api/integrations/agent-permission', requireAuth, async c => {
