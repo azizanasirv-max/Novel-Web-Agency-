@@ -39,7 +39,7 @@ async function decryptSecret(record: any, env: any): Promise<string> {
 
 /** Internal server-side resolver. Never expose its return value to browser responses or logs. */
 export async function getClientIntegrationSecret(db: any, env: any, clientId: string, provider: string, websiteId?: string): Promise<string | null> {
-  const row = await db.queryFirst<any>(
+  const row = await db.queryFirst(
     `SELECT * FROM client_integration_credentials
      WHERE client_id = ? AND provider = ? AND revoked_at IS NULL
        AND (website_id = ? OR website_id IS NULL)
