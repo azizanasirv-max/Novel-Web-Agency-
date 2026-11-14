@@ -51,7 +51,7 @@ export async function sessionMiddleware(c: Context<Env>, next: Next) {
     path.startsWith('/api/admin/') || path === '/api/admin' ? 'admin' :
     path.startsWith('/api/portal/') || path === '/api/portal' ? 'client' :
     path.startsWith('/api/integrations/') ? (requestedScope === 'admin' ? 'admin' : 'client') :
-    path.startsWith('/api/media/') ? 'admin' :
+    path.startsWith('/api/media/') ? (requestedScope === 'admin' ? 'admin' : 'client') :
     path === '/api/auth/session' || path === '/api/auth/logout' ? (requestedScope === 'client' ? 'client' : requestedScope === 'admin' ? 'admin' : null) :
     null;
 
