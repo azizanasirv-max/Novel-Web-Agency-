@@ -78,7 +78,12 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     if (!validation.snapshot) return c.json({ error: 'Build Validation Failed', message: validation.error, checks: validation.checks }, 422);
     // Only agency-approved assets enter an immutable production snapshot.
     const approvedMedia=await db.query<any>('SELECT id,file_name,content_type,byte_size,imagekit_url AS url,created_at FROM website_assets WHERE client_id=? AND website_id=? AND approval_status=? ORDER BY created_at DESC LIMIT 40',[website.client_id,website.id,'approved']);
+    const catalogServices=await db.query<any>('SELECT name,description,price_label AS price,duration_minutes,category FROM website_service_catalog WHERE client_id=? AND website_id=? AND is_active=1 ORDER BY sort_order,name',[website.client_id,website.id]);
+    const staffDirectory=await db.query<any>('SELECT id,name,role FROM website_staff WHERE client_id=? AND website_id=? AND is_active=1 ORDER BY name',[website.client_id,website.id]);
+    const staffAvailability=await db.query<any>('SELECT staff_id,weekday,start_time,end_time FROM website_staff_availability WHERE client_id=? AND website_id=? AND is_available=1 ORDER BY weekday,start_time',[website.client_id,website.id]);
     const snapshot=validation.snapshot;
+    if(catalogServices.length)snapshot.services=catalogServices;
+    snapshot.business_operations={booking:{endpoint:'/api/public/websites/'+website.id+'/bookings',mode:'native-unless-external-provider-configured'},enquiries:{endpoint:'/api/public/websites/'+website.id+'/enquiries',mode:'native'},estimates:{endpoint:'/api/public/websites/'+website.id+'/estimates',mode:'native-unless-external-provider-configured'},service_catalog:catalogServices,staff:staffDirectory,staff_availability:staffAvailability};
     snapshot.media_library=approvedMedia;
     const selectedHero=approvedMedia.find((asset:any)=>/hero|banner|cover|header/i.test(asset.file_name))||approvedMedia[0];
     if(!snapshot.hero_asset_id||!approvedMedia.some((asset:any)=>asset.id===snapshot.hero_asset_id))snapshot.hero_asset_id=selectedHero?.id||null;
