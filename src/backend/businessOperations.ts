@@ -10,7 +10,7 @@ const t=(v:any,n=500)=>typeof v==='string'?v.trim().slice(0,n):'';
 const id=(prefix:string)=>prefix+'-'+crypto.randomUUID();
 const now=()=>new Date().toISOString();
 async function ownedSite(db:any,websiteId:string,user:any,adminOnly=false){
- const site=await db.queryFirst<any>('SELECT id,client_id,status FROM websites WHERE id=?',[websiteId]);
+ const site=await db.queryFirst('SELECT id,client_id,status FROM websites WHERE id=?',[websiteId]);
  if(!site)return{site:null,response:{error:'Not Found',message:'Website not found.'},status:404};
  if(adminOnly&&user.role!=='admin')return{site:null,response:{error:'Forbidden'},status:403};
  if(user.role!=='admin'&&site.client_id!==user.client_id)return{site:null,response:{error:'Forbidden'},status:403};
@@ -70,7 +70,7 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
   const admin=prefix.startsWith('/api/admin');
   const guard=admin?requireAdmin:requireAuth;
   app.get(prefix+'/operations',guard,async c=>{
-   const db=getDb(c.env?.DB),user=c.get('user'),owned=await ownedSite(db,c.req.param('id'),user,admin);
+   const db=getDb(c.env?.DB),user=c.get('user'),owned=await ownedSite(db,c.req.param('id')||'',user,admin);
    if(!owned.site)return c.json(owned.response,owned.status as any);
    const site=owned.site;
    const [customers,services,estimates,staff,availability]=await Promise.all([
@@ -86,7 +86,7 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
  // Service catalogue create/update/delete. Client portal and admin have tenant-bound access.
  for(const [prefix,guard,admin] of [['/api/admin/websites/:id/services',requireAdmin,true],['/api/portal/websites/:id/services',requireAuth,false]] as const){
   app.post(prefix,guard,async c=>{
-   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id'),c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
+   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id')||'',c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
    const b=await c.req.json().catch(()=>({})),name=t(b.name,120);if(!name)return c.json({error:'Validation Error',message:'Service name is required.'},400);
    const stamp=now(),serviceId=id('svc');
    await db.execute('INSERT INTO website_service_catalog(id,client_id,website_id,name,description,category,duration_minutes,price_label,is_active,sort_order,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[serviceId,owned.site.client_id,owned.site.id,name,t(b.description,1000)||null,t(b.category,100)||null,Number.isInteger(b.duration_minutes)&&b.duration_minutes>0&&b.duration_minutes<=1440?b.duration_minutes:null,t(b.price_label,100)||null,b.is_active===false?0:1,Number.isInteger(b.sort_order)?b.sort_order:0,stamp,stamp]);
@@ -94,14 +94,14 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
    return c.json({success:true,service:await db.queryFirst('SELECT * FROM website_service_catalog WHERE id=?',[serviceId])},201);
   });
   app.patch(prefix+'/:serviceId',guard,async c=>{
-   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id'),c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
+   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id')||'',c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
    const old=await db.queryFirst<any>('SELECT * FROM website_service_catalog WHERE id=? AND client_id=? AND website_id=?',[c.req.param('serviceId'),owned.site.client_id,owned.site.id]);if(!old)return c.json({error:'Not Found'},404);
    const b=await c.req.json().catch(()=>({})),stamp=now();
    await db.execute('UPDATE website_service_catalog SET name=?,description=?,category=?,duration_minutes=?,price_label=?,is_active=?,sort_order=?,updated_at=? WHERE id=?',[b.name===undefined?old.name:t(b.name,120),b.description===undefined?old.description:t(b.description,1000),b.category===undefined?old.category:t(b.category,100),b.duration_minutes===undefined?old.duration_minutes:(Number.isInteger(b.duration_minutes)&&b.duration_minutes>0&&b.duration_minutes<=1440?b.duration_minutes:null),b.price_label===undefined?old.price_label:t(b.price_label,100),b.is_active===undefined?old.is_active:(b.is_active?1:0),Number.isInteger(b.sort_order)?b.sort_order:old.sort_order,stamp,old.id]);
    return c.json({success:true,service:await db.queryFirst('SELECT * FROM website_service_catalog WHERE id=?',[old.id])});
   });
   app.delete(prefix+'/:serviceId',guard,async c=>{
-   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id'),c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
+   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id')||'',c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
    const result=await db.execute('DELETE FROM website_service_catalog WHERE id=? AND client_id=? AND website_id=?',[c.req.param('serviceId'),owned.site.client_id,owned.site.id]);
    return c.json({success:true});
   });
@@ -109,7 +109,7 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
  // Estimate status and internal notes management.
  for(const [prefix,guard,admin] of [['/api/admin/websites/:id/estimates/:estimateId',requireAdmin,true],['/api/portal/websites/:id/estimates/:estimateId',requireAuth,false]] as const){
   app.patch(prefix,guard,async c=>{
-   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id'),c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
+   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id')||'',c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
    const old=await db.queryFirst<any>('SELECT * FROM website_estimates WHERE id=? AND client_id=? AND website_id=?',[c.req.param('estimateId'),owned.site.client_id,owned.site.id]);if(!old)return c.json({error:'Not Found'},404);
    const b=await c.req.json().catch(()=>({})),allowed=['new','reviewing','quoted','accepted','declined','completed','closed'];
    const status=b.status===undefined?old.status:String(b.status);if(!allowed.includes(status))return c.json({error:'Validation Error',message:'Invalid estimate status.'},400);
@@ -120,26 +120,26 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
  // Staff records and weekly availability.
  for(const [prefix,guard,admin] of [['/api/admin/websites/:id/staff',requireAdmin,true],['/api/portal/websites/:id/staff',requireAuth,false]] as const){
   app.post(prefix,guard,async c=>{
-   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id'),c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
+   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id')||'',c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
    const b=await c.req.json().catch(()=>({})),name=t(b.name,100);if(!name)return c.json({error:'Validation Error',message:'Staff member name is required.'},400);
    const stamp=now(),staffId=id('staff');await db.execute('INSERT INTO website_staff(id,client_id,website_id,name,role,email,phone,is_active,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)',[staffId,owned.site.client_id,owned.site.id,name,t(b.role,100)||null,t(b.email,180)||null,t(b.phone,50)||null,1,stamp,stamp]);
    return c.json({success:true,staff:await db.queryFirst('SELECT * FROM website_staff WHERE id=?',[staffId])},201);
   });
   app.patch(prefix+'/:staffId',guard,async c=>{
-   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id'),c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
+   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id')||'',c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
    const old=await db.queryFirst<any>('SELECT * FROM website_staff WHERE id=? AND client_id=? AND website_id=?',[c.req.param('staffId'),owned.site.client_id,owned.site.id]);if(!old)return c.json({error:'Not Found'},404);
    const b=await c.req.json().catch(()=>({}));await db.execute('UPDATE website_staff SET name=?,role=?,email=?,phone=?,is_active=?,updated_at=? WHERE id=?',[b.name===undefined?old.name:t(b.name,100),b.role===undefined?old.role:t(b.role,100),b.email===undefined?old.email:t(b.email,180),b.phone===undefined?old.phone:t(b.phone,50),b.is_active===undefined?old.is_active:(b.is_active?1:0),now(),old.id]);
    return c.json({success:true,staff:await db.queryFirst('SELECT * FROM website_staff WHERE id=?',[old.id])});
   });
   app.post(prefix+'/:staffId/availability',guard,async c=>{
-   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id'),c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
+   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id')||'',c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
    const staff=await db.queryFirst<any>('SELECT id FROM website_staff WHERE id=? AND client_id=? AND website_id=?',[c.req.param('staffId'),owned.site.client_id,owned.site.id]);if(!staff)return c.json({error:'Not Found'},404);
    const b=await c.req.json().catch(()=>({}));if(!Number.isInteger(b.weekday)||b.weekday<0||b.weekday>6||!/^([01]\d|2[0-3]):[0-5]\d$/.test(t(b.start_time,5))||!/^([01]\d|2[0-3]):[0-5]\d$/.test(t(b.end_time,5))||b.start_time>=b.end_time)return c.json({error:'Validation Error',message:'Provide weekday 0-6 and a valid start/end time.'},400);
    const aid=id('avail');await db.execute('INSERT INTO website_staff_availability(id,client_id,website_id,staff_id,weekday,start_time,end_time,is_available) VALUES(?,?,?,?,?,?,?,?)',[aid,owned.site.client_id,owned.site.id,staff.id,b.weekday,b.start_time,b.end_time,b.is_available===false?0:1]);
    return c.json({success:true,availability:await db.queryFirst('SELECT * FROM website_staff_availability WHERE id=?',[aid])},201);
   });
   app.delete(prefix+'/:staffId/availability/:availabilityId',guard,async c=>{
-   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id'),c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
+   const db=getDb(c.env?.DB),owned=await ownedSite(db,c.req.param('id')||'',c.get('user'),admin);if(!owned.site)return c.json(owned.response,owned.status as any);
    await db.execute('DELETE FROM website_staff_availability WHERE id=? AND staff_id=? AND client_id=? AND website_id=?',[c.req.param('availabilityId'),c.req.param('staffId'),owned.site.client_id,owned.site.id]);return c.json({success:true});
   });
  }
