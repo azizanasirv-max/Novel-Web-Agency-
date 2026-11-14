@@ -35,7 +35,7 @@ export async function executeProviderAction(input:{feature:string;provider:strin
    return{ok:x.response.ok,provider:'cal.com',httpStatus:x.response.status,message:x.response.ok?'Booking created with Cal.com.':safeText(x.data.message)||'Cal.com could not create the booking.',data:x.response.ok?{booking_id:x.data.data?.id||x.data.id,status:x.data.status}:undefined};
   }
   if(feature==='email'&&p.includes('resend')&&action==='send_email'){
-   const key=safeText(v.apiKey||v.api_key||secret,500),from=safeText(v.from||settings.from),to=safeText(payload.to,180),subject=safeText(payload.subject,180),text=safeText(payload.text,5000);
+   const key=safeText(v.apiKey||v.api_key||secret,500),from=safeText(v.from||settings.from||payload.from),to=safeText(payload.to,180),subject=safeText(payload.subject,180),text=safeText(payload.text,5000);
    if(!from||!/^\S+@\S+\.\S+$/.test(to)||!subject||!text)return{ok:false,provider:'resend',message:'Resend requires a verified from address, recipient, subject and message.'};
    const x=await request('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json'},body:JSON.stringify({from,to:[to],subject,text})});
    return{ok:x.response.ok,provider:'resend',httpStatus:x.response.status,message:x.response.ok?'Email accepted by Resend.':safeText(x.data.message)||'Resend could not send the email.',data:x.response.ok?{email_id:x.data.id}:undefined};
