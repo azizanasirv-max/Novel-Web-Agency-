@@ -33,7 +33,7 @@ export function registerMediaRoutes(app: Hono<Env>) {
     }
     const assets = await db.query<any>(
       `SELECT a.id,a.client_id,a.website_id,a.file_name,a.content_type,a.byte_size,a.created_at,
-              a.imagekit_url AS url,a.imagekit_file_path AS file_path,w.name AS website_name
+              a.imagekit_url AS url,a.imagekit_file_path AS file_path,a.approval_status,a.approved_at,w.name AS website_name
        FROM website_assets a JOIN websites w ON w.id=a.website_id
        WHERE a.client_id=? AND (? IS NULL OR a.website_id=?)
        ORDER BY a.created_at DESC LIMIT 250`,
@@ -72,11 +72,22 @@ export function registerMediaRoutes(app: Hono<Env>) {
     const id = 'asset-' + crypto.randomUUID();
     const now = new Date().toISOString();
     await db.execute(
-      'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?)',
-      [id,website.id,website.client_id,safeName,file.type,file.size,now,payload.fileId,payload.url,payload.filePath||null]
+      'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?)',
+      [id,website.id,website.client_id,safeName,file.type,file.size,now,payload.fileId,payload.url,payload.filePath||null,user.role==='admin'?'approved':'pending',user.role==='admin'?user.id:null,user.role==='admin'?now:null]
     );
     await logAuditEvent(db,user.id,website.client_id,'WEBSITE_ASSET_UPLOADED','WEBSITE_ASSET',id,{provider:'imagekit',content_type:file.type,byte_size:file.size},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,asset:{id,file_name:safeName,content_type:file.type,byte_size:file.size,url:payload.url,website_id:website.id,provider:'imagekit'}},201);
+  });
+
+  app.patch('/api/media/assets/:id/approval',requireAdmin,async c=>{
+    const db=getDb(c.env?.DB),asset=await db.queryFirst('SELECT id,client_id,website_id FROM website_assets WHERE id=?',[c.req.param('id')]);
+    if(!asset)return c.json({error:'Not Found',message:'Media asset not found.'},404);
+    const body=await c.req.json().catch(()=>({})),status=String(body.status||'');
+    if(!['approved','rejected','pending'].includes(status))return c.json({error:'Validation Error',message:'Choose approved, rejected or pending.'},400);
+    const now=new Date().toISOString(),approvedBy=status==='approved'?c.get('user').id:null,approvedAt=status==='approved'?now:null;
+    await db.execute('UPDATE website_assets SET approval_status=?,approved_by=?,approved_at=? WHERE id=?',[status,approvedBy,approvedAt,asset.id]);
+    await logAuditEvent(db,c.get('user').id,asset.client_id,'WEBSITE_ASSET_REVIEWED','WEBSITE_ASSET',asset.id,{website_id:asset.website_id,approval_status:status},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,approval_status:status});
   });
 
   app.delete('/api/media/assets/:id', requireAuth, async c => {
