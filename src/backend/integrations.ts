@@ -3,6 +3,7 @@ import { getDb } from './db';
 import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 import crypto from 'node:crypto';
+import { verifyProviderConnection, executeProviderAction } from './providerAdapters';
 
 const PROVIDERS = new Set(['google_business_profile','google_maps','google_analytics','meta','stripe','other']);
 const FEATURES = new Set(['booking','email','sms','payments','maps','analytics','chat','other']);
@@ -49,6 +50,24 @@ async function decryptSecret(record: any, env: any): Promise<string> {
   }
 }
 
+
+function randomHex(bytes=32){return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),v=>v.toString(16).padStart(2,'0')).join('');}
+async function recordUsage(db:any,input:any){await db.execute('INSERT INTO integration_usage_events(id,client_id,website_id,integration_id,credential_id,provider,feature,action,status,http_status,latency_ms,units,error_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',['usage-'+crypto.randomUUID(),input.client_id,input.website_id,input.integration_id||null,input.credential_id||null,input.provider,input.feature,input.action,input.status,input.http_status??null,input.latency_ms??null,input.units??1,input.error_code||null,new Date().toISOString()]);}
+async function integrationCredential(db:any,env:any,integration:any){if(!integration?.credential_id)return null;const row=await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND (website_id=? OR website_id IS NULL)',[integration.credential_id,integration.client_id,integration.website_id]);if(!row)return null;return{row,secret:await decryptSecret(row,env)};}
+export async function executeAuthorizedIntegrationAction(db:any,env:any,websiteId:string,feature:string,action:string,payload:any,userId?:string){
+ const integration=await db.queryFirst('SELECT * FROM website_integrations WHERE website_id=? AND feature=? AND mode=\'external\' AND status=\'connected\'',[websiteId,feature]);
+ if(!integration)return{ok:false,status:409,message:'No connected external integration is configured.'};
+ const permission=await db.queryFirst('SELECT can_execute_actions FROM integration_agent_permissions WHERE integration_id=? AND website_id=? AND client_id=?',[integration.id,websiteId,integration.client_id]);
+ if(!permission?.can_execute_actions)return{ok:false,status:403,message:'Agent action permission has not been granted for this integration.'};
+ const resolved=await integrationCredential(db,env,integration);
+ if(!resolved)return{ok:false,status:409,message:'The integration credential is missing or revoked.'};
+ const started=Date.now();
+ const result=await executeProviderAction({feature,provider:integration.provider,secret:resolved.secret,action,payload,settings:JSON.parse(integration.settings_json||'{}')});
+ await recordUsage(db,{client_id:integration.client_id,website_id:websiteId,integration_id:integration.id,credential_id:resolved.row.id,provider:result.provider||integration.provider,feature,action,status:result.ok?'success':'error',http_status:result.httpStatus,latency_ms:Date.now()-started,error_code:result.ok?null:'provider_action_failed'});
+ await db.execute('UPDATE client_integration_credentials SET last_used_at=? WHERE id=?',[new Date().toISOString(),resolved.row.id]);
+ return{...result,status:result.ok?200:502};
+}
+
 /** Internal server-side resolver. Never expose its return value to browser responses or logs. */
 export async function getClientIntegrationSecret(db: any, env: any, clientId: string, provider: string, websiteId?: string): Promise<string | null> {
   const row = await db.queryFirst(
@@ -87,29 +106,66 @@ export async function getAgentAuthorizedIntegrationSecret(db:any,env:any,website
 
 export function registerIntegrationRoutes(app: Hono<Env>) {
   app.post('/api/integrations/credentials/:id/test', requireAdmin, async c => {
-    const db = getDb(c.env?.DB);
-    const row = await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id = ? AND revoked_at IS NULL', [c.req.param('id')]);
-    if (!row) return c.json({error:'Not Found',message:'Credential not found.'},404);
-    try {
-      const value = await decryptSecret(row,c.env);
-      if (!value) return c.json({success:false,message:'Credential could not be decrypted.'},503);
-      let providerVerified=false;
-      if(row.provider==='stripe'){
-        const response=await fetch('https://api.stripe.com/v1/account',{headers:{Authorization:'Bearer '+value}});
-        providerVerified=response.ok;
-        if(!response.ok)return c.json({success:false,provider_verified:false,message:'Stripe rejected this API key. Check that it is active and belongs to the intended account.'},200);
-      } else if(row.provider==='other' && String(row.label||'').toLowerCase().includes('resend')){
-        const response=await fetch('https://api.resend.com/domains',{headers:{Authorization:'Bearer '+value}});
-        providerVerified=response.ok;
-        if(!response.ok)return c.json({success:false,provider_verified:false,message:'Resend rejected this API key. Check the key and account permissions.'},200);
-      }
-      const testedAt=new Date().toISOString();
-      await db.execute('UPDATE client_integration_credentials SET last_used_at = ?, connection_status = ? WHERE id = ?', [testedAt,providerVerified?'connected':'stored',row.id]);
-      if(providerVerified)await db.execute('UPDATE website_integrations SET status = \'connected\',updated_at=? WHERE credential_id=?',[testedAt,row.id]);
-      return c.json({success:true,provider_verified:providerVerified,message:providerVerified?'Credential decryption and provider API authentication both succeeded.':'Credential encryption and server-side decryption verified. This provider does not yet have a live connectivity adapter.'});
-    } catch { return c.json({success:false,message:'Credential decryption failed. Check the vault encryption secret.'},503); }
+    const db=getDb(c.env?.DB),row=await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id=? AND revoked_at IS NULL',[c.req.param('id')]);
+    if(!row)return c.json({error:'Not Found',message:'Credential not found.'},404);
+    const integration=await db.queryFirst('SELECT * FROM website_integrations WHERE credential_id=? AND client_id=? ORDER BY updated_at DESC LIMIT 1',[row.id,row.client_id]);
+    if(!integration)return c.json({success:false,provider_verified:false,message:'Credential is stored but is not assigned to a website feature.'},409);
+    const started=Date.now();
+    try{
+      const secret=await decryptSecret(row,c.env),result=await verifyProviderConnection(integration.feature,integration.provider,secret),now=new Date().toISOString();
+      await db.execute('UPDATE client_integration_credentials SET last_used_at=?,connection_status=? WHERE id=?',[now,result.ok?'connected':'error',row.id]);
+      await db.execute('UPDATE website_integrations SET status=?,updated_at=? WHERE id=?',[result.ok?'connected':'error',now,integration.id]);
+      await recordUsage(db,{client_id:row.client_id,website_id:integration.website_id,integration_id:integration.id,credential_id:row.id,provider:result.provider,feature:integration.feature,action:'connection_test',status:result.ok?'success':'error',http_status:result.httpStatus,latency_ms:Date.now()-started,error_code:result.ok?null:'provider_verification_failed'});
+      return c.json({success:result.ok,provider_verified:result.ok,message:result.message,provider:result.provider,latency_ms:Date.now()-started});
+    }catch{return c.json({success:false,provider_verified:false,message:'Credential decryption or provider verification failed. Check the vault key and provider configuration.'},503);}
   });
-  app.get('/api/integrations/credentials', requireAuth, async c => {
+  app.post('/api/integrations/oauth/stripe/start',requireAuth,async c=>{
+    const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
+    const clientId=user.role==='admin'?String(body.client_id||''):String(user.client_id||''),websiteId=String(body.website_id||''),feature=String(body.feature||'payments'),owner=body.credential_owner==='agency'?'agency':'client';
+    if(!clientId||!websiteId||feature!=='payments')return c.json({error:'Validation Error',message:'Select a client, website and payments feature.'},400);
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
+    if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
+    const clientIdSecret=String(c.env?.STRIPE_CONNECT_CLIENT_ID||'');if(!clientIdSecret)return c.json({error:'OAuth Not Configured',message:'Set STRIPE_CONNECT_CLIENT_ID before connecting Stripe accounts.'},503);
+    const state=randomHex(),stateHash=await sha256(state),now=new Date(),expires=new Date(now.getTime()+10*60*1000).toISOString();
+    await db.execute('INSERT INTO integration_oauth_states(id,state_hash,client_id,website_id,feature,credential_owner,provider,created_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',['oauth-'+crypto.randomUUID(),stateHash,clientId,websiteId,feature,owner,'stripe',user.id,expires,now.toISOString()]);
+    const redirect=(c.env?.APP_URL||new URL(c.req.url).origin).replace(/\\/+$/,'')+'/api/integrations/oauth/stripe/callback';
+    const url=new URL('https://connect.stripe.com/oauth/authorize');url.searchParams.set('response_type','code');url.searchParams.set('client_id',clientIdSecret);url.searchParams.set('scope','read_write');url.searchParams.set('state',state);url.searchParams.set('redirect_uri',redirect);
+    return c.json({authorization_url:url.toString(),expires_at:expires});
+  });
+  app.get('/api/integrations/oauth/stripe/callback',async c=>{
+    const db=getDb(c.env?.DB),state=String(c.req.query('state')||''),code=String(c.req.query('code')||''),error=String(c.req.query('error')||'');
+    if(error||!state||!code)return c.html('<h1>Stripe connection not completed</h1><p>Return to NexusWeb and try again.</p>',400);
+    const stateHash=await sha256(state),row=await db.queryFirst('SELECT * FROM integration_oauth_states WHERE state_hash=? AND used_at IS NULL AND expires_at>?',[stateHash,new Date().toISOString()]);
+    if(!row)return c.html('<h1>Invalid or expired authorization</h1><p>Start a new connection from NexusWeb.</p>',400);
+    const now=new Date().toISOString();await db.execute('UPDATE integration_oauth_states SET used_at=? WHERE id=? AND used_at IS NULL',[now,row.id]);
+    const clientSecret=String(c.env?.STRIPE_CONNECT_CLIENT_SECRET||'');if(!clientSecret)return c.html('<h1>Stripe OAuth is not configured</h1><p>Contact the agency administrator.</p>',503);
+    const redirect=(c.env?.APP_URL||new URL(c.req.url).origin).replace(/\\/+$/,'')+'/api/integrations/oauth/stripe/callback';
+    const form=new URLSearchParams({grant_type:'authorization_code',code,client_secret:clientSecret,redirect_uri:redirect});
+    const response=await fetch('https://connect.stripe.com/oauth/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:form.toString()});
+    const token:any=await response.json().catch(()=>({}));
+    if(!response.ok||!token.access_token)return c.html('<h1>Stripe authorization failed</h1><p>Return to NexusWeb and review the Stripe connection diagnostics.</p>',502);
+    const sealed=await encryptSecret(JSON.stringify(token),c.env),credentialId='cred-'+crypto.randomUUID(),createdAt=new Date().toISOString();
+    await db.execute('INSERT INTO client_integration_credentials(id,client_id,website_id,provider,label,encrypted_value,iv,created_by,created_at,updated_at,credential_owner,connection_method,integration_kind,connection_status) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[credentialId,row.client_id,row.website_id,'stripe','Stripe Connect · '+String(token.stripe_user_id||'account'),sealed.encrypted_value,sealed.iv,row.created_by,createdAt,createdAt,row.credential_owner,'oauth','payments','connected']);
+    const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[row.website_id,'payments']),integrationId=existing?.id||'int-'+crypto.randomUUID();
+    if(existing)await db.execute("UPDATE website_integrations SET provider='Stripe',credential_owner=?,mode='external',status='connected',credential_id=?,updated_at=? WHERE id=?",[row.credential_owner,credentialId,createdAt,integrationId]);
+    else await db.execute("INSERT INTO website_integrations(id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,created_at,updated_at) VALUES(?,?,?,'payments','Stripe',?,'external','connected',?,?,?)",[integrationId,row.client_id,row.website_id,row.credential_owner,credentialId,createdAt,createdAt]);
+    return c.html('<!doctype html><title>Stripe connected</title><main style="font:16px system-ui;max-width:520px;margin:12vh auto;padding:24px"><h1>Stripe connected</h1><p>Stripe authorization completed. You can close this window and return to NexusWeb.</p></main>');
+  });
+  app.get('/api/integrations/usage',requireAuth,async c=>{
+    const user=c.get('user'),db=getDb(c.env?.DB),clientId=user.role==='admin'?String(c.req.query('client_id')||''):String(user.client_id||''),websiteId=String(c.req.query('website_id')||'');
+    if(!clientId||!websiteId)return c.json({error:'Validation Error'},400);
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
+    const usage=await db.query('SELECT provider,feature,action,status,http_status,latency_ms,units,error_code,created_at FROM integration_usage_events WHERE client_id=? AND website_id=? ORDER BY created_at DESC LIMIT 100',[clientId,websiteId]);
+    const totals=await db.query('SELECT provider,feature,status,COUNT(*) AS calls,SUM(units) AS units,AVG(latency_ms) AS avg_latency_ms FROM integration_usage_events WHERE client_id=? AND website_id=? GROUP BY provider,feature,status ORDER BY calls DESC',[clientId,websiteId]);
+    return c.json({usage,totals});
+  });
+  app.post('/api/integrations/agent/execute',requireAuth,async c=>{
+    const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB),websiteId=String(body.website_id||''),feature=String(body.feature||''),action=String(body.action||'');
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);if(!site||(user.role==='client'&&site.client_id!==user.client_id))return c.json({error:'Forbidden'},403);
+    const result=await executeAuthorizedIntegrationAction(db,c.env,websiteId,feature,action,body.payload||{},user.id);
+    return c.json(result,result.status as any||200);
+  });
+\n  app.get('/api/integrations/credentials', requireAuth, async c => {
     const user = c.get('user');
     const db = getDb(c.env?.DB);
     const requestedClient = c.req.query('client_id');
@@ -160,7 +216,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       [id,clientId,websiteId,provider,label,sealed.encrypted_value,sealed.iv,user.id,now,now,credentialOwner,connectionMethod,'stored']
     );
     await logAuditEvent(db,user.id,clientId,'INTEGRATION_CREDENTIAL_CREATED','INTEGRATION_CREDENTIAL',id,{provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,credential:{id,provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod,connection_status:'connected',created_at:now},message:'Credential encrypted and stored. Its value cannot be viewed again.'},201);
+    return c.json({success:true,credential:{id,provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod,connection_status:'stored',created_at:now},message:'Credential encrypted and stored. Its value cannot be viewed again.'},201);
   });
 
   app.delete('/api/integrations/credentials/:id', requireAuth, async c => {
