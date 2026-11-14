@@ -1849,8 +1849,9 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
   if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
-  const hosting=await db.queryFirst<any>("SELECT hosting_status,hosting_plan_key FROM client_orders WHERE client_id=? ORDER BY updated_at DESC LIMIT 1",[website.client_id]);
+  const hosting=await db.queryFirst<any>("SELECT hosting_status,hosting_plan_key,paid_cents,total_cents FROM client_orders WHERE client_id=? ORDER BY updated_at DESC LIMIT 1",[website.client_id]);
   if(hosting?.hosting_status!=='active')return c.json({error:'Hosting Subscription Required',message:"Production publishing is blocked until the client's managed hosting or care subscription is active."},409);
+  if(Number(hosting.paid_cents)<Number(hosting.total_cents))return c.json({error:'Project Balance Due',message:'The full agency project balance must be verified by Whop before production publishing.'},409);
   const latestBuild = await db.queryFirst<any>("SELECT * FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1", [website.id]);
   if (!latestBuild || latestBuild.status !== 'approved' || !latestBuild.client_approved_at || !latestBuild.internal_approved_at) {
     return c.json({ error: 'Build Approval Required', message: 'The latest immutable build must pass internal and client approval before publishing.' }, 409);
@@ -1858,8 +1859,11 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   const now = new Date().toISOString();
   await db.execute("UPDATE website_builds SET status = 'published', published_at = ?, updated_at = ? WHERE id = ? AND status = 'approved'", [now, now, latestBuild.id]);
   await db.execute("UPDATE websites SET config_json = ?, status = 'active', updated_at = ? WHERE id = ?", [latestBuild.snapshot_json, now, website.id]);
-  await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug }, c.req.header('cf-connecting-ip') || null);
-  return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]), public_url: '/site/' + website.slug });
+  const activeDomain=await db.queryFirst<any>("SELECT domain_name FROM domains WHERE website_id=? AND status='active' ORDER BY is_primary DESC,updated_at DESC LIMIT 1",[website.id]);
+  const publicUrl=activeDomain?.domain_name?'https://'+String(activeDomain.domain_name).toLowerCase():(new URL('/site/'+website.slug,c.req.url)).toString();
+  await db.execute("UPDATE client_orders SET delivery_url=?,project_status='delivered',project_progress=100,delivery_approved_at=COALESCE(delivery_approved_at,?),updated_at=? WHERE client_id=?",[publicUrl,now,now,website.client_id]);
+  await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug, public_url: publicUrl }, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]), public_url: publicUrl });
 });
 
 app.post('/api/public/websites/:id/enquiries', async (c) => {
