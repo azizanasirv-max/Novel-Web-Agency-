@@ -144,7 +144,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const website=await db.queryFirst<any>(
       `SELECT w.id, w.name, w.preview_url, w.approval_status,
               b.id AS latest_build_id, b.build_number, b.status AS build_status,
-              b.internal_approved_at, b.client_approved_at, b.preview_expires_at
+              b.preview_token_hash, b.internal_approved_at, b.client_approved_at, b.preview_expires_at
        FROM websites w
        LEFT JOIN website_builds b ON b.id = (
          SELECT b2.id FROM website_builds b2 WHERE b2.website_id = w.id ORDER BY b2.build_number DESC LIMIT 1
@@ -152,6 +152,45 @@ export function registerOrderRoutes(app: Hono<Env>) {
        WHERE w.client_id = ? AND w.preview_url IS NOT NULL AND w.preview_url != ''
        ORDER BY w.updated_at DESC LIMIT 1`, [user.client_id]
     );
+
+    // Repair and renew the tenant's latest preview link when the client opens
+    // their authenticated workspace. This avoids stale APP_URL hosts and
+    // expired/mismatched tokens left in a previously emailed preview URL.
+    if (website?.latest_build_id && !['failed','superseded'].includes(website.build_status)) {
+      const previewOrigin = new URL(c.req.url).origin;
+      let token = '';
+      let storedOrigin = '';
+      try {
+        const stored = new URL(website.preview_url || '');
+        storedOrigin = stored.origin;
+        if (stored.pathname === '/__preview/' + encodeURIComponent(website.latest_build_id)) {
+          token = stored.searchParams.get('token') || '';
+        }
+      } catch {
+        token = '';
+      }
+      let tokenValid = false;
+      if (token && new Date(website.preview_expires_at || 0).getTime() > Date.now() && website.preview_token_hash) {
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const tokenHash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+        tokenValid = tokenHash === website.preview_token_hash;
+      }
+      if (!tokenValid) {
+        token = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, '0')).join('');
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+        const tokenHash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+        const expiresAt = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+        await db.execute('UPDATE website_builds SET preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ? AND website_id = ?',
+          [tokenHash, expiresAt, new Date().toISOString(), website.latest_build_id, website.id]);
+        website.preview_expires_at = expiresAt;
+      }
+      const stablePreviewUrl = previewOrigin + '/__preview/' + encodeURIComponent(website.latest_build_id) + '?token=' + token;
+      if (website.preview_url !== stablePreviewUrl || !tokenValid) {
+        await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [stablePreviewUrl, new Date().toISOString(), website.id]);
+      }
+      website.preview_url = stablePreviewUrl;
+      delete website.preview_token_hash;
+    }
     details.preview_url=details.preview_url||website?.preview_url||'';
     const onboardingPreview=website?{...website}:null;
     const hostingCancellation=await db.queryFirst<any>('SELECT id,status,requested_at,processed_at,agency_note FROM client_order_hosting_cancellation_requests WHERE order_id=? ORDER BY requested_at DESC LIMIT 1',[order.id]);
