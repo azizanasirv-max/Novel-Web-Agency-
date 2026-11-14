@@ -93,7 +93,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
         if(!response.ok)return c.json({success:false,provider_verified:false,message:'Resend rejected this API key. Check the key and account permissions.'},200);
       }
       const testedAt=new Date().toISOString();
-      await db.execute('UPDATE client_integration_credentials SET last_used_at = ?, connection_status = ? WHERE id = ?', [testedAt,providerVerified?'connected':'not_connected',row.id]);
+      await db.execute('UPDATE client_integration_credentials SET last_used_at = ?, connection_status = ? WHERE id = ?', [testedAt,providerVerified?'connected':'stored',row.id]);
       if(providerVerified)await db.execute('UPDATE website_integrations SET status = \'connected\',updated_at=? WHERE credential_id=?',[testedAt,row.id]);
       return c.json({success:true,provider_verified:providerVerified,message:providerVerified?'Credential decryption and provider API authentication both succeeded.':'Credential encryption and server-side decryption verified. This provider does not yet have a live connectivity adapter.'});
     } catch { return c.json({success:false,message:'Credential decryption failed. Check the vault encryption secret.'},503); }
@@ -146,7 +146,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const now = new Date().toISOString();
     await db.execute(
       'INSERT INTO client_integration_credentials (id,client_id,website_id,provider,label,encrypted_value,iv,created_by,created_at,updated_at,credential_owner,connection_method,connection_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [id,clientId,websiteId,provider,label,sealed.encrypted_value,sealed.iv,user.id,now,now,credentialOwner,connectionMethod,'connected']
+      [id,clientId,websiteId,provider,label,sealed.encrypted_value,sealed.iv,user.id,now,now,credentialOwner,connectionMethod,'stored']
     );
     await logAuditEvent(db,user.id,clientId,'INTEGRATION_CREDENTIAL_CREATED','INTEGRATION_CREDENTIAL',id,{provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,credential:{id,provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod,connection_status:'connected',created_at:now},message:'Credential encrypted and stored. Its value cannot be viewed again.'},201);
