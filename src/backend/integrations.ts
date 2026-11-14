@@ -193,6 +193,14 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     return c.json({success:true,integration:{id,feature,provider,credential_owner:owner,mode,status:integrationStatus,credential_id:credentialId}});
   });
 
+  app.get('/api/integrations/agent-permissions',requireAuth,async c=>{
+    const user=c.get('user'),db=getDb(c.env?.DB),clientId=user.role==='admin'?String(c.req.query('client_id')||''):String(user.client_id||''),websiteId=String(c.req.query('website_id')||'');
+    if(!clientId||!websiteId)return c.json({error:'Validation Error'},400);
+    const site=await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
+    if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
+    return c.json({permissions:await db.query('SELECT integration_id,can_read_metadata,can_execute_actions FROM integration_agent_permissions WHERE client_id=? AND website_id=?',[clientId,websiteId])});
+  });
+
   app.put('/api/integrations/agent-permission', requireAuth, async c => {
     const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
     const clientId=user.role==='admin'?String(body.client_id||''):String(user.client_id||''),websiteId=String(body.website_id||''),integrationId=String(body.integration_id||'');
