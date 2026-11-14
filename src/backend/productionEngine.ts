@@ -58,11 +58,15 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const db = getDb(c.env?.DB);
     const build = await db.queryFirst<any>('SELECT * FROM website_builds WHERE id = ? AND website_id = ?', [c.req.param('buildId'), c.req.param('id')]);
     if (!build) return c.json({ error: 'Not Found', message: 'Build not found.' }, 404);
-    if (new Date(build.preview_expires_at).getTime() < Date.now() || build.status === 'superseded' || build.status === 'failed') return c.json({ error: 'Gone', message: 'This build preview has expired or been superseded. Create a new build.' }, 410);
+    if (build.status === 'superseded' || build.status === 'failed') return c.json({ error: 'Gone', message: 'This build preview has been superseded. Create a new build.' }, 410);
     const token = randomToken();
-    await db.execute('UPDATE website_builds SET preview_token_hash = ?, updated_at = ? WHERE id = ?', [await sha256(token), new Date().toISOString(), build.id]);
+    const now = new Date().toISOString();
+    const expiresAt = new Date(Date.now() + PREVIEW_TTL_MS).toISOString();
+    await db.execute('UPDATE website_builds SET preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ?', [await sha256(token), expiresAt, now, build.id]);
     const base = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '');
-    return c.json({ success: true, preview_url: base + '/__preview/' + encodeURIComponent(build.id) + '?token=' + token, expires_at: build.preview_expires_at });
+    const previewUrl = base + '/__preview/' + encodeURIComponent(build.id) + '?token=' + token;
+    await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [previewUrl, now, build.website_id]);
+    return c.json({ success: true, preview_url: previewUrl, expires_at: expiresAt });
   });
 
   app.post('/api/admin/websites/:id/builds', requireAdmin, async c => {
@@ -105,10 +109,11 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const previewToken = randomToken();
     const previewUrl = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '') +
       '/__preview/' + encodeURIComponent(build.id) + '?token=' + previewToken;
-    await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, preview_token_hash = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, await sha256(previewToken), now, build.id]);
+    const previewExpiresAt = new Date(Date.now() + PREVIEW_TTL_MS).toISOString();
+    await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, await sha256(previewToken), previewExpiresAt, now, build.id]);
     await db.execute("UPDATE websites SET approval_status = 'review', preview_url = ?, approved_at = NULL, updated_at = ? WHERE id = ?", [previewUrl, now, build.website_id]);
     await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash, preview_expires_at: build.preview_expires_at }, c.req.header('cf-connecting-ip') || null);
-    return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: build.preview_expires_at, message: 'Agency approval recorded. The approved preview is now attached to the client onboarding flow.' });
+    return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: previewExpiresAt, message: 'Agency approval recorded. The approved preview is now attached to the client onboarding flow.' });
   });
 
   app.post('/api/portal/websites/:id/builds/:buildId/client-approve', requireAuth, async c => {
