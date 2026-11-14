@@ -58,4 +58,16 @@ export function registerBookingRoutes(app:Hono<Env>) {
     if(!site)return c.json({error:'Not Found'},404);
     return c.json({bookings:await db.query('SELECT id,customer_name,customer_email,customer_phone,service,booking_date,booking_time,notes,status,created_at FROM website_bookings WHERE website_id=? ORDER BY booking_date DESC,booking_time DESC LIMIT 200',[site.id])});
   });
+  app.patch('/api/admin/bookings/:id',requireAdmin,async c=>{
+    const db=getDb(c.env?.DB),id=c.req.param('id');
+    const booking=await db.queryFirst<any>('SELECT * FROM website_bookings WHERE id=?',[id]);
+    if(!booking)return c.json({error:'Not Found'},404);
+    const body=await c.req.json().catch(()=>({})),status=text(body.status,20);
+    if(!['confirmed','completed','cancelled','declined'].includes(status))return c.json({error:'Validation Error',message:'Unsupported booking status.'},400);
+    const now=new Date().toISOString();
+    await db.execute('UPDATE website_bookings SET status=?,updated_at=? WHERE id=?',[status,now,id]);
+    await logAuditEvent(db,c.get('user').id,booking.client_id,'WEBSITE_BOOKING_STATUS_UPDATED','WEBSITE_BOOKING',id,{status},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,status});
+  });
+
 }
