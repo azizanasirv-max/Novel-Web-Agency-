@@ -38,7 +38,7 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
   await db.execute('INSERT INTO website_estimates(id,client_id,website_id,customer_id,customer_name,customer_email,customer_phone,service,description,location,preferred_date,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[estimateId,site.client_id,site.id,customer.id,name,email||null,phone,service||null,description,location||null,preferredDate||null,'new',stamp,stamp]);
   await notifyWebsiteOwner(db,c.env,site.client_id,site.id,'New estimate request',name+' requested an estimate for '+(service||'a service')+'. Phone: '+phone+'. Details: '+description);
   await notifyWebsiteOwnerSms(db,c.env,site.client_id,site.id,'New estimate request from '+name+'. Call '+phone+'.');
-  const external=await db.queryFirst<any>(\"SELECT * FROM website_integrations WHERE website_id=? AND feature='estimates' AND mode='external' LIMIT 1\",[site.id]);
+  const external=await db.queryFirst<any>("SELECT * FROM website_integrations WHERE website_id=? AND feature='estimates' AND mode='external' LIMIT 1",[site.id]);
   let externalSync:'not_configured'|'synced'|'failed'='not_configured';
   if(external?.status==='connected'){
    let settings:any={};try{settings=JSON.parse(external.settings_json||'{}')}catch{}
