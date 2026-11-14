@@ -256,6 +256,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const provider=typeof body.provider==='string'?body.provider.trim().slice(0,80):'nexus_native';
     const owner=body.credential_owner==='agency'?'agency':'client';
     const credentialId=typeof body.credential_id==='string'&&body.credential_id?body.credential_id:null;
+    const settings=body.settings_json&&typeof body.settings_json==='object'&&!Array.isArray(body.settings_json)?body.settings_json:{};
+    const settingsJson=JSON.stringify(settings);if(settingsJson.length>4096)return c.json({error:'Validation Error',message:'Integration settings must be under 4 KB.'},400);
     if(!clientId||!websiteId||!FEATURES.has(feature))return c.json({error:'Validation Error',message:'Choose a client, website and supported feature.'},400);
     const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
     if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
@@ -267,8 +269,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if(credentialId)await db.execute('UPDATE client_integration_credentials SET integration_kind=?,credential_owner=? WHERE id=?',[feature,owner,credentialId]);
     const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[websiteId,feature]);
     const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString(),integrationStatus=mode==='native'?'connected':credentialId&&((await db.queryFirst('SELECT connection_status FROM client_integration_credentials WHERE id=?',[credentialId]))?.connection_status==='connected')?'connected':'not_connected';
-    if(existing)await db.execute('UPDATE website_integrations SET provider=?,credential_owner=?,mode=?,status=?,credential_id=?,updated_at=? WHERE id=?',[provider,owner,mode,integrationStatus,credentialId,now,id]);
-    else await db.execute('INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[id,clientId,websiteId,feature,provider,owner,mode,integrationStatus,credentialId,now,now]);
+    if(existing)await db.execute('UPDATE website_integrations SET provider=?,credential_owner=?,mode=?,status=?,credential_id=?,settings_json=?,updated_at=? WHERE id=?',[provider,owner,mode,integrationStatus,credentialId,settingsJson,now,id]);
+    else await db.execute('INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,settings_json,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',[id,clientId,websiteId,feature,provider,owner,mode,integrationStatus,credentialId,settingsJson,now,now]);
     await logAuditEvent(db,user.id,clientId,'WEBSITE_INTEGRATION_CONFIGURED','WEBSITE_INTEGRATION',id,{feature,provider,mode,credential_owner:owner},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,integration:{id,feature,provider,credential_owner:owner,mode,status:integrationStatus,credential_id:credentialId}});
   });
