@@ -179,7 +179,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     setBusy(true); setMessage('');
     try {
       await call('/api/integrations/credentials/'+encodeURIComponent(id)+'?scope='+(isAdmin?'admin':'client'),{method:'DELETE'});
-      const data=await call('/api/integrations/credentials?website_id='+encodeURIComponent(current.id));
+      const data=await call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id='+encodeURIComponent(current.id));
       setIntegrations(data.credentials||[]);
       setMessage('Credential revoked.');
     } catch(e:any) { setMessage(e.message); }
