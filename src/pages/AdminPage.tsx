@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { ProductionWorkspacePage } from './ProductionWorkspacePage';
+import { IntegrationsStoragePage } from './IntegrationsStoragePage';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -29,7 +30,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -537,6 +538,7 @@ Novel Web Agency`;
         { id: 'services', label: 'Services', icon: Briefcase, count: services.length },
         { id: 'websites', label: 'Websites', icon: Globe, count: websites.length },
         { id: 'production-engine', label: 'Production Engine', icon: Globe, count: websites.length },
+        { id: 'integrations-storage', label: 'Integrations & Storage', icon: Database },
         { id: 'projects', label: 'Projects', icon: Briefcase, count: projects.length },
         { id: 'payments', label: 'Payments', icon: DollarSign, count: payments.length },
         { id: 'requests', label: 'Requests', icon: Send, count: requests.length },
@@ -769,6 +771,8 @@ Novel Web Agency`;
       {activeTab === 'production-engine' && (
         <ProductionWorkspacePage user={user} navigate={navigate} />
       )}
+
+      {activeTab === 'integrations-storage' && <IntegrationsStoragePage />}
 
       {activeTab === 'websites' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
