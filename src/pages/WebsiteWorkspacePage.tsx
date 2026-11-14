@@ -80,7 +80,8 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       const [detail, domainData, enquiryData, integrationData] = await Promise.all([
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/content'),
         call('/api/portal/domains?website_id=' + encodeURIComponent(website.id)),
-        call('/api/portal/websites/' + encodeURIComponent(website.id) + '/enquiries')
+        call('/api/portal/websites/' + encodeURIComponent(website.id) + '/enquiries'),
+        call('/api/integrations/credentials?website_id=' + encodeURIComponent(website.id))
       ]);
       const next = { ...emptyContent, ...(detail.content || {}) };
       setContent(next);
