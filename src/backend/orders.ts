@@ -180,7 +180,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const order=await db.queryFirst<any>('SELECT o.*,cl.contact_email,cl.name AS client_name FROM client_orders o JOIN clients cl ON cl.id=o.client_id WHERE o.client_id=?',[user.client_id]);
     if(!order?.agreement_accepted_at)return c.json({error:'Conflict',message:'Accept the in-app agreement before paying.'},409);
     if(!order.package_key||!Number.isSafeInteger(Number(order.total_cents))||Number(order.total_cents)<100)return c.json({error:'Conflict',message:'Select and save a package before paying.'},409);
-    if(order.payment_status==='paid'return c.json({error:'Conflict',message:'This order is already settled.'},409);
+    if(order.payment_status==='paid')return c.json({error:'Conflict',message:'This order is already settled.'},409);
     const b=await c.req.json().catch(()=>({}));
     const choice=b.choice==='full'?'full':b.choice==='deposit'?'deposit':'';
     if(!choice)return c.json({error:'Validation Error',message:'A valid payment stage is required.'},400);
