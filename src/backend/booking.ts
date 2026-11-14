@@ -6,7 +6,8 @@ import { notifyWebsiteOwner, notifyWebsiteOwnerSms } from './notifications';
 import { executeConfiguredIntegrationAction } from './integrations';
 import crypto from 'node:crypto';
 
-const text = (v:any,max:number) => typeof v === 'string' ? v.trim().slice(0,max) : '';\nfunction localDateTimeToIso(date:string,time:string,timeZone:string):string|null{try{const target=Date.parse(date+'T'+time+':00.000Z');if(!Number.isFinite(target))return null;let candidate=target;for(let i=0;i<2;i++){const parts=new Intl.DateTimeFormat('en-US',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(candidate));const get=(k:string)=>Number(parts.find(p=>p.type===k)?.value||0);const wall=Date.UTC(get('year'),get('month')-1,get('day'),get('hour'),get('minute'),get('second'));candidate=target-(wall-candidate);}return new Date(candidate).toISOString();}catch{return null;}}
+const text = (v:any,max:number) => typeof v === 'string' ? v.trim().slice(0,max) : '';
+function localDateTimeToIso(date:string,time:string,timeZone:string):string|null{try{const target=Date.parse(date+'T'+time+':00.000Z');if(!Number.isFinite(target))return null;let candidate=target;for(let i=0;i<2;i++){const parts=new Intl.DateTimeFormat('en-US',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(candidate));const get=(k:string)=>Number(parts.find(p=>p.type===k)?.value||0);const wall=Date.UTC(get('year'),get('month')-1,get('day'),get('hour'),get('minute'),get('second'));candidate=target-(wall-candidate);}return new Date(candidate).toISOString();}catch{return null;}}
 export function registerBookingRoutes(app:Hono<Env>) {
   // Native booking is the default. External integrations are opt-in and never required.
   app.post('/api/public/websites/:id/bookings', async c => {
