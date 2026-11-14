@@ -7,6 +7,7 @@ import { verifyProviderConnection, executeProviderAction } from './providerAdapt
 
 const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms']);
 const FEATURES = new Set(['booking','enquiries','estimates','email','sms','notifications','maps','analytics','chat','crm','scheduling','forms','reviews','other']);
+const NATIVE_FEATURES = new Set(['booking','enquiries','estimates']);
 const encoder = new TextEncoder();
 const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
@@ -239,6 +240,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const settings=body.settings_json&&typeof body.settings_json==='object'&&!Array.isArray(body.settings_json)?body.settings_json:{};
     const settingsJson=JSON.stringify(settings);if(settingsJson.length>4096)return c.json({error:'Validation Error',message:'Integration settings must be under 4 KB.'},400);
     if(!clientId||!websiteId||!FEATURES.has(feature))return c.json({error:'Validation Error',message:'Choose a client, website and supported feature.'},400);
+    if(mode==='native'&&!NATIVE_FEATURES.has(feature))return c.json({error:'Built-in Feature Unavailable',message:'This capability is not yet implemented as a NexusWeb built-in module. Connect a compatible external API provider or leave it unconfigured.'},409);
     const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
     if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     if(mode==='external'&&!credentialId)return c.json({error:'Credential Required',message:'An external provider requires a connected credential. Choose NexusWeb built-in instead if you do not want to connect one.'},400);
