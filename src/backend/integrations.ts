@@ -51,7 +51,7 @@ async function decryptSecret(record: any, env: any): Promise<string> {
 }
 
 
-function randomHex(bytes=32){return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),v=>v.toString(16).padStart(2,'0')).join('');}
+function randomHex(bytes=32){return Array.from(crypto.getRandomValues(new Uint8Array(bytes)),v=>v.toString(16).padStart(2,'0')).join('');}\nasync function sha256(value:string){const digest=await crypto.subtle.digest('SHA-256',encoder.encode(value));return Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');}
 async function recordUsage(db:any,input:any){await db.execute('INSERT INTO integration_usage_events(id,client_id,website_id,integration_id,credential_id,provider,feature,action,status,http_status,latency_ms,units,error_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',['usage-'+crypto.randomUUID(),input.client_id,input.website_id,input.integration_id||null,input.credential_id||null,input.provider,input.feature,input.action,input.status,input.http_status??null,input.latency_ms??null,input.units??1,input.error_code||null,new Date().toISOString()]);}
 async function integrationCredential(db:any,env:any,integration:any){if(!integration?.credential_id)return null;const row=await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND (website_id=? OR website_id IS NULL)',[integration.credential_id,integration.client_id,integration.website_id]);if(!row)return null;return{row,secret:await decryptSecret(row,env)};}
 export async function executeAuthorizedIntegrationAction(db:any,env:any,websiteId:string,feature:string,action:string,payload:any,userId?:string){
@@ -259,12 +259,12 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     if(mode==='external'&&!credentialId)return c.json({error:'Credential Required',message:'An external provider requires a connected credential. Choose NexusWeb built-in instead if you do not want to connect one.'},400);
     if(credentialId){
-      const credential=await db.queryFirst('SELECT id,client_id,website_id,revoked_at FROM client_integration_credentials WHERE id=?',[credentialId]);
+      const credential=await db.queryFirst('SELECT id,client_id,website_id,revoked_at,connection_status FROM client_integration_credentials WHERE id=?',[credentialId]);
       if(!credential||credential.client_id!==clientId||credential.revoked_at||(credential.website_id&&credential.website_id!==websiteId))return c.json({error:'Invalid Credential',message:'The selected credential is not available to this client and website.'},400);
     }
     if(credentialId)await db.execute('UPDATE client_integration_credentials SET integration_kind=?,credential_owner=? WHERE id=?',[feature,owner,credentialId]);
     const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[websiteId,feature]);
-    const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString(),integrationStatus=mode==='native'?'connected':'not_connected';
+    const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString(),integrationStatus=mode==='native'?'connected':credentialId&&((await db.queryFirst('SELECT connection_status FROM client_integration_credentials WHERE id=?',[credentialId]))?.connection_status==='connected')?'connected':'not_connected';
     if(existing)await db.execute('UPDATE website_integrations SET provider=?,credential_owner=?,mode=?,status=?,credential_id=?,updated_at=? WHERE id=?',[provider,owner,mode,integrationStatus,credentialId,now,id]);
     else await db.execute('INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?)',[id,clientId,websiteId,feature,provider,owner,mode,integrationStatus,credentialId,now,now]);
     await logAuditEvent(db,user.id,clientId,'WEBSITE_INTEGRATION_CONFIGURED','WEBSITE_INTEGRATION',id,{feature,provider,mode,credential_owner:owner},c.req.header('cf-connecting-ip')||null);
