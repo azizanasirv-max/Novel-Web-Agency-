@@ -17,6 +17,31 @@ export function registerMediaRoutes(app: Hono<Env>) {
       return c.json({configured:true,connected:true,endpoint:String(endpoint),message:'ImageKit API authentication succeeded.'});
     } catch { return c.json({configured:true,connected:false,message:'Could not reach ImageKit API.'}); }
   });
+
+  // Admin sees one tenant at a time; clients are restricted to their own tenant.
+  app.get('/api/media/assets', requireAuth, async c => {
+    const user = c.get('user');
+    const db = getDb(c.env?.DB);
+    const requestedClient = c.req.query('client_id');
+    const clientId = user.role === 'admin' ? requestedClient : user.client_id;
+    if (!clientId) return c.json({assets:[]});
+    if (user.role === 'client' && requestedClient && requestedClient !== user.client_id) return c.json({error:'Forbidden'},403);
+    const websiteId = c.req.query('website_id') || null;
+    if (websiteId) {
+      const site = await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id = ?', [websiteId]);
+      if (!site || site.client_id !== clientId) return c.json({error:'Not Found',message:'Website not found for this client.'},404);
+    }
+    const assets = await db.query<any>(
+      `SELECT a.id,a.client_id,a.website_id,a.file_name,a.content_type,a.byte_size,a.created_at,
+              a.imagekit_url AS url,a.imagekit_file_path AS file_path,w.name AS website_name
+       FROM website_assets a JOIN websites w ON w.id=a.website_id
+       WHERE a.client_id=? AND (? IS NULL OR a.website_id=?)
+       ORDER BY a.created_at DESC LIMIT 250`,
+      [clientId,websiteId,websiteId]
+    );
+    return c.json({assets});
+  });
+
   app.post('/api/media/websites/:websiteId/upload', requireAuth, async c => {
     const user = c.get('user');
     const db = getDb(c.env?.DB);
@@ -38,8 +63,7 @@ export function registerMediaRoutes(app: Hono<Env>) {
     upload.set('folder',folder);
     upload.set('useUniqueFileName','true');
     upload.set('tags','novel-web-agency,website-asset');
-    const auth = btoa(privateKey + ':');
-    const response = await fetch('https://upload.imagekit.io/api/v1/files/upload',{method:'POST',headers:{Authorization:'Basic '+auth},body:upload});
+    const response = await fetch('https://upload.imagekit.io/api/v1/files/upload',{method:'POST',headers:{Authorization:'Basic '+btoa(privateKey + ':')},body:upload});
     const payload:any = await response.json().catch(()=>({}));
     if (!response.ok || !payload.fileId || !payload.url) {
       console.error('[IMAGEKIT_UPLOAD_FAILED]',response.status, String(payload.message||payload.help||'').slice(0,240));
@@ -52,6 +76,25 @@ export function registerMediaRoutes(app: Hono<Env>) {
       [id,website.id,website.client_id,safeName,file.type,file.size,now,payload.fileId,payload.url,payload.filePath||null]
     );
     await logAuditEvent(db,user.id,website.client_id,'WEBSITE_ASSET_UPLOADED','WEBSITE_ASSET',id,{provider:'imagekit',content_type:file.type,byte_size:file.size},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,asset:{id,file_name:safeName,content_type:file.type,byte_size:file.size,url:payload.url,provider:'imagekit'}},201);
+    return c.json({success:true,asset:{id,file_name:safeName,content_type:file.type,byte_size:file.size,url:payload.url,website_id:website.id,provider:'imagekit'}},201);
+  });
+
+  app.delete('/api/media/assets/:id', requireAuth, async c => {
+    const user = c.get('user');
+    const db = getDb(c.env?.DB);
+    const asset = await db.queryFirst<any>('SELECT * FROM website_assets WHERE id=?',[c.req.param('id')]);
+    if (!asset) return c.json({error:'Not Found',message:'Media asset not found.'},404);
+    if (user.role === 'client' && asset.client_id !== user.client_id) return c.json({error:'Forbidden'},403);
+    if (asset.imagekit_file_id) {
+      const key = c.env?.IMAGEKIT_PRIVATE_KEY;
+      if (!key) return c.json({error:'Media Storage Not Configured',message:'ImageKit private key is not configured.'},503);
+      const response = await fetch('https://api.imagekit.io/v1/files/'+encodeURIComponent(asset.imagekit_file_id),{method:'DELETE',headers:{Authorization:'Basic '+btoa(key+':')}});
+      if (!response.ok && response.status !== 404) return c.json({error:'Media Delete Failed',message:'ImageKit did not confirm deletion. The library record was retained.'},502);
+    } else if (asset.data_base64) {
+      return c.json({error:'Unsupported Asset',message:'This legacy stored asset cannot be deleted through the current media provider.'},409);
+    }
+    await db.execute('DELETE FROM website_assets WHERE id=?',[asset.id]);
+    await logAuditEvent(db,user.id,asset.client_id,'WEBSITE_ASSET_DELETED','WEBSITE_ASSET',asset.id,{website_id:asset.website_id},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true});
   });
 }
