@@ -77,7 +77,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const validation = validateSnapshot(raw);
     if (!validation.snapshot) return c.json({ error: 'Build Validation Failed', message: validation.error, checks: validation.checks }, 422);
     // Only agency-approved assets enter an immutable production snapshot.
-    const approvedMedia=await db.query<any>('SELECT id,file_name,content_type,byte_size,imagekit_url AS url,created_at FROM website_assets WHERE client_id=? AND website_id=? AND approval_status=\\'approved\\' ORDER BY created_at DESC LIMIT 40',[website.client_id,website.id]);
+    const approvedMedia=await db.query<any>('SELECT id,file_name,content_type,byte_size,imagekit_url AS url,created_at FROM website_assets WHERE client_id=? AND website_id=? AND approval_status=? ORDER BY created_at DESC LIMIT 40',[website.client_id,website.id,'approved']);
     const snapshot=validation.snapshot;
     snapshot.media_library=approvedMedia;
     const selectedHero=approvedMedia.find((asset:any)=>/hero|banner|cover|header/i.test(asset.file_name))||approvedMedia[0];
