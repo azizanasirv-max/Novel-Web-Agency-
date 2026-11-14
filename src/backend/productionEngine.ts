@@ -103,7 +103,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     // this exact immutable build. Persist the URL so the client onboarding flow
     // can show this approved version immediately after login.
     const previewToken = randomToken();
-    const previewUrl = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\\/+$/, '') +
+    const previewUrl = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '') +
       '/__preview/' + encodeURIComponent(build.id) + '?token=' + previewToken;
     await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, preview_token_hash = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, await sha256(previewToken), now, build.id]);
     await db.execute("UPDATE websites SET approval_status = 'review', preview_url = ?, approved_at = NULL, updated_at = ? WHERE id = ?", [previewUrl, now, build.website_id]);
