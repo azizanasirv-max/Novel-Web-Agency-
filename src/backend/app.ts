@@ -852,6 +852,7 @@ app.post('/api/admin/prospects/:id/convert', requireAdmin, async (c) => {
   const prospect = await db.queryFirst<Prospect>('SELECT * FROM prospects WHERE id = ?', [id]);
   if (!prospect) return c.json({ error: 'Not Found', message: 'Prospect not found.' }, 404);
   if (prospect.converted_client_id) return c.json({ error: 'Conflict', message: 'Prospect has already been converted to a client.' }, 409);
+  if (prospect.qualification_status !== 'qualified') return c.json({ error: 'Qualification Required', message: 'Validate the prospect and mark it qualified before converting it into a client.' }, 409);
 
   const email = prospect.contact_email.trim().toLowerCase();
   const existingUser = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
