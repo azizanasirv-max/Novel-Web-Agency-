@@ -3,14 +3,15 @@ import { getDb } from './db';
 import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 import { notifyWebsiteOwner, notifyWebsiteOwnerSms } from './notifications';
+import { executeConfiguredIntegrationAction } from './integrations';
 import crypto from 'node:crypto';
 
-const text = (v:any,max:number) => typeof v === 'string' ? v.trim().slice(0,max) : '';
+const text = (v:any,max:number) => typeof v === 'string' ? v.trim().slice(0,max) : '';\nfunction localDateTimeToIso(date:string,time:string,timeZone:string):string|null{try{const target=Date.parse(date+'T'+time+':00.000Z');if(!Number.isFinite(target))return null;let candidate=target;for(let i=0;i<2;i++){const parts=new Intl.DateTimeFormat('en-US',{timeZone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(new Date(candidate));const get=(k:string)=>Number(parts.find(p=>p.type===k)?.value||0);const wall=Date.UTC(get('year'),get('month')-1,get('day'),get('hour'),get('minute'),get('second'));candidate=target-(wall-candidate);}return new Date(candidate).toISOString();}catch{return null;}}
 export function registerBookingRoutes(app:Hono<Env>) {
   // Native booking is the default. External integrations are opt-in and never required.
   app.post('/api/public/websites/:id/bookings', async c => {
     const db=getDb(c.env?.DB);
-    const website=await db.queryFirst<any>("SELECT id,client_id,status FROM websites WHERE id=? AND status='active'",[c.req.param('id')]);
+    const website=await db.queryFirst<any>("SELECT id,client_id,status,config_json FROM websites WHERE id=? AND status='active'",[c.req.param('id')]);
     if(!website)return c.json({error:'Not Found',message:'Website not found.'},404);
     const body=await c.req.json().catch(()=>({}));
     if(text(body.website_url,200))return c.json({success:true});
@@ -19,12 +20,27 @@ export function registerBookingRoutes(app:Hono<Env>) {
     if(name.length<2||phone.length<5||!/^\d{4}-\d{2}-\d{2}$/.test(date)||!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)||(email&&!/^\S+@\S+\.\S+$/.test(email)))return c.json({error:'Validation Error',message:'Enter your name, phone, a valid date and a time.'},400);
     const chosenDate=new Date(date+'T00:00:00Z');
     if(Number.isNaN(chosenDate.getTime())||chosenDate.toISOString().slice(0,10)!==date)return c.json({error:'Validation Error',message:'Choose a valid booking date.'},400);
-    const existing=await db.queryFirst<any>("SELECT id FROM website_bookings WHERE website_id=? AND requested_date=? AND requested_time=? AND status IN ('new','confirmed')",[website.id,date,time]);
-    if(existing)return c.json({error:'Slot Unavailable',message:'That requested time is already reserved. Please choose another time.'},409);
+    const integration=await db.queryFirst<any>("SELECT * FROM website_integrations WHERE website_id=? AND feature='booking' LIMIT 1",[website.id]);
+    if(integration?.mode==='external'&&integration.status!=='connected')return c.json({error:'Booking Provider Unavailable',message:'The selected external booking provider is not connected. Contact the business or try again later.'},503);
     const ip=c.req.header('cf-connecting-ip')||'unknown';
     const { checkRateLimit }=await import('./rateLimiter');
     const limit=await checkRateLimit(db,'public_booking',crypto.createHash('sha256').update(ip+':'+website.id).digest('hex').slice(0,48),5,60*60*1000,{secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'});
     if(!limit.allowed)return c.json({error:'Too Many Requests',message:'Please wait before submitting another booking request.'},429);
+    if(integration?.mode==='external'){
+      const provider=String(integration.provider||'').toLowerCase();if(!provider.includes('cal.com')&&!provider.includes('calcom'))return c.json({error:'Unsupported Booking Provider',message:'This external booking provider does not yet have a live booking adapter. Choose NexusWeb built-in or Cal.com.'},409);
+      if(!email)return c.json({error:'Email Required',message:'Cal.com bookings require the customer email address.'},400);
+      let settings:any={};try{settings=JSON.parse(integration.settings_json||'{}')}catch{}
+      const timeZone=text(settings.time_zone||'UTC',80),start=localDateTimeToIso(date,time,timeZone);if(!start)return c.json({error:'Invalid Time Zone',message:'The configured booking time zone is invalid.'},400);
+      const result=await executeConfiguredIntegrationAction(db,c.env,website.id,'booking','create_booking',{event_type_id:settings.event_type_id,start,name,email,time_zone:timeZone});
+      if(!result.ok)return c.json({error:'External Booking Failed',message:result.message||'The booking provider rejected this request.'},502);
+      const id='book-'+crypto.randomUUID(),now=new Date().toISOString();
+      await db.execute("INSERT INTO website_bookings(id,client_id,website_id,customer_name,customer_email,customer_phone,service,requested_date,requested_time,notes,status,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'external:cal.com',?,?)",[id,website.client_id,website.id,name,email,phone,service||null,date,time,notes,'new',now,now]);
+      await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New external booking request',name+' booked '+(service||'an appointment')+' on '+date+' at '+time+'. Phone: '+phone+'. Email: '+email+'.');
+      await notifyWebsiteOwnerSms(db,c.env,website.client_id,website.id,'New booking from '+name+' for '+date+' at '+time+'. Call '+phone+'.');
+      return c.json({success:true,message:'Your booking has been sent to the external booking provider.',booking_id:id,provider_booking_id:result.data?.booking_id||null},201);
+    }
+    const existing=await db.queryFirst<any>("SELECT id FROM website_bookings WHERE website_id=? AND requested_date=? AND requested_time=? AND status IN ('new','confirmed')",[website.id,date,time]);
+    if(existing)return c.json({error:'Slot Unavailable',message:'That requested time is already reserved. Please choose another time.'},409);
     const id='book-'+crypto.randomUUID(),now=new Date().toISOString();
     try{await db.execute('INSERT INTO website_bookings (id,client_id,website_id,customer_name,customer_email,customer_phone,service,requested_date,requested_time,notes,status,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,\'native\',?,?)',[id,website.client_id,website.id,name,email||null,phone,service||null,date,time,notes,'new',now,now]);}catch(error){return c.json({error:'Slot Unavailable',message:'That requested time has just been reserved. Please choose another time.'},409);}
     await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website booking request',name+' requested '+(service||'an appointment')+' on '+date+' at '+time+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Details: '+notes);
