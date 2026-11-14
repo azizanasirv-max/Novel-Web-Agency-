@@ -161,7 +161,8 @@ export function registerOrderRoutes(app: Hono<Env>) {
     if(b.accepted!==true||signer.length<2)return c.json({error:'Validation Error',message:'Confirm the agreement and enter your full name.'},400);
     if(signature.length>180000||!/^data:image\\/png;base64,[A-Za-z0-9+/=]+$/.test(signature))return c.json({error:'Validation Error',message:'Draw your signature in the signature area before accepting.'},400);
     const now=new Date().toISOString();
-    const snapshot={...agreement,version:String(agreement.version),package_name:order.package_name_snapshot,total_cents:Number(order.total_cents),upfront_cents:Number(order.upfront_cents),accepted_by:signer,accepted_at:now,signature_data_url:signature};
+    const selectedFunctionality=await db.query<any>('SELECT feature,provider,credential_owner,mode,status FROM website_integrations WHERE client_id=? AND website_id IN (SELECT id FROM websites WHERE client_id=?) ORDER BY feature',[user.client_id,user.client_id]);
+    const snapshot={...agreement,version:String(agreement.version),package_name:order.package_name_snapshot,total_cents:Number(order.total_cents),upfront_cents:Number(order.upfront_cents),selected_functionality:selectedFunctionality.map((x:any)=>({feature:x.feature,provider:x.provider,credential_owner:x.credential_owner,mode:x.mode,status:x.status})),accepted_by:signer,accepted_at:now,signature_data_url:signature};
     const snapshotJson=JSON.stringify(snapshot);
     const snapshotHash=crypto.createHash('sha256').update(snapshotJson).digest('hex');
     const acceptanceId='agr-'+crypto.randomUUID();
