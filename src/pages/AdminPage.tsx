@@ -417,6 +417,18 @@ Novel Web Agency`;
     }
   };
 
+  const handleQualifyProspect = async (prospect: Prospect) => {
+    try {
+      const res = await fetch('/api/admin/prospects/' + encodeURIComponent(prospect.id), {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ qualification_status: 'qualified' })
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.message || 'Could not qualify prospect.');
+      await fetchAllData();
+    } catch (err: any) { alert(err.message || 'Could not qualify prospect.'); }
+  };
+
   const handleConvertProspect = async (id: string) => {
     try {
       const res = await fetch(`/api/admin/prospects/${id}/convert`, { method: 'POST' });
@@ -642,15 +654,12 @@ Novel Web Agency`;
                       </span>
                     </td>
                     <td className="py-3 px-3 text-right">
-                      {p.qualification_status !== 'converted' ? (
-                        <button
-                          onClick={() => handleConvertProspect(p.id)}
-                          className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium text-xs shadow-sm"
-                        >
-                          Convert to Client
-                        </button>
-                      ) : (
+                      {p.qualification_status === 'converted' ? (
                         <span className="text-emerald-600 dark:text-emerald-400 font-semibold text-[11px]">Converted</span>
+                      ) : p.qualification_status === 'qualified' ? (
+                        <button onClick={() => handleConvertProspect(p.id)} className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded font-medium text-xs shadow-sm">Convert to Client</button>
+                      ) : (
+                        <button onClick={() => handleQualifyProspect(p)} className="px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded font-medium text-xs shadow-sm">Mark Qualified</button>
                       )}
                     </td>
                   </tr>
@@ -763,7 +772,7 @@ Novel Web Agency`;
 
       {activeTab === 'websites' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Websites</h3>
+          <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Websites</h3><p className="text-xs text-slate-500 mt-1">Create a website after the prospect is qualified and converted. Every website remains linked to its client record.</p></div>
           <form onSubmit={handleCreateWebsite} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
             <select required value={websiteClientId} onChange={e => setWebsiteClientId(e.target.value)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
               <option value="">Select client</option>
