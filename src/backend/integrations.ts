@@ -61,6 +61,19 @@ export async function getCredentialSecretById(db:any,env:any,credentialId:string
   return value;
 }
 
+/** Server-side agent resolver. No route returns the decrypted value to a browser or model. */
+export async function getAgentAuthorizedIntegrationSecret(db:any,env:any,websiteId:string,feature:string):Promise<string|null>{
+  const row=await db.queryFirst<any>(`SELECT c.* FROM website_integrations i
+    JOIN integration_agent_permissions p ON p.integration_id=i.id AND p.website_id=i.website_id
+    JOIN client_integration_credentials c ON c.id=i.credential_id
+    WHERE i.website_id=? AND i.feature=? AND i.mode='external' AND i.status='connected'
+      AND p.can_execute_actions=1 AND c.revoked_at IS NULL LIMIT 1`,[websiteId,feature]);
+  if(!row)return null;
+  const secret=await decryptSecret(row,env);
+  await db.execute('UPDATE client_integration_credentials SET last_used_at=? WHERE id=?',[new Date().toISOString(),row.id]);
+  return secret;
+}
+
 export function registerIntegrationRoutes(app: Hono<Env>) {
   app.post('/api/integrations/credentials/:id/test', requireAdmin, async c => {
     const db = getDb(c.env?.DB);
