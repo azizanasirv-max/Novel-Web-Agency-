@@ -48,3 +48,7 @@ CREATE TABLE IF NOT EXISTS integration_agent_permissions (
   updated_at TEXT NOT NULL,
   UNIQUE(website_id, integration_id)
 );
+
+ALTER TABLE client_integration_credentials ADD COLUMN credential_owner TEXT NOT NULL DEFAULT 'client' CHECK (credential_owner IN ('agency','client'));
+ALTER TABLE client_integration_credentials ADD COLUMN connection_method TEXT NOT NULL DEFAULT 'api_key' CHECK (connection_method IN ('api_key','oauth','delegated'));
+ALTER TABLE client_integration_credentials ADD COLUMN connection_status TEXT NOT NULL DEFAULT 'connected' CHECK (connection_status IN ('not_connected','pending_authorization','connected','needs_reauthorization','revoked','error'));
