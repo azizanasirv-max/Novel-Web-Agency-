@@ -101,15 +101,17 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const db=getDb(c.env?.DB); const id=c.req.param('id'); const old=await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[id]);
     if(!old)return c.json({error:'Not Found'},404);
     const b=await c.req.json().catch(()=>({})); const status=text(b.project_status,40); const progress=Number(b.project_progress);
-    const paid=b.paid_cents===undefined?old.paid_cents:Number(b.paid_cents);
+    // Payment totals are authoritative only when a signed Whop webhook is
+    // verified. Admin project-progress edits must never mark an order paid.
+    if(Object.prototype.hasOwnProperty.call(b,'paid_cents'))return c.json({error:'Forbidden',message:'Payment totals are updated only by verified Whop payment events.'},403);
     if(status&&!['not_started','discovery','design','development','client_review','launch','delivered'].includes(status))return c.json({error:'Validation Error',message:'Invalid project status.'},400);
-    if(!Number.isInteger(progress)||progress<0||progress>100||!Number.isInteger(paid)||paid<0||paid>old.total_cents)return c.json({error:'Validation Error',message:'Invalid progress or payment amount.'},400);
+    if(!Number.isInteger(progress)||progress<0||progress>100)return c.json({error:'Validation Error',message:'Invalid project progress.'},400);
     const delivery=text(b.delivery_url,1000); const review=text(b.review_url,1000); const care=text(b.care_subscription_url,1000);
     for(const u of [delivery,review,care])if(u){try{const x=new URL(u);if(x.protocol!=='https:')throw 0;}catch{return c.json({error:'Validation Error',message:'Links must be valid HTTPS URLs.'},400);}}
-    const now=new Date().toISOString(); const payStatus=paid>=old.total_cents?'paid':paid>0?'partially_paid':old.payment_status;
-    await db.execute('UPDATE client_orders SET project_status=?,project_progress=?,paid_cents=?,payment_status=?,delivery_url=?,review_url=?,care_subscription_url=?,delivery_approved_at=CASE WHEN ? IS NOT NULL AND ?=100 THEN COALESCE(delivery_approved_at,?) ELSE delivery_approved_at END,updated_at=? WHERE id=?',
-      [status||old.project_status,progress,paid,payStatus,delivery||old.delivery_url,review||old.review_url,care||old.care_subscription_url,delivery||null,progress,now,now,id]);
-    await logAuditEvent(db,c.get('user').id,old.client_id,'CLIENT_ORDER_UPDATED','CLIENT_ORDER',id,{project_status:status||old.project_status,project_progress:progress,paid_cents:paid},c.req.header('cf-connecting-ip')||null);
+    const now=new Date().toISOString();
+    await db.execute('UPDATE client_orders SET project_status=?,project_progress=?,delivery_url=?,review_url=?,care_subscription_url=?,delivery_approved_at=CASE WHEN ? IS NOT NULL AND ?=100 THEN COALESCE(delivery_approved_at,?) ELSE delivery_approved_at END,updated_at=? WHERE id=?',
+      [status||old.project_status,progress,delivery||old.delivery_url,review||old.review_url,care||old.care_subscription_url,delivery||null,progress,now,now,id]);
+    await logAuditEvent(db,c.get('user').id,old.client_id,'CLIENT_ORDER_UPDATED','CLIENT_ORDER',id,{project_status:status||old.project_status,project_progress:progress},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,order:await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[id])});
   });
   app.get('/api/portal/order', requireAuth, async c => {
@@ -178,7 +180,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     const order=await db.queryFirst<any>('SELECT o.*,cl.contact_email,cl.name AS client_name FROM client_orders o JOIN clients cl ON cl.id=o.client_id WHERE o.client_id=?',[user.client_id]);
     if(!order?.agreement_accepted_at)return c.json({error:'Conflict',message:'Accept the in-app agreement before paying.'},409);
     if(!order.package_key||!Number.isSafeInteger(Number(order.total_cents))||Number(order.total_cents)<100)return c.json({error:'Conflict',message:'Select and save a package before paying.'},409);
-    if(['paid','skipped_test'].includes(order.payment_status))return c.json({error:'Conflict',message:'This order is already settled.'},409);
+    if(order.payment_status==='paid'return c.json({error:'Conflict',message:'This order is already settled.'},409);
     const b=await c.req.json().catch(()=>({}));
     const choice=b.choice==='full'?'full':b.choice==='deposit'?'deposit':'';
     if(!choice)return c.json({error:'Validation Error',message:'A valid payment stage is required.'},400);
@@ -273,7 +275,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     }
     await db.execute('INSERT INTO client_order_payment_intents (id,order_id,client_id,plan_id,choice,amount_cents,checkout_url,status,created_at,updated_at,checkout_version,checkout_configuration_id) VALUES (?,?,?,?,?,?,?,\'pending\',?,?,4,?)',
       [paymentIntentId,order.id,user.client_id,createdPlanId,choice,amountCents,purchaseUrl,now,now,checkoutConfigurationId]);
-    await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=? AND payment_status NOT IN ('paid','skipped_test')",[choice,now,order.id]);
+    await db.execute("UPDATE client_orders SET payment_choice=?,payment_status='pending',updated_at=? WHERE id=? AND payment_status <> 'paid'",[choice,now,order.id]);
     await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_CHECKOUT_CREATED','CLIENT_ORDER',order.id,{choice,amount_cents:amountCents,redirect_url:redirectUrl,checkout_configuration_id:checkoutConfigurationId,variant_id:createdPlanId},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,checkout_url:purchaseUrl,redirect_url:redirectUrl,amount_cents:amountCents,plan_id:createdPlanId,variant_id:createdPlanId,checkout_configuration_id:checkoutConfigurationId});
   });
@@ -412,19 +414,5 @@ export function registerOrderRoutes(app: Hono<Env>) {
     await db.execute('UPDATE client_order_agreement_acceptances SET email_status=?,email_sent_at=?,email_error=?,updated_at=? WHERE id=?',[result.status,result.status==='sent'?now:null,result.error||null,now,record.id]);
     return c.json({success:result.status==='sent',email_status:result.status,email_error:result.error||null,message:result.status==='sent'?'Agreement copy emailed successfully.':result.status==='pending_configuration'?'Email is not configured yet.':'Email delivery failed. Please retry later.'});
   });
-  // Temporary test bypass remains available only to the existing designated test account.
-  app.post('/api/portal/order/payment-skip', requireAuth, async c => {
-    const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-    const db=getDb(c.env?.DB);
-    const client=await db.queryFirst<any>('SELECT contact_email FROM clients WHERE id=?',[user.client_id]);
-    if(String(client?.contact_email||'').trim().toLowerCase()!=='novelwebagency@gmail.com')return c.json({error:'Forbidden',message:'The temporary payment skip is restricted to the designated test client.'},403);
-    const order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
-    if(!order?.agreement_accepted_at||!order?.package_key)return c.json({error:'Conflict',message:'Complete the agreement and select a package before using the test skip.'},409);
-    if(['paid','skipped_test'].includes(order.payment_status))return c.json({error:'Conflict',message:'This order is already settled.'},409);
-    const now=new Date().toISOString();
-    await db.execute("UPDATE client_order_payment_intents SET status='failed',updated_at=? WHERE order_id=? AND status='pending'",[now,order.id]);
-    await db.execute("UPDATE client_orders SET payment_status='skipped_test',updated_at=? WHERE id=?",[now,order.id]);
-    await logAuditEvent(db,user.id,user.client_id,'CLIENT_ORDER_PAYMENT_SKIPPED_TEST','CLIENT_ORDER',order.id,{temporary:true},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,temporary:true,payment_status:'skipped_test',message:'Temporary test payment skip applied. No payment was made.'});
-  });
+  // No test bypass: order settlement is exclusively driven by verified Whop webhooks.
 }
