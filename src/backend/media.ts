@@ -6,6 +6,17 @@ import crypto from 'node:crypto';
 
 const allowed = new Set(['image/jpeg','image/png','image/webp','image/avif']);
 export function registerMediaRoutes(app: Hono<Env>) {
+  app.get('/api/media/status', requireAdmin, async c => {
+    const privateKey = c.env?.IMAGEKIT_PRIVATE_KEY;
+    const publicKey = c.env?.IMAGEKIT_PUBLIC_KEY;
+    const endpoint = c.env?.IMAGEKIT_URL_ENDPOINT;
+    if (!privateKey || !publicKey || !endpoint) return c.json({configured:false,connected:false,message:'ImageKit Worker secrets are incomplete.'});
+    try {
+      const response = await fetch('https://api.imagekit.io/v1/files?limit=1', {headers:{Authorization:'Basic '+btoa(String(privateKey)+':')}});
+      if (!response.ok) return c.json({configured:true,connected:false,message:'ImageKit rejected the server credential. Check the private key.'});
+      return c.json({configured:true,connected:true,endpoint:String(endpoint),message:'ImageKit API authentication succeeded.'});
+    } catch { return c.json({configured:true,connected:false,message:'Could not reach ImageKit API.'}); }
+  });
   app.post('/api/media/websites/:websiteId/upload', requireAuth, async c => {
     const user = c.get('user');
     const db = getDb(c.env?.DB);
