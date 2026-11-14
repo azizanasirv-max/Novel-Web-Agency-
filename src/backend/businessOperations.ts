@@ -18,6 +18,23 @@ async function ownedSite(db:any,websiteId:string,user:any,adminOnly=false){
 }
 function validEmail(v:string){return !v||/^\S+@\S+\.\S+$/.test(v);}
 export function registerBusinessOperationsRoutes(app:Hono<Env>){
+ app.get('/api/public/websites/:id/services',async c=>{
+  const db=getDb(c.env?.DB),site=await db.queryFirst<any>("SELECT id FROM websites WHERE id=? AND status='active'",[c.req.param('id')]);
+  if(!site)return c.json({error:'Not Found'},404);
+  return c.json({services:await db.query('SELECT id,name,description,category,duration_minutes,price_label FROM website_service_catalog WHERE website_id=? AND is_active=1 ORDER BY sort_order,name',[site.id])});
+ });
+ app.get('/api/public/websites/:id/availability',async c=>{
+  const db=getDb(c.env?.DB),site=await db.queryFirst<any>("SELECT id FROM websites WHERE id=? AND status='active'",[c.req.param('id')]);
+  if(!site)return c.json({error:'Not Found'},404);
+  const date=t(c.req.query('date'),10);if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(date))return c.json({error:'Validation Error',message:'Provide date as YYYY-MM-DD.'},400);
+  const day=new Date(date+'T00:00:00Z').getUTCDay();
+  const staff=await db.query<any>(`SELECT s.id,s.name,s.role,a.start_time,a.end_time FROM website_staff s
+   JOIN website_staff_availability a ON a.staff_id=s.id AND a.client_id=s.client_id AND a.website_id=s.website_id
+   WHERE s.website_id=? AND s.is_active=1 AND a.weekday=? AND a.is_available=1 ORDER BY s.name,a.start_time`,[site.id,day]);
+  const bookings=await db.query<any>("SELECT staff_id,requested_time FROM website_bookings WHERE website_id=? AND requested_date=? AND status IN ('new','confirmed') AND staff_id IS NOT NULL",[site.id,date]);
+  const busy=new Set(bookings.map((b:any)=>b.staff_id+'|'+b.requested_time));
+  return c.json({date,weekday:day,staff:staff.map((s:any)=>({...s,is_booked:busy.has(s.id+'|'+s.start_time)}))});
+ });
  // Public estimate request intake. Stored in NexusWeb first; external workflow is optional.
  app.post('/api/public/websites/:id/estimates',async c=>{
   const db=getDb(c.env?.DB),site=await db.queryFirst<any>("SELECT id,client_id,status FROM websites WHERE id=? AND status='active'",[c.req.param('id')]);
