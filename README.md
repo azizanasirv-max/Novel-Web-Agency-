@@ -37,3 +37,7 @@ Pushes to `main` run GitHub Actions verification and Cloudflare deployment. Requ
 ## Security
 
 Admin routes require an administrator session. Client API access is tenant-scoped using the authenticated session. Preview approval verifies website ownership. Magic-link and session tokens are stored as hashes. Internal project notes and internal-only updates are excluded from client-facing responses.
+
+## Website preview access
+
+Managed website-build preview links are signed with a random 256-bit token whose SHA-256 hash is stored in D1. Each link is valid for five days. The same URL and token remain valid when the build moves from agency review to client review; approving a build must not rotate the token. Administrators can issue a fresh five-day link when needed. Standalone source-build preview sessions use an HttpOnly, Secure, SameSite=Strict cookie with a five-day lifetime.
