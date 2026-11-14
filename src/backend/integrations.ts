@@ -91,6 +91,16 @@ export async function getCredentialSecretById(db:any,env:any,credentialId:string
   return value;
 }
 
+export async function executeConfiguredIntegrationAction(db:any,env:any,websiteId:string,feature:string,action:string,payload:any){
+ const integration=await db.queryFirst("SELECT * FROM website_integrations WHERE website_id=? AND feature=? AND mode='external' AND status='connected'",[websiteId,feature]);
+ if(!integration)return{ok:false,message:'No connected external provider.'};
+ const resolved=await integrationCredential(db,env,integration);if(!resolved)return{ok:false,message:'Integration credential is missing or revoked.'};
+ const started=Date.now(),result=await executeProviderAction({feature,provider:integration.provider,secret:resolved.secret,action,payload,settings:JSON.parse(integration.settings_json||'{}')});
+ await recordUsage(db,{client_id:integration.client_id,website_id:websiteId,integration_id:integration.id,credential_id:resolved.row.id,provider:result.provider||integration.provider,feature,action,status:result.ok?'success':'error',http_status:result.httpStatus,latency_ms:Date.now()-started,error_code:result.ok?null:'provider_action_failed'});
+ await db.execute('UPDATE client_integration_credentials SET last_used_at=? WHERE id=?',[new Date().toISOString(),resolved.row.id]);
+ return result;
+}
+
 /** Server-side agent resolver. No route returns the decrypted value to a browser or model. */
 export async function getAgentAuthorizedIntegrationSecret(db:any,env:any,websiteId:string,feature:string):Promise<string|null>{
   const row=await db.queryFirst(`SELECT c.* FROM website_integrations i
