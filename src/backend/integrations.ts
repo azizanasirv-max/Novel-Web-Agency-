@@ -138,7 +138,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     const clientIdSecret=String(c.env?.STRIPE_CONNECT_CLIENT_ID||'');if(!clientIdSecret)return c.json({error:'OAuth Not Configured',message:'Set STRIPE_CONNECT_CLIENT_ID before connecting Stripe accounts.'},503);
     const state=randomHex(),stateHash=await sha256(state),now=new Date(),expires=new Date(now.getTime()+10*60*1000).toISOString();
-    await db.execute('INSERT INTO integration_oauth_states(id,state_hash,client_id,website_id,feature,credential_owner,provider,created_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',['oauth-'+crypto.randomUUID(),stateHash,clientId,websiteId,feature,owner,'stripe',user.id,expires,now.toISOString()]);
+    await db.execute('INSERT INTO integration_oauth_states_v2(id,state_hash,client_id,website_id,feature,credential_owner,provider,created_by,expires_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',['oauth-'+crypto.randomUUID(),stateHash,clientId,websiteId,feature,owner,'stripe',user.id,expires,now.toISOString()]);
     const redirect=(c.env?.APP_URL||new URL(c.req.url).origin).replace(/\/+$/,'')+'/api/integrations/oauth/stripe/callback';
     const url=new URL('https://connect.stripe.com/oauth/authorize');url.searchParams.set('response_type','code');url.searchParams.set('client_id',clientIdSecret);url.searchParams.set('scope','read_write');url.searchParams.set('state',state);url.searchParams.set('redirect_uri',redirect);
     return c.json({authorization_url:url.toString(),expires_at:expires});
@@ -146,9 +146,9 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   app.get('/api/integrations/oauth/stripe/callback',async c=>{
     const db=getDb(c.env?.DB),state=String(c.req.query('state')||''),code=String(c.req.query('code')||''),error=String(c.req.query('error')||'');
     if(error||!state||!code)return c.html('<h1>Stripe connection not completed</h1><p>Return to NexusWeb and try again.</p>',400);
-    const stateHash=await sha256(state),row=await db.queryFirst('SELECT * FROM integration_oauth_states WHERE state_hash=? AND used_at IS NULL AND expires_at>?',[stateHash,new Date().toISOString()]);
+    const stateHash=await sha256(state),row=await db.queryFirst('SELECT * FROM integration_oauth_states_v2 WHERE state_hash=? AND used_at IS NULL AND expires_at>?',[stateHash,new Date().toISOString()]);
     if(!row)return c.html('<h1>Invalid or expired authorization</h1><p>Start a new connection from NexusWeb.</p>',400);
-    const now=new Date().toISOString(),consumed=await db.execute('UPDATE integration_oauth_states SET used_at=? WHERE id=? AND used_at IS NULL AND expires_at>?',[now,row.id,now]);if(!consumed.changes)return c.html('<h1>Authorization already used</h1><p>Start a new connection from NexusWeb.</p>',409);
+    const now=new Date().toISOString(),consumed=await db.execute('UPDATE integration_oauth_states_v2 SET used_at=? WHERE id=? AND used_at IS NULL AND expires_at>?',[now,row.id,now]);if(!consumed.changes)return c.html('<h1>Authorization already used</h1><p>Start a new connection from NexusWeb.</p>',409);
     const clientSecret=String(c.env?.STRIPE_CONNECT_CLIENT_SECRET||'');if(!clientSecret)return c.html('<h1>Stripe OAuth is not configured</h1><p>Contact the agency administrator.</p>',503);
     const redirect=(c.env?.APP_URL||new URL(c.req.url).origin).replace(/\/+$/,'')+'/api/integrations/oauth/stripe/callback';
     const form=new URLSearchParams({grant_type:'authorization_code',code,client_secret:clientSecret,redirect_uri:redirect});
