@@ -1889,7 +1889,11 @@ app.post('/api/public/websites/:id/enquiries', async (c) => {
   const limit = await checkRateLimit(db, 'public_enquiry', limitKey, 6, 60 * 60 * 1000, { secret: c.env?.RATE_LIMIT_SECRET, isProduction: isProductionEnv(c) });
   if (!limit.allowed) return c.json({ error: 'Too Many Requests', message: 'Please wait before sending another enquiry.' }, 429);
   const id = 'enq-' + crypto.randomUUID();
-  await db.execute('INSERT INTO website_enquiries (id, client_id, website_id, name, email, phone, service, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.client_id, website.id, name, email || null, phone, service || null, message, new Date(now).toISOString()]);
+  const submittedAt=new Date(now).toISOString();
+  const existingCustomer=await db.queryFirst<any>('SELECT id FROM website_customers WHERE website_id=? AND phone=?',[website.id,phone]);
+  if(existingCustomer)await db.execute('UPDATE website_customers SET name=?,email=?,last_seen_at=? WHERE id=?',[name,email||null,submittedAt,existingCustomer.id]);
+  else await db.execute('INSERT INTO website_customers(id,client_id,website_id,name,email,phone,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)',['cust-'+crypto.randomUUID(),website.client_id,website.id,name,email||null,phone,submittedAt,submittedAt]);
+  await db.execute('INSERT INTO website_enquiries (id, client_id, website_id, name, email, phone, service, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.client_id, website.id, name, email || null, phone, service || null, message, submittedAt]);
   await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website enquiry / estimate request',name+' submitted a request. Service: '+(service||'not specified')+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Message: '+message);
   await notifyWebsiteOwnerSms(db,c.env,website.client_id,website.id,'New website enquiry from '+name+'. Call '+phone+'. '+message);
   return c.json({ success: true, message: 'Your enquiry has been sent.' }, 201);
