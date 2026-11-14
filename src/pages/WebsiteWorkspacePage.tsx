@@ -141,37 +141,18 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
 
   const upload = async (file?: File) => {
     if (!file || !current) return;
-    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024) {
-      setMessage('Choose a JPG, PNG or WebP image under 5 MB.'); return;
+    if (!['image/jpeg','image/png','image/webp','image/avif'].includes(file.type) || file.size > 5*1024*1024) {
+      setMessage('Choose a JPG, PNG, WebP or AVIF image under 5 MB.'); return;
     }
-    setBusy(true); setMessage('');
+    setBusy(true); setMessage('Uploading securely to ImageKit…');
     try {
-      let uploadFile = file;
-      try {
-        const bitmap = await createImageBitmap(file);
-        const scale = Math.min(1, 1800 / Math.max(bitmap.width, bitmap.height));
-        const canvas = document.createElement('canvas');
-        canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-        canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-        const context = canvas.getContext('2d');
-        if (context) {
-          context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
-          const compressed = await new Promise<Blob | null>(resolve => canvas.toBlob(resolve, 'image/webp', 0.78));
-          if (compressed && compressed.size < file.size) uploadFile = new File([compressed], file.name.replace(/\.[^.]+$/, '.webp'), { type: 'image/webp' });
-        }
-        bitmap.close();
-      } catch { /* Keep the original image if browser compression is unavailable. */ }
-      if (uploadFile.size > 600 * 1024) throw new Error('This account has no image storage bucket yet. Choose a smaller image (under 600 KB).');
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader(); reader.onload = () => resolve(String(reader.result)); reader.onerror = reject; reader.readAsDataURL(uploadFile);
-      });
-      const result = await call('/api/admin/websites/' + encodeURIComponent(current.id) + '/assets', {
-        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ file_name: uploadFile.name, content_type: uploadFile.type, data_url: dataUrl })
-      });
-      update('hero_asset_id', result.asset.id);
+      const form = new FormData();
+      form.append('file',file);
+      const result = await call('/api/media/websites/'+encodeURIComponent(current.id)+'/upload',{method:'POST',body:form});
+      update('hero_asset_id',result.asset.id);
       setAssetUrl(result.asset.url);
-      setMessage('Image uploaded. Save to publish the new image.');
-    } catch (e: any) { setMessage(e.message); }
+      setMessage('Image uploaded to ImageKit. Save the website to use it.');
+    } catch(e:any) { setMessage(e.message); }
     finally { setBusy(false); }
   };
 
