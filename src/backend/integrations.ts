@@ -13,9 +13,11 @@ const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
 
 async function encryptionKey(env: any): Promise<CryptoKey> {
-  // Use a dedicated high-entropy secret for credential encryption, isolated from rate-limit signing.
-  const root = String(env?.CREDENTIALS_ENCRYPTION_KEY || '');
-  if (root.length < 32) throw new Error('CREDENTIALS_ENCRYPTION_KEY must contain at least 32 characters before the credential vault can be used.');
+  // Prefer a dedicated vault key. If it has not been provisioned yet, retain
+  // compatibility with the existing RATE_LIMIT_SECRET-derived vault so
+  // current credentials remain decryptable and new credentials can be saved.
+  const root = String(env?.CREDENTIALS_ENCRYPTION_KEY || env?.RATE_LIMIT_SECRET || '');
+  if (root.length < 32) throw new Error('Credential vault is unavailable: configure a 32+ character CREDENTIALS_ENCRYPTION_KEY or RATE_LIMIT_SECRET.');
   const material = await crypto.subtle.importKey('raw', encoder.encode(root), 'HKDF', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name:'HKDF', hash:'SHA-256', salt:encoder.encode('Novel Web Agency credential vault v1'), info:encoder.encode('AES-256-GCM tenant credential encryption') },
@@ -119,9 +121,11 @@ export async function getAgentAuthorizedIntegrationSecret(db:any,env:any,website
 }
 
 export function registerIntegrationRoutes(app: Hono<Env>) {
-  app.post('/api/integrations/credentials/:id/test', requireAdmin, async c => {
+  app.post('/api/integrations/credentials/:id/test', requireAuth, async c => {
+    const user=c.get('user');
     const db=getDb(c.env?.DB),row=await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id=? AND revoked_at IS NULL',[c.req.param('id')]);
     if(!row)return c.json({error:'Not Found',message:'Credential not found.'},404);
+    if(user.role!=='admin'&&row.client_id!==user.client_id)return c.json({error:'Forbidden'},403);
     const integration=await db.queryFirst('SELECT * FROM website_integrations WHERE credential_id=? AND client_id=? ORDER BY updated_at DESC LIMIT 1',[row.id,row.client_id]);
     if(!integration)return c.json({success:false,provider_verified:false,message:'Credential is stored but is not assigned to a website feature.'},409);
     const started=Date.now();
