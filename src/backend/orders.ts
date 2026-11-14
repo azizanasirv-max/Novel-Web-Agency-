@@ -118,10 +118,21 @@ export function registerOrderRoutes(app: Hono<Env>) {
     let order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE client_id=?',[user.client_id]);
     if(!order){const id='ord-'+crypto.randomUUID();const now=new Date().toISOString();await db.execute('INSERT INTO client_orders (id,client_id,created_at,updated_at) VALUES (?,?,?,?)',[id,user.client_id,now,now]);order=await db.queryFirst<any>('SELECT * FROM client_orders WHERE id=?',[id]);}
     let details:any={};try{details=JSON.parse(order.business_details_json||'{}');}catch{}
-    const website=await db.queryFirst<any>("SELECT preview_url FROM websites WHERE client_id=? AND preview_url IS NOT NULL AND preview_url!='' ORDER BY created_at DESC LIMIT 1",[user.client_id]);
+    const website=await db.queryFirst<any>(
+      `SELECT w.id, w.name, w.preview_url, w.approval_status,
+              b.id AS latest_build_id, b.build_number, b.status AS build_status,
+              b.internal_approved_at, b.client_approved_at, b.preview_expires_at
+       FROM websites w
+       LEFT JOIN website_builds b ON b.id = (
+         SELECT b2.id FROM website_builds b2 WHERE b2.website_id = w.id ORDER BY b2.build_number DESC LIMIT 1
+       )
+       WHERE w.client_id = ? AND w.preview_url IS NOT NULL AND w.preview_url != ''
+       ORDER BY w.updated_at DESC LIMIT 1`, [user.client_id]
+    );
     details.preview_url=details.preview_url||website?.preview_url||'';
+    const onboardingPreview=website?{...website}:null;
     const hostingCancellation=await db.queryFirst<any>('SELECT id,status,requested_at,processed_at,agency_note FROM client_order_hosting_cancellation_requests WHERE order_id=? ORDER BY requested_at DESC LIMIT 1',[order.id]);
-    return c.json({order,hostingCancellation,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement,careConsent:await db.queryFirst<any>('SELECT id,plan_key,amount_cents,first_charge_date,billing_timezone,renewal_rule,cancellation_terms,consent_version,signer_name,accepted_at FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id])});
+    return c.json({order,onboardingPreview,hostingCancellation,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement,careConsent:await db.queryFirst<any>('SELECT id,plan_key,amount_cents,first_charge_date,billing_timezone,renewal_rule,cancellation_terms,consent_version,signer_name,accepted_at FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id])});
   });
   app.put('/api/portal/order', requireAuth, async c => {
     const user=c.get('user');if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
