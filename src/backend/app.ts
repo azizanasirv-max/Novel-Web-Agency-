@@ -897,6 +897,18 @@ app.post('/api/admin/prospects/:id/convert', requireAdmin, async (c) => {
     'UPDATE prospects SET qualification_status = ?, converted_client_id = ?, updated_at = ? WHERE id = ?',
     ['converted', clientId, now, id]
   );
+  // Initialize the existing client-order record at conversion time so the
+  // invitation, preview-first onboarding, agreement and Whop payment stages
+  // all continue against the same client tenant and order.
+  const existingOrder = await db.queryFirst<{ id: string }>(
+    'SELECT id FROM client_orders WHERE client_id = ? LIMIT 1', [clientId]
+  );
+  if (!existingOrder) {
+    await db.execute(
+      'INSERT INTO client_orders (id, client_id, created_at, updated_at) VALUES (?, ?, ?, ?)',
+      ['ord-' + crypto.randomUUID(), clientId, now, now]
+    );
+  }
   await logAuditEvent(db, c.get('user').id, clientId, 'PROSPECT_CONVERTED', 'PROSPECT', id, { email }, c.req.header('cf-connecting-ip') || null);
   const updatedClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   return c.json({ success: true, client: updatedClient, message: 'Prospect successfully converted to client tenant.' });
