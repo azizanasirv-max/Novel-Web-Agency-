@@ -56,6 +56,7 @@ async function sha256(value:string){const digest=await crypto.subtle.digest('SHA
 async function recordUsage(db:any,input:any){await db.execute('INSERT INTO integration_usage_events(id,client_id,website_id,integration_id,credential_id,provider,feature,action,status,http_status,latency_ms,units,error_code,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)',['usage-'+crypto.randomUUID(),input.client_id,input.website_id,input.integration_id||null,input.credential_id||null,input.provider,input.feature,input.action,input.status,input.http_status??null,input.latency_ms??null,input.units??1,input.error_code||null,new Date().toISOString()]);}
 async function integrationCredential(db:any,env:any,integration:any){if(!integration?.credential_id)return null;const row=await db.queryFirst('SELECT * FROM client_integration_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND (website_id=? OR website_id IS NULL)',[integration.credential_id,integration.client_id,integration.website_id]);if(!row)return null;return{row,secret:await decryptSecret(row,env)};}
 export async function executeAuthorizedIntegrationAction(db:any,env:any,websiteId:string,feature:string,action:string,payload:any,userId?:string){
+ if(feature==='payments')return{ok:false,status:410,message:'Website payment processing is not supported by NexusWeb.'};
  const integration=await db.queryFirst('SELECT * FROM website_integrations WHERE website_id=? AND feature=? AND mode=\'external\' AND status=\'connected\'',[websiteId,feature]);
  if(!integration)return{ok:false,status:409,message:'No connected external integration is configured.'};
  const permission=await db.queryFirst('SELECT can_execute_actions FROM integration_agent_permissions WHERE integration_id=? AND website_id=? AND client_id=?',[integration.id,websiteId,integration.client_id]);
@@ -93,6 +94,7 @@ export async function getCredentialSecretById(db:any,env:any,credentialId:string
 }
 
 export async function executeConfiguredIntegrationAction(db:any,env:any,websiteId:string,feature:string,action:string,payload:any):Promise<{ok:boolean;message:string;httpStatus?:number;data?:any}>{
+ if(feature==='payments')return{ok:false,message:'Website payment processing is not supported by NexusWeb.'};
  const integration=await db.queryFirst("SELECT * FROM website_integrations WHERE website_id=? AND feature=? AND mode='external' AND status='connected'",[websiteId,feature]);
  if(!integration)return{ok:false,message:'No connected external provider.'};
  const resolved=await integrationCredential(db,env,integration);if(!resolved)return{ok:false,message:'Integration credential is missing or revoked.'};
