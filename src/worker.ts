@@ -56,7 +56,11 @@ export default {
         const db = getDb(env?.DB);
         const asset = await db.queryFirst<any>('SELECT content_type, object_key, data_base64, imagekit_url FROM website_assets WHERE id = ?', [id]);
         if (!asset) return new Response('Not found', { status: 404 });
-        if (asset.imagekit_url) return Response.redirect(asset.imagekit_url, 302);
+        if (asset.imagekit_url) {
+          const upstream = await fetch(asset.imagekit_url, { headers: { 'accept': 'image/avif,image/webp,image/*' } });
+          if (!upstream.ok || !upstream.body) return new Response('Asset unavailable', { status: 502 });
+          return new Response(upstream.body, { headers: { 'content-type': asset.content_type || upstream.headers.get('content-type') || 'application/octet-stream', 'cache-control': 'public, max-age=86400', 'x-content-type-options': 'nosniff' } });
+        }
         if (asset.object_key && env?.STORAGE) {
           const object = await env.STORAGE.get(asset.object_key);
           if (!object) return new Response('Not found', { status: 404 });
@@ -86,7 +90,11 @@ export default {
         if (tokenHash !== build.preview_token_hash) return new Response('Not found', { status: 404 });
         const website = await db.queryFirst<any>('SELECT id, name, slug FROM websites WHERE id = ?', [build.website_id]);
         if (!website) return new Response('Preview unavailable', { status: 404 });
-        return renderWebsite({ ...website, config_json: build.snapshot_json, status: 'preview' });
+        const preview = renderWebsite({ ...website, config_json: build.snapshot_json, status: 'preview' });
+        const headers = new Headers(preview.headers);
+        headers.set('cache-control', 'no-store, max-age=0');
+        headers.set('referrer-policy', 'no-referrer');
+        return new Response(preview.body, { status: preview.status, headers });
       } catch (error) {
         console.error('[WEBSITE_PREVIEW]', error);
         return new Response('Preview unavailable', { status: 503 });
