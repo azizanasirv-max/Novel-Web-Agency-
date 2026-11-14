@@ -157,10 +157,11 @@ export function registerOrderRoutes(app: Hono<Env>) {
       const saved=await db.queryFirst<any>('SELECT email_status,email_sent_at FROM client_order_agreement_acceptances WHERE order_id=?',[order.id]);
       return c.json({success:true,order,email_status:saved?.email_status||'legacy_record',message:'This agreement was already accepted.'});
     }
-    const b=await c.req.json().catch(()=>({}));const signer=text(b.signer,120);
-    if(b.accepted!==true||signer.length<2)return c.json({error:'Validation Error',message:'Tick the agreement box and enter your full name.'},400);
+    const b=await c.req.json().catch(()=>({}));const signer=text(b.signer,120);const signature=typeof b.signature_data_url==='string'?b.signature_data_url:'';
+    if(b.accepted!==true||signer.length<2)return c.json({error:'Validation Error',message:'Confirm the agreement and enter your full name.'},400);
+    if(signature.length>180000||!/^data:image\\/png;base64,[A-Za-z0-9+/=]+$/.test(signature))return c.json({error:'Validation Error',message:'Draw your signature in the signature area before accepting.'},400);
     const now=new Date().toISOString();
-    const snapshot={...agreement,version:String(agreement.version),package_name:order.package_name_snapshot,total_cents:Number(order.total_cents),upfront_cents:Number(order.upfront_cents),accepted_by:signer,accepted_at:now};
+    const snapshot={...agreement,version:String(agreement.version),package_name:order.package_name_snapshot,total_cents:Number(order.total_cents),upfront_cents:Number(order.upfront_cents),accepted_by:signer,accepted_at:now,signature_data_url:signature};
     const snapshotJson=JSON.stringify(snapshot);
     const snapshotHash=crypto.createHash('sha256').update(snapshotJson).digest('hex');
     const acceptanceId='agr-'+crypto.randomUUID();
