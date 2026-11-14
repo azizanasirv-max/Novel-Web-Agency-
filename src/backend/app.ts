@@ -2052,22 +2052,6 @@ app.get('/api/portal/onboarding/payment-status', requireAuth, async (c) => {
   return c.json({paid:client?.payment_stage==='paid',stage:client?.onboarding_stage,payment_stage:client?.payment_stage,intent:latest||null});
 });
 
-// TEMPORARY TEST-ONLY BYPASS: remove this route and the matching UI before accepting real clients.
-const TEMPORARY_TEST_PAYMENT_SKIP_ENABLED = true;
-app.post('/api/portal/onboarding/payment-skip', requireAuth, async (c) => {
-  const user=c.get('user');
-  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-  if(!TEMPORARY_TEST_PAYMENT_SKIP_ENABLED)return c.json({error:'Not Available'},404);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<any>('SELECT onboarding_stage,payment_stage,contact_email FROM clients WHERE id=?',[user.client_id]);
-  if(String(client?.contact_email||'').trim().toLowerCase()!=='novelwebagency@gmail.com')return c.json({error:'Forbidden',message:'The temporary payment skip is restricted to the designated test client.'},403);
-  if(client?.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'The test-only skip is available only while this client is at the payment step.'},409);
-  const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET payment_stage='skipped_test',onboarding_stage='onboarding',updated_at=? WHERE id=?",[now,user.client_id]);
-  await logAuditEvent(db,user.id,user.client_id,'CLIENT_PAYMENT_SKIPPED_TEST','CLIENT_ONBOARDING',user.client_id,{temporary:true},c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,next_stage:'onboarding',payment_status:'skipped_test',temporary:true});
-});
-
 app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
   const user=c.get('user');
   if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
