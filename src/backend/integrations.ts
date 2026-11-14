@@ -69,8 +69,18 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     try {
       const value = await decryptSecret(row,c.env);
       if (!value) return c.json({success:false,message:'Credential could not be decrypted.'},503);
+      let providerVerified=false;
+      if(row.provider==='stripe'){
+        const response=await fetch('https://api.stripe.com/v1/account',{headers:{Authorization:'Bearer '+value}});
+        providerVerified=response.ok;
+        if(!response.ok)return c.json({success:false,provider_verified:false,message:'Stripe rejected this API key. Check that it is active and belongs to the intended account.'},200);
+      } else if(row.provider==='other' && String(row.label||'').toLowerCase().includes('resend')){
+        const response=await fetch('https://api.resend.com/domains',{headers:{Authorization:'Bearer '+value}});
+        providerVerified=response.ok;
+        if(!response.ok)return c.json({success:false,provider_verified:false,message:'Resend rejected this API key. Check the key and account permissions.'},200);
+      }
       await db.execute('UPDATE client_integration_credentials SET last_used_at = ? WHERE id = ?', [new Date().toISOString(),row.id]);
-      return c.json({success:true,message:'Credential encryption and server-side decryption verified. Provider acceptance has not been tested.'});
+      return c.json({success:true,provider_verified:providerVerified,message:providerVerified?'Credential decryption and provider API authentication both succeeded.':'Credential encryption and server-side decryption verified. This provider does not yet have a live connectivity adapter.'});
     } catch { return c.json({success:false,message:'Credential decryption failed. Check the vault encryption secret.'},503); }
   });
   app.get('/api/integrations/credentials', requireAuth, async c => {
