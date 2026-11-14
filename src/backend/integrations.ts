@@ -148,7 +148,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if(error||!state||!code)return c.html('<h1>Stripe connection not completed</h1><p>Return to NexusWeb and try again.</p>',400);
     const stateHash=await sha256(state),row=await db.queryFirst('SELECT * FROM integration_oauth_states WHERE state_hash=? AND used_at IS NULL AND expires_at>?',[stateHash,new Date().toISOString()]);
     if(!row)return c.html('<h1>Invalid or expired authorization</h1><p>Start a new connection from NexusWeb.</p>',400);
-    const now=new Date().toISOString();await db.execute('UPDATE integration_oauth_states SET used_at=? WHERE id=? AND used_at IS NULL',[now,row.id]);
+    const now=new Date().toISOString(),consumed=await db.execute('UPDATE integration_oauth_states SET used_at=? WHERE id=? AND used_at IS NULL AND expires_at>?',[now,row.id,now]);if(!consumed.changes)return c.html('<h1>Authorization already used</h1><p>Start a new connection from NexusWeb.</p>',409);
     const clientSecret=String(c.env?.STRIPE_CONNECT_CLIENT_SECRET||'');if(!clientSecret)return c.html('<h1>Stripe OAuth is not configured</h1><p>Contact the agency administrator.</p>',503);
     const redirect=(c.env?.APP_URL||new URL(c.req.url).origin).replace(/\/+$/,'')+'/api/integrations/oauth/stripe/callback';
     const form=new URLSearchParams({grant_type:'authorization_code',code,client_secret:clientSecret,redirect_uri:redirect});
@@ -160,7 +160,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[row.website_id,'payments']),integrationId=existing?.id||'int-'+crypto.randomUUID();
     if(existing)await db.execute("UPDATE website_integrations SET provider='Stripe',credential_owner=?,mode='external',status='connected',credential_id=?,updated_at=? WHERE id=?",[row.credential_owner,credentialId,createdAt,integrationId]);
     else await db.execute("INSERT INTO website_integrations(id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,created_at,updated_at) VALUES(?,?,?,'payments','Stripe',?,'external','connected',?,?,?)",[integrationId,row.client_id,row.website_id,row.credential_owner,credentialId,createdAt,createdAt]);
-    return c.html('<!doctype html><title>Stripe connected</title><main style="font:16px system-ui;max-width:520px;margin:12vh auto;padding:24px"><h1>Stripe connected</h1><p>Stripe authorization completed. You can close this window and return to NexusWeb.</p></main>');
+    await logAuditEvent(db,row.created_by,row.client_id,'STRIPE_CONNECT_OAUTH_COMPLETED','WEBSITE_INTEGRATION',integrationId,{website_id:row.website_id,credential_owner:row.credential_owner},null);\n    const appUrl=(c.env?.APP_URL||new URL(c.req.url).origin).replace(/\\/+$/,'');return c.redirect(appUrl+'/?stripe=connected',302);
   });
   app.get('/api/integrations/usage',requireAuth,async c=>{
     const user=c.get('user'),db=getDb(c.env?.DB),clientId=user.role==='admin'?String(c.req.query('client_id')||''):String(user.client_id||''),websiteId=String(c.req.query('website_id')||'');
