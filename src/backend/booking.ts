@@ -26,7 +26,7 @@ export function registerBookingRoutes(app:Hono<Env>) {
     const limit=await checkRateLimit(db,'public_booking',crypto.createHash('sha256').update(ip+':'+website.id).digest('hex').slice(0,48),5,60*60*1000,{secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'});
     if(!limit.allowed)return c.json({error:'Too Many Requests',message:'Please wait before submitting another booking request.'},429);
     const id='book-'+crypto.randomUUID(),now=new Date().toISOString();
-    try{await db.execute('INSERT INTO website_bookings (id,client_id,website_id,customer_name,customer_email,customer_phone,service,booking_date,booking_time,notes,status,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,\'native\',?,?)',[id,website.client_id,website.id,name,email||null,phone,service||null,date,time,notes,'new',now,now]);}catch(error){return c.json({error:'Slot Unavailable',message:'That requested time has just been reserved. Please choose another time.'},409);}
+    try{await db.execute('INSERT INTO website_bookings (id,client_id,website_id,customer_name,customer_email,customer_phone,service,requested_date,requested_time,notes,status,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,\'native\',?,?)',[id,website.client_id,website.id,name,email||null,phone,service||null,date,time,notes,'new',now,now]);}catch(error){return c.json({error:'Slot Unavailable',message:'That requested time has just been reserved. Please choose another time.'},409);}
     await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website booking request',name+' requested '+(service||'an appointment')+' on '+date+' at '+time+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Details: '+notes);
     return c.json({success:true,message:'Your booking request has been received. The business will confirm your appointment.',booking_id:id},201);
   });
@@ -36,7 +36,7 @@ export function registerBookingRoutes(app:Hono<Env>) {
     const site=await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id=?',[c.req.param('id')]);
     if(!site)return c.json({error:'Not Found'},404);
     if(user.role==='client'&&site.client_id!==user.client_id)return c.json({error:'Forbidden'},403);
-    const bookings=await db.query<any>('SELECT id,customer_name,customer_email,customer_phone,service,booking_date,booking_time,notes,status,created_at FROM website_bookings WHERE website_id=? AND client_id=? ORDER BY booking_date DESC,booking_time DESC LIMIT 200',[site.id,site.client_id]);
+    const bookings=await db.query<any>('SELECT id,customer_name,customer_email,customer_phone,service,requested_date AS booking_date,requested_time AS booking_time,notes,status,created_at FROM website_bookings WHERE website_id=? AND client_id=? ORDER BY booking_date DESC,booking_time DESC LIMIT 200',[site.id,site.client_id]);
     return c.json({bookings});
   });
 
