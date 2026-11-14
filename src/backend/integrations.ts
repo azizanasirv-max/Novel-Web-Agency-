@@ -126,7 +126,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const source=dedicated.length>=32?'dedicated':'RATE_LIMIT_SECRET fallback';
     try{
       const probe='nexus-vault-probe-'+randomHex(16),encrypted=await encryptSecret(probe,c.env),decrypted=await decryptSecret(encrypted,c.env);
-      if(decrypted!==probe)return c.json({configured:false,connected:false,message:'Credential vault encryption round-trip failed.'},503);
+      if(decrypted!==probe)return c.json({configured:false,connected:false,message:'Credential vault encryption round-trip failed.'},200);
       const records=await db.query<any>('SELECT * FROM client_integration_credentials WHERE revoked_at IS NULL ORDER BY updated_at DESC LIMIT 50');
       for(const record of records)await decryptSecret(record,c.env);
       return c.json({configured:true,connected:true,key_source:source,checked_credentials:records.length,message:records.length?'Vault encryption and existing credential decryption checks passed.':'Vault encryption round-trip passed; no existing client credentials are stored yet.'});
