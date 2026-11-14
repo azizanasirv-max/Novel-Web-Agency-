@@ -1099,26 +1099,7 @@ app.get('/api/admin/payments', requireAdmin, async (c) => {
 });
 
 app.post('/api/admin/payments', requireAdmin, async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const parse = CreatePaymentSchema.safeParse(body);
-  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
-  const db = getDb(c.env?.DB);
-  const d = parse.data;
-  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [d.client_id]);
-  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
-  if (d.project_id) {
-    const project = await db.queryFirst<Project>('SELECT * FROM projects WHERE id = ? AND client_id = ?', [d.project_id, d.client_id]);
-    if (!project) return c.json({ error: 'Validation Error', message: 'Project does not belong to the selected client.' }, 400);
-  }
-  const id = 'pay-' + crypto.randomUUID();
-  const now = new Date().toISOString();
-  await db.execute(
-    'INSERT INTO payments (id, client_id, project_id, amount_cents, currency, payment_type, status, whop_transaction_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [id, d.client_id, d.project_id || null, d.amount_cents, d.currency.toUpperCase(), d.payment_type, d.status, d.whop_transaction_id || null, now, now]
-  );
-  const payment = await db.queryFirst<Payment>('SELECT * FROM payments WHERE id = ?', [id]);
-  await logAuditEvent(db, c.get('user').id, d.client_id, 'PAYMENT_RECORDED', 'PAYMENT', id, { amount_cents: d.amount_cents, currency: d.currency, payment_type: d.payment_type }, c.req.header('cf-connecting-ip') || null);
-  return c.json({ success: true, payment }, 201);
+  return c.json({error:'Deprecated',message:'Manual payment records are disabled. Agency project payments are recorded only after a verified Whop webhook.'},410);
 });
 
 app.get('/api/portal/payments', requireAuth, async (c) => {
