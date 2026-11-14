@@ -10,11 +10,18 @@ const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
 
 async function encryptionKey(env: any): Promise<CryptoKey> {
-  const raw = String(env?.CREDENTIALS_ENCRYPTION_KEY || '');
-  if (!raw) throw new Error('CREDENTIALS_ENCRYPTION_KEY is not configured.');
-  const bytes = fromB64(raw);
-  if (bytes.byteLength !== 32) throw new Error('CREDENTIALS_ENCRYPTION_KEY must be a base64-encoded 32-byte key.');
-  return crypto.subtle.importKey('raw', bytes, 'AES-GCM', false, ['encrypt','decrypt']);
+  // Derive a dedicated vault key from an existing high-entropy Worker secret.
+  // HKDF domain separation prevents reuse of RATE_LIMIT_SECRET directly as an AES key.
+  const root = String(env?.RATE_LIMIT_SECRET || '');
+  if (root.length < 32) throw new Error('RATE_LIMIT_SECRET must contain at least 32 characters before the credential vault can be used.');
+  const material = await crypto.subtle.importKey('raw', encoder.encode(root), 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name:'HKDF', hash:'SHA-256', salt:encoder.encode('Novel Web Agency credential vault v1'), info:encoder.encode('AES-256-GCM tenant credential encryption') },
+    material,
+    { name:'AES-GCM', length:256 },
+    false,
+    ['encrypt','decrypt']
+  );
 }
 
 async function encryptSecret(value: string, env: any) {
