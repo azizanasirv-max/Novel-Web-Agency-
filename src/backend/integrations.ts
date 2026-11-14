@@ -7,7 +7,7 @@ import { verifyProviderConnection, executeProviderAction } from './providerAdapt
 
 const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms']);
 const FEATURES = new Set(['booking','enquiries','estimates','email','sms','notifications','maps','analytics','chat','crm','scheduling','forms','reviews','other']);
-const NATIVE_FEATURES = new Set(['booking','enquiries','estimates']);
+const NATIVE_FEATURES = new Set(['booking','enquiries','estimates','email','crm','scheduling','forms']);
 const encoder = new TextEncoder();
 const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
