@@ -92,7 +92,7 @@ export async function getCredentialSecretById(db:any,env:any,credentialId:string
   return value;
 }
 
-export async function executeConfiguredIntegrationAction(db:any,env:any,websiteId:string,feature:string,action:string,payload:any){
+export async function executeConfiguredIntegrationAction(db:any,env:any,websiteId:string,feature:string,action:string,payload:any):Promise<{ok:boolean;message:string;httpStatus?:number;data?:any}>{
  const integration=await db.queryFirst("SELECT * FROM website_integrations WHERE website_id=? AND feature=? AND mode='external' AND status='connected'",[websiteId,feature]);
  if(!integration)return{ok:false,message:'No connected external provider.'};
  const resolved=await integrationCredential(db,env,integration);if(!resolved)return{ok:false,message:'Integration credential is missing or revoked.'};
