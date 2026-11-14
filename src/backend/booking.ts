@@ -28,17 +28,16 @@ export function registerBookingRoutes(app:Hono<Env>) {
     const limit=await checkRateLimit(db,'public_booking',crypto.createHash('sha256').update(ip+':'+website.id).digest('hex').slice(0,48),5,60*60*1000,{secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'});
     if(!limit.allowed)return c.json({error:'Too Many Requests',message:'Please wait before submitting another booking request.'},429);
     if(integration?.mode==='external'){
-      const provider=String(integration.provider||'').toLowerCase();if(!provider.includes('cal.com')&&!provider.includes('calcom'))return c.json({error:'Unsupported Booking Provider',message:'This external booking provider does not yet have a live booking adapter. Choose NexusWeb built-in or Cal.com.'},409);
-      if(!email)return c.json({error:'Email Required',message:'Cal.com bookings require the customer email address.'},400);
       let settings:any={};try{settings=JSON.parse(integration.settings_json||'{}')}catch{}
       const timeZone=text(settings.time_zone||'UTC',80),start=localDateTimeToIso(date,time,timeZone);if(!start)return c.json({error:'Invalid Time Zone',message:'The configured booking time zone is invalid.'},400);
-      const result=await executeConfiguredIntegrationAction(db,c.env,website.id,'booking','create_booking',{event_type_id:settings.event_type_id,start,name,email,time_zone:timeZone});
+      const action=text(settings.action_name||'create_booking',80);
+      const result=await executeConfiguredIntegrationAction(db,c.env,website.id,'booking',action,{customer:{name,email:email||null,phone},service:service||null,requested_start:start,requested_date:date,requested_time:time,time_zone:timeZone,notes});
       if(!result.ok)return c.json({error:'External Booking Failed',message:result.message||'The booking provider rejected this request.'},502);
       const id='book-'+crypto.randomUUID(),now=new Date().toISOString();
       await db.execute("INSERT INTO website_bookings(id,client_id,website_id,customer_name,customer_email,customer_phone,service,requested_date,requested_time,notes,status,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,'external:cal.com',?,?)",[id,website.client_id,website.id,name,email,phone,service||null,date,time,notes,'new',now,now]);
       await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New external booking request',name+' booked '+(service||'an appointment')+' on '+date+' at '+time+'. Phone: '+phone+'. Email: '+email+'.');
       await notifyWebsiteOwnerSms(db,c.env,website.client_id,website.id,'New booking from '+name+' for '+date+' at '+time+'. Call '+phone+'.');
-      return c.json({success:true,message:'Your booking has been sent to the external booking provider.',booking_id:id,provider_booking_id:result.data?.booking_id||null},201);
+      return c.json({success:true,message:'Your booking has been sent to the external booking provider.',booking_id:id,provider_booking_id:result.data?.booking_id||result.data?.id||null},201);
     }
     const existing=await db.queryFirst<any>("SELECT id FROM website_bookings WHERE website_id=? AND requested_date=? AND requested_time=? AND status IN ('new','confirmed')",[website.id,date,time]);
     if(existing)return c.json({error:'Slot Unavailable',message:'That requested time is already reserved. Please choose another time.'},409);
