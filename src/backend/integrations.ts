@@ -53,6 +53,14 @@ export async function getClientIntegrationSecret(db: any, env: any, clientId: st
   return value;
 }
 
+export async function getCredentialSecretById(db:any,env:any,credentialId:string,clientId:string,websiteId:string):Promise<string|null>{
+  const row=await db.queryFirst<any>('SELECT * FROM client_integration_credentials WHERE id=? AND client_id=? AND revoked_at IS NULL AND (website_id=? OR website_id IS NULL)',[credentialId,clientId,websiteId]);
+  if(!row)return null;
+  const value=await decryptSecret(row,env);
+  await db.execute('UPDATE client_integration_credentials SET last_used_at=? WHERE id=?',[new Date().toISOString(),row.id]);
+  return value;
+}
+
 export function registerIntegrationRoutes(app: Hono<Env>) {
   app.post('/api/integrations/credentials/:id/test', requireAdmin, async c => {
     const db = getDb(c.env?.DB);
