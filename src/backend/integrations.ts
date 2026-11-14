@@ -11,10 +11,9 @@ const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
 
 async function encryptionKey(env: any): Promise<CryptoKey> {
-  // Derive a dedicated vault key from an existing high-entropy Worker secret.
-  // HKDF domain separation prevents reuse of RATE_LIMIT_SECRET directly as an AES key.
-  const root = String(env?.RATE_LIMIT_SECRET || '');
-  if (root.length < 32) throw new Error('RATE_LIMIT_SECRET must contain at least 32 characters before the credential vault can be used.');
+  // Use a dedicated high-entropy secret for credential encryption, isolated from rate-limit signing.
+  const root = String(env?.CREDENTIALS_ENCRYPTION_KEY || '');
+  if (root.length < 32) throw new Error('CREDENTIALS_ENCRYPTION_KEY must contain at least 32 characters before the credential vault can be used.');
   const material = await crypto.subtle.importKey('raw', encoder.encode(root), 'HKDF', false, ['deriveKey']);
   return crypto.subtle.deriveKey(
     { name:'HKDF', hash:'SHA-256', salt:encoder.encode('Novel Web Agency credential vault v1'), info:encoder.encode('AES-256-GCM tenant credential encryption') },
