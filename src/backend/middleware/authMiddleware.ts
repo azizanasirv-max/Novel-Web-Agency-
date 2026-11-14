@@ -28,7 +28,8 @@ export interface Env {
     IMAGEKIT_PUBLIC_KEY?: string;
     IMAGEKIT_PRIVATE_KEY?: string;
     IMAGEKIT_URL_ENDPOINT?: string;
-    CREDENTIALS_ENCRYPTION_KEY?: string;\n    STRIPE_CONNECT_CLIENT_ID?: string;\n    STRIPE_CONNECT_CLIENT_SECRET?: string;
+    CREDENTIALS_ENCRYPTION_KEY?: string;
+    STRIPE_CONNECT_CLIENT_ID?: string;\n    STRIPE_CONNECT_CLIENT_SECRET?: string;
   };
   Variables: {
     user: User;
