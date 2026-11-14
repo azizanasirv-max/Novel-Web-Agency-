@@ -27,6 +27,10 @@ export function registerBookingRoutes(app:Hono<Env>) {
     const { checkRateLimit }=await import('./rateLimiter');
     const limit=await checkRateLimit(db,'public_booking',crypto.createHash('sha256').update(ip+':'+website.id).digest('hex').slice(0,48),5,60*60*1000,{secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'});
     if(!limit.allowed)return c.json({error:'Too Many Requests',message:'Please wait before submitting another booking request.'},429);
+    const customerStamp=new Date().toISOString();
+    const knownCustomer=await db.queryFirst<any>('SELECT id FROM website_customers WHERE website_id=? AND phone=?',[website.id,phone]);
+    if(knownCustomer)await db.execute('UPDATE website_customers SET name=?,email=?,last_seen_at=? WHERE id=?',[name,email||null,customerStamp,knownCustomer.id]);
+    else await db.execute('INSERT INTO website_customers(id,client_id,website_id,name,email,phone,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)',['cust-'+crypto.randomUUID(),website.client_id,website.id,name,email||null,phone,customerStamp,customerStamp]);
     if(integration?.mode==='external'){
       let settings:any={};try{settings=JSON.parse(integration.settings_json||'{}')}catch{}
       const timeZone=text(settings.time_zone||'UTC',80),start=localDateTimeToIso(date,time,timeZone);if(!start)return c.json({error:'Invalid Time Zone',message:'The configured booking time zone is invalid.'},400);
