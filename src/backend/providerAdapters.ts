@@ -17,7 +17,7 @@ function configuredHeaders(secret:Record<string,any>,settings:any):Record<string
  const auth=text(settings.auth_scheme||'Bearer',30);
  if(token)headers[String(settings.auth_header||'Authorization')]=auth.toLowerCase()==='none'?token:auth+' '+token;
  const extra=settings.headers&&typeof settings.headers==='object'&&!Array.isArray(settings.headers)?settings.headers:{};
- for(const [k,v] of Object.entries(extra))if(/^[A-Za-z0-9-]{1,60}$/.test(k)&&typeof v==='string'&&!/authorization|cookie|host/i.test(k))headers[k]=v.slice(0,500);
+ for(const [k,v] of Object.entries(extra))if(/^[A-Za-z0-9-]{1,60}$/.test(k)&&typeof v==='string'&&!/authorization|cookie|host|key|token|secret|credential|signature|auth/i.test(k))headers[k]=v.slice(0,500);
  return headers;
 }
 export async function verifyProviderConnection(feature:string,providerName:string,secret:string,settings:any={}):Promise<ProviderResult>{
