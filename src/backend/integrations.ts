@@ -53,6 +53,17 @@ export async function getClientIntegrationSecret(db: any, env: any, clientId: st
 }
 
 export function registerIntegrationRoutes(app: Hono<Env>) {
+  app.post('/api/integrations/credentials/:id/test', requireAdmin, async c => {
+    const db = getDb(c.env?.DB);
+    const row = await db.queryFirst<any>('SELECT * FROM client_integration_credentials WHERE id = ? AND revoked_at IS NULL', [c.req.param('id')]);
+    if (!row) return c.json({error:'Not Found',message:'Credential not found.'},404);
+    try {
+      const value = await decryptSecret(row,c.env);
+      if (!value) return c.json({success:false,message:'Credential could not be decrypted.'},503);
+      await db.execute('UPDATE client_integration_credentials SET last_used_at = ? WHERE id = ?', [new Date().toISOString(),row.id]);
+      return c.json({success:true,message:'Credential encryption and server-side decryption verified. Provider acceptance has not been tested.'});
+    } catch { return c.json({success:false,message:'Credential decryption failed. Check the vault encryption secret.'},503); }
+  });
   app.get('/api/integrations/credentials', requireAuth, async c => {
     const user = c.get('user');
     const db = getDb(c.env?.DB);
