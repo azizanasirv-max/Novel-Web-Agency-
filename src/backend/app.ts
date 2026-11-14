@@ -879,8 +879,8 @@ app.post('/api/admin/prospects/:id/convert', requireAdmin, async (c) => {
   const clientId = existingClient?.id || 'client-' + crypto.randomUUID();
   if (!existingClient) {
     await db.execute(
-      'INSERT INTO clients (id, name, company, contact_email, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [clientId, prospect.contact_name, prospect.business_name, email, 'active', now, now]
+      'INSERT INTO clients (id, name, company, contact_email, status, onboarding_stage, payment_stage, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      [clientId, prospect.contact_name, prospect.business_name, email, 'active', 'invited', 'not_started', now, now]
     );
   }
 
@@ -2082,7 +2082,7 @@ app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
   if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
-  if(!client || !['paid','skipped_test'].includes(client.payment_stage) || client.onboarding_stage!=='onboarding') return c.json({error:'Conflict',message:'A verified payment or the designated test-only skip is required before finishing onboarding.'},409);
+  if(!client || client.payment_stage!=='paid' || client.onboarding_stage!=='onboarding') return c.json({error:'Conflict',message:'A verified payment or the designated test-only skip is required before finishing onboarding.'},409);
   const latestContract=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
   if(latestContract?.contract_hold)return c.json({error:'Contract On Hold',message:'Your contract requires agency review before onboarding can continue.'},409);
   const body=await c.req.json().catch(()=>({}));
