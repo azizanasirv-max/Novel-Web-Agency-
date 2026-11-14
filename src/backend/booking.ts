@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import { getDb } from './db';
 import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
-import { notifyWebsiteOwner } from './notifications';
+import { notifyWebsiteOwner, notifyWebsiteOwnerSms } from './notifications';
 import crypto from 'node:crypto';
 
 const text = (v:any,max:number) => typeof v === 'string' ? v.trim().slice(0,max) : '';
@@ -27,7 +27,7 @@ export function registerBookingRoutes(app:Hono<Env>) {
     if(!limit.allowed)return c.json({error:'Too Many Requests',message:'Please wait before submitting another booking request.'},429);
     const id='book-'+crypto.randomUUID(),now=new Date().toISOString();
     try{await db.execute('INSERT INTO website_bookings (id,client_id,website_id,customer_name,customer_email,customer_phone,service,requested_date,requested_time,notes,status,source,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,\'native\',?,?)',[id,website.client_id,website.id,name,email||null,phone,service||null,date,time,notes,'new',now,now]);}catch(error){return c.json({error:'Slot Unavailable',message:'That requested time has just been reserved. Please choose another time.'},409);}
-    await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website booking request',name+' requested '+(service||'an appointment')+' on '+date+' at '+time+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Details: '+notes);
+    await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website booking request',name+' requested '+(service||'an appointment')+' on '+date+' at '+time+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Details: '+notes);\n    await notifyWebsiteOwnerSms(db,c.env,website.client_id,website.id,'New booking request from '+name+' for '+date+' at '+time+'. Call '+phone+'.');
     return c.json({success:true,message:'Your booking request has been received. The business will confirm your appointment.',booking_id:id},201);
   });
 
