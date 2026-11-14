@@ -99,10 +99,16 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const latest = await db.queryFirst<any>('SELECT id FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1', [build.website_id]);
     if (latest?.id !== build.id) return c.json({ error: 'Conflict', message: 'A newer build exists. Review the latest build instead.' }, 409);
     const now = new Date().toISOString();
-    await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, now, build.id]);
-    await db.execute("UPDATE websites SET approval_status = 'review', updated_at = ? WHERE id = ?", [now, build.website_id]);
-    await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash }, c.req.header('cf-connecting-ip') || null);
-    return c.json({ success: true, status: 'client_review' });
+    // Issue a fresh, time-limited preview token at the moment the agency approves
+    // this exact immutable build. Persist the URL so the client onboarding flow
+    // can show this approved version immediately after login.
+    const previewToken = randomToken();
+    const previewUrl = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\\/+$/, '') +
+      '/__preview/' + encodeURIComponent(build.id) + '?token=' + previewToken;
+    await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, preview_token_hash = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, await sha256(previewToken), now, build.id]);
+    await db.execute("UPDATE websites SET approval_status = 'review', preview_url = ?, approved_at = NULL, updated_at = ? WHERE id = ?", [previewUrl, now, build.website_id]);
+    await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash, preview_expires_at: build.preview_expires_at }, c.req.header('cf-connecting-ip') || null);
+    return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: build.preview_expires_at, message: 'Agency approval recorded. The approved preview is now attached to the client onboarding flow.' });
   });
 
   app.post('/api/portal/websites/:id/builds/:buildId/client-approve', requireAuth, async c => {
