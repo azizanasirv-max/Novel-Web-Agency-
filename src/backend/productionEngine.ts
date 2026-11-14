@@ -59,14 +59,39 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const build = await db.queryFirst<any>('SELECT * FROM website_builds WHERE id = ? AND website_id = ?', [c.req.param('buildId'), c.req.param('id')]);
     if (!build) return c.json({ error: 'Not Found', message: 'Build not found.' }, 404);
     if (build.status === 'superseded' || build.status === 'failed') return c.json({ error: 'Gone', message: 'This build preview has been superseded. Create a new build.' }, 410);
-    const token = randomToken();
+
+    // Preview URLs must always target the Worker receiving this admin request.
+    // APP_URL may be overridden by preview/development environments and must
+    // never send production preview links to an unrelated host.
+    const base = new URL(c.req.url).origin;
     const now = new Date().toISOString();
+    const website = await db.queryFirst<any>('SELECT preview_url FROM websites WHERE id = ?', [build.website_id]);
+    const currentExpiry = new Date(build.preview_expires_at || 0).getTime();
+    const storedUrl = typeof website?.preview_url === 'string' ? website.preview_url : '';
+    let existingToken = '';
+    try {
+      const parsed = new URL(storedUrl);
+      if (parsed.pathname === '/__preview/' + encodeURIComponent(build.id)) existingToken = parsed.searchParams.get('token') || '';
+    } catch {
+      existingToken = '';
+    }
+
+    // Reuse a still-valid token so refreshing, reopening, or resending a
+    // preview does not invalidate a link already delivered to the client.
+    if (existingToken && currentExpiry > Date.now() && await sha256(existingToken) === build.preview_token_hash) {
+      const stableUrl = base + '/__preview/' + encodeURIComponent(build.id) + '?token=' + encodeURIComponent(existingToken);
+      if (storedUrl !== stableUrl) {
+        await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [stableUrl, now, build.website_id]);
+      }
+      return c.json({ success: true, preview_url: stableUrl, expires_at: build.preview_expires_at, reused: true });
+    }
+
+    const token = randomToken();
     const expiresAt = new Date(Date.now() + PREVIEW_TTL_MS).toISOString();
     await db.execute('UPDATE website_builds SET preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ?', [await sha256(token), expiresAt, now, build.id]);
-    const base = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '');
     const previewUrl = base + '/__preview/' + encodeURIComponent(build.id) + '?token=' + token;
     await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [previewUrl, now, build.website_id]);
-    return c.json({ success: true, preview_url: previewUrl, expires_at: expiresAt });
+    return c.json({ success: true, preview_url: previewUrl, expires_at: expiresAt, reused: false });
   });
 
   app.post('/api/admin/websites/:id/builds', requireAdmin, async c => {
@@ -98,7 +123,9 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const createdAt = now.toISOString();
     const expiresAt = new Date(now.getTime() + PREVIEW_TTL_MS).toISOString();
     const snapshotJson = JSON.stringify(snapshot);
-    const base = (c.env?.APP_URL || new URL(c.req.url).origin).replace(/\/+$/, '');
+    // The preview renderer is served by this Worker. Use the actual request
+    // origin rather than APP_URL, which may point at a development preview.
+    const base = new URL(c.req.url).origin;
     const previewUrl = base + '/__preview/' + encodeURIComponent(id) + '?token=' + token;
     const tests = { engine: 'nexus-managed-runtime-v1', mode: 'worker-rendered-snapshot', checks: validation.checks, media: { approved_assets_included: approvedMedia.length, selected_hero_asset_id: snapshot.hero_asset_id || null }, note: 'These checks validate the current managed website content renderer. They do not compile arbitrary source code or test arbitrary third-party APIs.' };
     await db.execute("UPDATE website_builds SET status = 'superseded', updated_at = ? WHERE website_id = ? AND status IN ('ready','client_review','approved')", [createdAt, website.id]);
