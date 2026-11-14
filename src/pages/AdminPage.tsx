@@ -859,17 +859,7 @@ Novel Web Agency`;
       {activeTab === 'payments' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Payments & Subscriptions</h3>
-          <form onSubmit={handleCreatePayment} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
-            <select required value={paymentClientId} onChange={e => setPaymentClientId(e.target.value)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
-              <option value="">Select client</option>
-              {clients.map(client => <option key={client.id} value={client.id}>{client.company}</option>)}
-            </select>
-            <input required type="number" min="1" step="1" value={paymentAmount} onChange={e => setPaymentAmount(e.target.value)} placeholder="Amount in cents (e.g. 25000)" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-            <select value={paymentType} onChange={e => setPaymentType(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="setup">Setup</option><option value="maintenance_subscription">Maintenance subscription</option></select>
-            <button type="submit" disabled={clients.length === 0} className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50">Record Payment</button>
-            <select value={paymentStatus} onChange={e => setPaymentStatus(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs"><option value="succeeded">Succeeded</option><option value="pending">Pending</option><option value="failed">Failed</option></select>
-            <span className="md:col-span-3 text-[11px] text-slate-500 self-center">Amounts are entered in the smallest currency unit. USD 250.00 = 25000 cents.</span>
-          </form>
+          <p className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800">Manual payment entry is disabled. Agency project payments and balances are updated only from verified Whop webhook events. Use Client Orders to review each project's deposit and outstanding balance.</p>
           {paymentMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800">{paymentMessage}</div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
