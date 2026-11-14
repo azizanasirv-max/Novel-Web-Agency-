@@ -47,7 +47,7 @@ import crypto from 'node:crypto';
 import { registerOrderRoutes } from './orders';
 import { registerProductionEngineRoutes } from './productionEngine';
 import { registerWebsitePromptRoutes } from './websitePrompts';
-import { registerIntegrationRoutes } from './integrations';
+import { registerIntegrationRoutes, executeConfiguredIntegrationAction } from './integrations';
 import { registerMediaRoutes } from './media';
 import { registerBookingRoutes } from './booking';
 import { registerBusinessOperationsRoutes } from './businessOperations';
@@ -1894,9 +1894,16 @@ app.post('/api/public/websites/:id/enquiries', async (c) => {
   if(existingCustomer)await db.execute('UPDATE website_customers SET name=?,email=?,last_seen_at=? WHERE id=?',[name,email||null,submittedAt,existingCustomer.id]);
   else await db.execute('INSERT INTO website_customers(id,client_id,website_id,name,email,phone,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)',['cust-'+crypto.randomUUID(),website.client_id,website.id,name,email||null,phone,submittedAt,submittedAt]);
   await db.execute('INSERT INTO website_enquiries (id, client_id, website_id, name, email, phone, service, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.client_id, website.id, name, email || null, phone, service || null, message, submittedAt]);
+  let externalSync='not_configured';
+  const external=await db.queryFirst<any>(\"SELECT * FROM website_integrations WHERE website_id=? AND feature='enquiries' AND mode='external' LIMIT 1\",[website.id]);
+  if(external?.status==='connected'){
+    let settings:any={};try{settings=JSON.parse(external.settings_json||'{}')}catch{}
+    const result=await executeConfiguredIntegrationAction(db,c.env,website.id,'enquiries',boundedText(settings.action_name,80)||'create_enquiry',{customer:{name,email:email||null,phone},service:service||null,message,enquiry_id:id});
+    externalSync=result.ok?'synced':'failed';
+  }
   await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website enquiry / estimate request',name+' submitted a request. Service: '+(service||'not specified')+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Message: '+message);
   await notifyWebsiteOwnerSms(db,c.env,website.client_id,website.id,'New website enquiry from '+name+'. Call '+phone+'. '+message);
-  return c.json({ success: true, message: 'Your enquiry has been sent.' }, 201);
+  return c.json({ success: true, message: externalSync==='failed'?'Your enquiry was saved. External provider synchronization needs attention.':'Your enquiry has been sent.', external_sync:externalSync }, 201);
 });
 
 app.get('/api/admin/websites/:id/enquiries', requireAdmin, async c => {
