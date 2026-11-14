@@ -160,7 +160,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[row.website_id,'payments']),integrationId=existing?.id||'int-'+crypto.randomUUID();
     if(existing)await db.execute("UPDATE website_integrations SET provider='Stripe',credential_owner=?,mode='external',status='connected',credential_id=?,updated_at=? WHERE id=?",[row.credential_owner,credentialId,createdAt,integrationId]);
     else await db.execute("INSERT INTO website_integrations(id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,created_at,updated_at) VALUES(?,?,?,'payments','Stripe',?,'external','connected',?,?,?)",[integrationId,row.client_id,row.website_id,row.credential_owner,credentialId,createdAt,createdAt]);
-    await logAuditEvent(db,row.created_by,row.client_id,'STRIPE_CONNECT_OAUTH_COMPLETED','WEBSITE_INTEGRATION',integrationId,{website_id:row.website_id,credential_owner:row.credential_owner},null);\n    const appUrl=(c.env?.APP_URL||new URL(c.req.url).origin).replace(/\\/+$/,'');return c.redirect(appUrl+'/?stripe=connected',302);
+    await logAuditEvent(db,row.created_by,row.client_id,'STRIPE_CONNECT_OAUTH_COMPLETED','WEBSITE_INTEGRATION',integrationId,{website_id:row.website_id,credential_owner:row.credential_owner},null);
+    const appUrl=(c.env?.APP_URL||new URL(c.req.url).origin).replace(/\\/+$/,'');return c.redirect(appUrl+'/?stripe=connected',302);
   });
   app.get('/api/integrations/usage',requireAuth,async c=>{
     const user=c.get('user'),db=getDb(c.env?.DB),clientId=user.role==='admin'?String(c.req.query('client_id')||''):String(user.client_id||''),websiteId=String(c.req.query('website_id')||'');
