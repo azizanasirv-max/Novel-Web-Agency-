@@ -50,7 +50,7 @@ import { registerWebsitePromptRoutes } from './websitePrompts';
 import { registerIntegrationRoutes } from './integrations';
 import { registerMediaRoutes } from './media';
 import { registerBookingRoutes } from './booking';
-import { notifyWebsiteOwner } from './notifications';
+import { notifyWebsiteOwner, notifyWebsiteOwnerSms } from './notifications';
 
 export const app = new Hono<Env>();
 
@@ -1888,7 +1888,7 @@ app.post('/api/public/websites/:id/enquiries', async (c) => {
   if (!limit.allowed) return c.json({ error: 'Too Many Requests', message: 'Please wait before sending another enquiry.' }, 429);
   const id = 'enq-' + crypto.randomUUID();
   await db.execute('INSERT INTO website_enquiries (id, client_id, website_id, name, email, phone, service, message, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.client_id, website.id, name, email || null, phone, service || null, message, new Date(now).toISOString()]);
-  await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website enquiry / estimate request',name+' submitted a request. Service: '+(service||'not specified')+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Message: '+message);
+  await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website enquiry / estimate request',name+' submitted a request. Service: '+(service||'not specified')+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Message: '+message);\n  await notifyWebsiteOwnerSms(db,c.env,website.client_id,website.id,'New website enquiry from '+name+'. Call '+phone+'. '+message);
   return c.json({ success: true, message: 'Your enquiry has been sent.' }, 201);
 });
 
