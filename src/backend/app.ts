@@ -49,6 +49,7 @@ import { registerProductionEngineRoutes } from './productionEngine';
 import { registerWebsitePromptRoutes } from './websitePrompts';
 import { registerIntegrationRoutes } from './integrations';
 import { registerMediaRoutes } from './media';
+import { registerBookingRoutes } from './booking';
 
 export const app = new Hono<Env>();
 
@@ -115,6 +116,7 @@ registerProductionEngineRoutes(app);
 registerWebsitePromptRoutes(app);
 registerIntegrationRoutes(app);
 registerMediaRoutes(app);
+registerBookingRoutes(app);
 
 /**
  * Determine if current runtime context is production.
