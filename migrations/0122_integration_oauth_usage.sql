@@ -1,5 +1,5 @@
 -- OAuth state, provider diagnostics, and auditable integration usage.
-CREATE TABLE IF NOT EXISTS integration_oauth_states (
+CREATE TABLE IF NOT EXISTS integration_oauth_states_v2 (
   id TEXT PRIMARY KEY,
   state_hash TEXT NOT NULL UNIQUE,
   client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
@@ -12,7 +12,7 @@ CREATE TABLE IF NOT EXISTS integration_oauth_states (
   used_at TEXT,
   created_at TEXT NOT NULL
 );
-CREATE INDEX IF NOT EXISTS idx_integration_oauth_expiry ON integration_oauth_states(expires_at,used_at);
+CREATE INDEX IF NOT EXISTS idx_integration_oauth_expiry_v2 ON integration_oauth_states_v2(expires_at,used_at);
 
 CREATE TABLE IF NOT EXISTS integration_usage_events (
   id TEXT PRIMARY KEY,
