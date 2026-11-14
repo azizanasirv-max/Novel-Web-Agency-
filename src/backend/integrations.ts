@@ -170,6 +170,16 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const totals=await db.query('SELECT provider,feature,status,COUNT(*) AS calls,SUM(units) AS units,AVG(latency_ms) AS avg_latency_ms FROM integration_usage_events WHERE client_id=? AND website_id=? GROUP BY provider,feature,status ORDER BY calls DESC',[clientId,websiteId]);
     return c.json({usage,totals});
   });
+  app.get('/api/integrations/agent/available',requireAuth,async c=>{
+    const user=c.get('user'),db=getDb(c.env?.DB),websiteId=String(c.req.query('website_id')||'');
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
+    if(!site||(user.role==='client'&&site.client_id!==user.client_id))return c.json({error:'Forbidden'},403);
+    const integrations=await db.query<any>(`SELECT i.id,i.feature,i.provider,i.mode,i.status,p.can_read_metadata,p.can_execute_actions
+      FROM website_integrations i JOIN integration_agent_permissions p ON p.integration_id=i.id AND p.website_id=i.website_id
+      WHERE i.website_id=? AND i.client_id=? AND i.status='connected' AND (p.can_read_metadata=1 OR p.can_execute_actions=1)
+      ORDER BY i.feature`,[websiteId,site.client_id]);
+    return c.json({website_id:websiteId,integrations:integrations.map((i:any)=>({id:i.id,feature:i.feature,provider:i.provider,mode:i.mode,can_read_metadata:!!i.can_read_metadata,can_execute_actions:!!i.can_execute_actions}))});
+  });
   app.post('/api/integrations/agent/execute',requireAuth,async c=>{
     const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB),websiteId=String(body.website_id||''),feature=String(body.feature||''),action=String(body.action||'');
     const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);if(!site||(user.role==='client'&&site.client_id!==user.client_id))return c.json({error:'Forbidden'},403);
