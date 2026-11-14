@@ -116,7 +116,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
   });
   app.get('/api/admin/orders/:id/agreement', requireAdmin, async c => {
     const db=getDb(c.env?.DB),id=c.req.param('id');
-    const order=await db.queryFirst<any>('SELECT o.id,o.client_id,o.package_name_snapshot,o.total_cents,o.agreement_signer,o.agreement_accepted_at,o.agreement_snapshot_json,cl.name AS client_name,cl.company AS client_company,cl.contact_email FROM client_orders o JOIN clients cl ON cl.id=o.client_id WHERE o.id=?',[id]);
+    const order=await db.queryFirst<any>('SELECT o.id,o.client_id,o.package_name_snapshot,o.total_cents,o.agreement_signer,o.agreement_accepted_at,o.agreement_snapshot_json,(SELECT a.agreement_sha256 FROM client_order_agreement_acceptances a WHERE a.order_id=o.id ORDER BY a.accepted_at DESC LIMIT 1) AS agreement_sha256,cl.name AS client_name,cl.company AS client_company,cl.contact_email FROM client_orders o JOIN clients cl ON cl.id=o.client_id WHERE o.id=?',[id]);
     if(!order||!order.agreement_accepted_at||!order.agreement_snapshot_json)return c.text('Signed agreement not found.',404);
     let snapshot:any;try{snapshot=JSON.parse(order.agreement_snapshot_json);}catch{return c.text('Signed agreement record is invalid.',500);}
     const esc=(v:any)=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]||ch));
@@ -426,7 +426,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
   });
   // No test bypass: order settlement is exclusively driven by verified Whop webhooks.
 }
-+(Number(snapshot.total_cents||order.total_cents||0)/100).toFixed(2)+'</p><p><b>Signed by:</b> '+esc(snapshot.accepted_by||order.agreement_signer)+'</p><p><b>Signed at:</b> '+esc(snapshot.accepted_at||order.agreement_accepted_at)+'</p><p><b>Agreement hash:</b> '+esc(order.agreement_snapshot_json?await sha256(order.agreement_snapshot_json):'')+'</p></div>'+sections+'<div class="signature"><h2>Client signature</h2>'+signature+'</div></body></html>';
++(Number(snapshot.total_cents||order.total_cents||0)/100).toFixed(2)+'</p><p><b>Signed by:</b> '+esc(snapshot.accepted_by||order.agreement_signer)+'</p><p><b>Signed at:</b> '+esc(snapshot.accepted_at||order.agreement_accepted_at)+'</p><p><b>Agreement hash:</b> '+esc(order.agreement_sha256||'Not available')+'</p></div>'+sections+'<div class="signature"><h2>Client signature</h2>'+signature+'</div></body></html>';
     return new Response(html,{headers:{'content-type':'text/html; charset=utf-8','cache-control':'no-store','content-security-policy':"default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'"}});
   });
 
