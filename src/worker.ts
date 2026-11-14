@@ -54,8 +54,9 @@ export default {
       const id = decodeURIComponent(pathname.slice('/media/'.length));
       try {
         const db = getDb(env?.DB);
-        const asset = await db.queryFirst<any>('SELECT content_type, object_key, data_base64 FROM website_assets WHERE id = ?', [id]);
+        const asset = await db.queryFirst<any>('SELECT content_type, object_key, data_base64, imagekit_url FROM website_assets WHERE id = ?', [id]);
         if (!asset) return new Response('Not found', { status: 404 });
+        if (asset.imagekit_url) return Response.redirect(asset.imagekit_url, 302);
         if (asset.object_key && env?.STORAGE) {
           const object = await env.STORAGE.get(asset.object_key);
           if (!object) return new Response('Not found', { status: 404 });
