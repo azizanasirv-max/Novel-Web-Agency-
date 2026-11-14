@@ -76,17 +76,24 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const raw = typeof website.config_json === 'string' ? website.config_json : '{}';
     const validation = validateSnapshot(raw);
     if (!validation.snapshot) return c.json({ error: 'Build Validation Failed', message: validation.error, checks: validation.checks }, 422);
+    // Only agency-approved assets enter an immutable production snapshot.
+    const approvedMedia=await db.query<any>('SELECT id,file_name,content_type,byte_size,imagekit_url AS url,created_at FROM website_assets WHERE client_id=? AND website_id=? AND approval_status=\\'approved\\' ORDER BY created_at DESC LIMIT 40',[website.client_id,website.id]);
+    const snapshot=validation.snapshot;
+    snapshot.media_library=approvedMedia;
+    const selectedHero=approvedMedia.find((asset:any)=>/hero|banner|cover|header/i.test(asset.file_name))||approvedMedia[0];
+    if(!snapshot.hero_asset_id||!approvedMedia.some((asset:any)=>asset.id===snapshot.hero_asset_id))snapshot.hero_asset_id=selectedHero?.id||null;
+    if(approvedMedia.length>0)snapshot.selected_media_ids=Array.isArray(snapshot.selected_media_ids)?snapshot.selected_media_ids.filter((id:string)=>approvedMedia.some((asset:any)=>asset.id===id)):approvedMedia.slice(0,8).map((asset:any)=>asset.id);
     const latest = await db.queryFirst<any>('SELECT MAX(build_number) AS latest FROM website_builds WHERE website_id = ?', [website.id]);
     const buildNumber = Number(latest?.latest || 0) + 1;
     const id = 'build-' + crypto.randomUUID();
     const token = randomToken();
     const tokenHash = await sha256(token);
-    const sourceHash = await sha256(JSON.stringify(validation.snapshot));
+    const sourceHash = await sha256(JSON.stringify(snapshot));
     const now = new Date();
     const createdAt = now.toISOString();
     const expiresAt = new Date(now.getTime() + PREVIEW_TTL_MS).toISOString();
-    const snapshotJson = JSON.stringify(validation.snapshot);
-    const tests = { engine: 'nexus-managed-runtime-v1', mode: 'worker-rendered-snapshot', checks: validation.checks, note: 'These checks validate the current managed website content renderer. They do not compile arbitrary source code or test arbitrary third-party APIs.' };
+    const snapshotJson = JSON.stringify(snapshot);
+    const tests = { engine: 'nexus-managed-runtime-v1', mode: 'worker-rendered-snapshot', checks: validation.checks, media: { approved_assets_included: approvedMedia.length, selected_hero_asset_id: snapshot.hero_asset_id || null }, note: 'These checks validate the current managed website content renderer. They do not compile arbitrary source code or test arbitrary third-party APIs.' };
     await db.execute("UPDATE website_builds SET status = 'superseded', updated_at = ? WHERE website_id = ? AND status IN ('ready','client_review','approved')", [createdAt, website.id]);
     await db.execute('INSERT INTO website_builds (id, website_id, client_id, build_number, source_hash, snapshot_json, status, preview_token_hash, preview_expires_at, test_results_json, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.id, website.client_id, buildNumber, sourceHash, snapshotJson, 'ready', tokenHash, expiresAt, JSON.stringify(tests), c.get('user').id, createdAt, createdAt]);
     await db.execute("UPDATE websites SET approval_status = 'not_ready', approved_at = NULL, preview_url = NULL, updated_at = ? WHERE id = ?", [createdAt, website.id]);
