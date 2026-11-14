@@ -26,7 +26,7 @@ export function registerBookingRoutes(app:Hono<Env>) {
       if(!staff)return c.json({error:'Invalid Staff Member',message:'Choose an active staff member for this website.'},400);
       const available=await db.queryFirst<any>('SELECT id FROM website_staff_availability WHERE staff_id=? AND weekday=? AND is_available=1 AND start_time<=? AND end_time>?',[staffId,chosenDate.getUTCDay(),time,time]);
       if(!available)return c.json({error:'Staff Unavailable',message:'That staff member is not available at the requested time.'},409);
-      const conflict=await db.queryFirst<any>(\"SELECT id FROM website_bookings WHERE website_id=? AND staff_id=? AND requested_date=? AND requested_time=? AND status IN ('new','confirmed')\",[website.id,staffId,date,time]);
+      const conflict=await db.queryFirst<any>("SELECT id FROM website_bookings WHERE website_id=? AND staff_id=? AND requested_date=? AND requested_time=? AND status IN ('new','confirmed')",[website.id,staffId,date,time]);
       if(conflict)return c.json({error:'Slot Unavailable',message:'That staff member already has a booking at this time.'},409);
     }
     const integration=await db.queryFirst<any>("SELECT * FROM website_integrations WHERE website_id=? AND feature='booking' LIMIT 1",[website.id]);
