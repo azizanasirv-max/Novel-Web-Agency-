@@ -254,7 +254,6 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       if(!credential||credential.client_id!==clientId||credential.revoked_at||(credential.website_id&&credential.website_id!==websiteId))return c.json({error:'Invalid Credential',message:'The selected credential is not available to this client and website.'},400);
       actualOwner=credential.credential_owner==='agency'?'agency':'client';
     }
-    if(mode==='external'&&user.role==='client'&&actualOwner==='agency'&&!credentialId)return c.json({error:'Credential Required'},400);
     if(credentialId)await db.execute('UPDATE client_integration_credentials SET integration_kind=? WHERE id=?',[feature,credentialId]);
     const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[websiteId,feature]);
     const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString(),integrationStatus=mode==='native'?'connected':!credentialId?'pending_authorization':((await db.queryFirst('SELECT connection_status FROM client_integration_credentials WHERE id=?',[credentialId]))?.connection_status==='connected')?'connected':'not_connected';
