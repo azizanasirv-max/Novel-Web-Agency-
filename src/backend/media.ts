@@ -1,0 +1,46 @@
+import { Hono } from 'hono';
+import { getDb } from './db';
+import { requireAuth, Env } from './middleware/authMiddleware';
+import { logAuditEvent } from './auth';
+import crypto from 'node:crypto';
+
+const allowed = new Set(['image/jpeg','image/png','image/webp','image/avif']);
+export function registerMediaRoutes(app: Hono<Env>) {
+  app.post('/api/media/websites/:websiteId/upload', requireAuth, async c => {
+    const user = c.get('user');
+    const db = getDb(c.env?.DB);
+    const website = await db.queryFirst<any>('SELECT id,client_id,name FROM websites WHERE id = ?', [c.req.param('websiteId')]);
+    if (!website) return c.json({error:'Not Found',message:'Website not found.'},404);
+    if (user.role === 'client' && website.client_id !== user.client_id) return c.json({error:'Forbidden',message:'Access denied.'},403);
+    const privateKey = c.env?.IMAGEKIT_PRIVATE_KEY;
+    const endpoint = c.env?.IMAGEKIT_URL_ENDPOINT;
+    if (!privateKey || !endpoint) return c.json({error:'Media Storage Not Configured',message:'ImageKit server credentials are not available on this Worker.'},503);
+    const form = await c.req.formData();
+    const file = form.get('file');
+    if (!(file instanceof File)) return c.json({error:'Validation Error',message:'Choose an image file.'},400);
+    if (!allowed.has(file.type) || file.size < 1 || file.size > 5*1024*1024) return c.json({error:'Validation Error',message:'Images must be JPG, PNG, WebP or AVIF and no larger than 5 MB.'},400);
+    const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g,'-').slice(-100) || 'image';
+    const folder = '/clients/' + website.client_id + '/websites/' + website.id;
+    const upload = new FormData();
+    upload.set('file',file,safeName);
+    upload.set('fileName',safeName);
+    upload.set('folder',folder);
+    upload.set('useUniqueFileName','true');
+    upload.set('tags','novel-web-agency,website-asset');
+    const auth = btoa(privateKey + ':');
+    const response = await fetch('https://upload.imagekit.io/api/v1/files/upload',{method:'POST',headers:{Authorization:'Basic '+auth},body:upload});
+    const payload:any = await response.json().catch(()=>({}));
+    if (!response.ok || !payload.fileId || !payload.url) {
+      console.error('[IMAGEKIT_UPLOAD_FAILED]',response.status, String(payload.message||payload.help||'').slice(0,240));
+      return c.json({error:'Media Upload Failed',message:'ImageKit could not store this image. Check the ImageKit account and server credentials.'},502);
+    }
+    const id = 'asset-' + crypto.randomUUID();
+    const now = new Date().toISOString();
+    await db.execute(
+      'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?)',
+      [id,website.id,website.client_id,safeName,file.type,file.size,now,payload.fileId,payload.url,payload.filePath||null]
+    );
+    await logAuditEvent(db,user.id,website.client_id,'WEBSITE_ASSET_UPLOADED','WEBSITE_ASSET',id,{provider:'imagekit',content_type:file.type,byte_size:file.size},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,asset:{id,file_name:safeName,content_type:file.type,byte_size:file.size,url:payload.url,provider:'imagekit'}},201);
+  });
+}
