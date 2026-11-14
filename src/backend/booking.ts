@@ -57,7 +57,7 @@ export function registerBookingRoutes(app:Hono<Env>) {
   app.get('/api/admin/websites/:id/bookings',requireAdmin,async c=>{
     const db=getDb(c.env?.DB),site=await db.queryFirst<any>('SELECT id,client_id FROM websites WHERE id=?',[c.req.param('id')]);
     if(!site)return c.json({error:'Not Found'},404);
-    return c.json({bookings:await db.query('SELECT id,customer_name,customer_email,customer_phone,service,booking_date,booking_time,notes,status,created_at FROM website_bookings WHERE website_id=? ORDER BY booking_date DESC,booking_time DESC LIMIT 200',[site.id])});
+    return c.json({bookings:await db.query('SELECT id,customer_name,customer_email,customer_phone,service,requested_date AS booking_date,requested_time AS booking_time,notes,status,created_at FROM website_bookings WHERE website_id=? ORDER BY booking_date DESC,booking_time DESC LIMIT 200',[site.id])});
   });
   app.patch('/api/admin/bookings/:id',requireAdmin,async c=>{
     const db=getDb(c.env?.DB),id=c.req.param('id');
