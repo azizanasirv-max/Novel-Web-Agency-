@@ -175,7 +175,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const result=await executeAuthorizedIntegrationAction(db,c.env,websiteId,feature,action,body.payload||{},user.id);
     return c.json(result,result.status as any||200);
   });
-\n  app.get('/api/integrations/credentials', requireAuth, async c => {
+
+  app.get('/api/integrations/credentials', requireAuth, async c => {
     const user = c.get('user');
     const db = getDb(c.env?.DB);
     const requestedClient = c.req.query('client_id');
