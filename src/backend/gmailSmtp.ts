@@ -29,7 +29,7 @@ export async function sendGmailSmtp(raw:string,input:{to:string;subject:string;t
   const body=clean(input.text,10000).replace(/\r?\n/g,'\r\n').replace(/(^|\r\n)\./g,'$1..');
   const headers=['From: '+account.email,'To: '+to,'Subject: '+subject,'MIME-Version: 1.0','Content-Type: text/plain; charset=UTF-8','Content-Transfer-Encoding: 8bit'];
   if(input.replyTo&&/^\S+@\S+\.\S+$/.test(input.replyTo))headers.push('Reply-To: '+clean(input.replyTo,180));
-  await writer.write(new TextEncoder().encode(headers.join('\r\n')+'\r\n\r\n'+body+'\r\n.\r\n'));
+  await writer!.write(new TextEncoder().encode(headers.join('\r\n')+'\r\n\r\n'+body+'\r\n.\r\n'));
   const sent=await readReply();if(!sent.startsWith('250'))throw new Error('Gmail did not accept the email.');
   await command('QUIT',[221]);
   return{ok:true,message:'Email accepted by Gmail.'};
