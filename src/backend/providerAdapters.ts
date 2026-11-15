@@ -32,6 +32,28 @@ export async function verifyProviderConnection(feature:string,providerName:strin
 }
 export async function executeProviderAction(input:{feature:string;provider:string;secret:string;action:string;payload:any;settings?:any}):Promise<ProviderResult>{
  const {feature,provider,secret,action,payload,settings={}}=input;
+ // Resend's native email action: no client-authored endpoint JSON is required.
+ // The API key remains server-side and is never returned to the browser.
+ if((provider==='messaging'||provider==='resend')&&feature==='email'&&action==='send_email'){
+  const key=text(secretObject(secret).apiKey||secretObject(secret).api_key,2000);
+  const to=Array.isArray(payload?.to)?payload.to.filter((v:any)=>typeof v==='string').slice(0,10):[text(payload?.to,180)];
+  const from=text(payload?.from||settings.from||'onboarding@resend.dev',240);
+  const subject=text(payload?.subject,200),body=text(payload?.text,10000);
+  if(!key||!to.length||to.some((v:string)=>!/^\\S+@\\S+\\.\\S+$/.test(v))||!/^\\S+@\\S+\\.\\S+$/.test(from)||!subject||!body){
+   return{ok:false,provider,message:'Email action requires a valid recipient, sender, subject and message.'};
+  }
+  try{
+   const response=await fetch('https://api.resend.com/emails',{
+    method:'POST',
+    headers:{Authorization:'Bearer '+key,'Content-Type':'application/json','Accept':'application/json'},
+    body:JSON.stringify({from,to,subject,text:body,...(payload?.reply_to?{reply_to:text(payload.reply_to,240)}:{})}),
+    redirect:'manual',
+    signal:AbortSignal.timeout(12000)
+   });
+   const raw=await response.text();let data:any={};try{data=raw?JSON.parse(raw):{}}catch{}
+   return{ok:response.ok,provider,httpStatus:response.status,message:response.ok?'Email accepted by Resend.':text(data?.message||data?.name||'Resend rejected the email request.',300),data:response.ok?{id:data?.id}:undefined};
+  }catch{return{ok:false,provider,message:'Resend email request failed or timed out.'};}
+ }
  const actionConfig=settings.actions?.[action];
  if(!actionConfig||typeof actionConfig!=='object')return{ok:false,provider,message:'This action is not configured for the selected provider.'};
  const method=text(actionConfig.method||'POST',10).toUpperCase(),path=text(actionConfig.path,500);
