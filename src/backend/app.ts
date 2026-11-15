@@ -51,7 +51,7 @@ import { registerIntegrationRoutes, executeConfiguredIntegrationAction } from '.
 import { registerMediaRoutes } from './media';
 import { registerBookingRoutes } from './booking';
 import { registerBusinessOperationsRoutes } from './businessOperations';
-import { notifyWebsiteOwner, notifyWebsiteOwnerSms } from './notifications';
+import { notifyWebsiteOwner, notifyWebsiteOwnerSms, notifyEnquiryCustomer } from './notifications';
 
 async function validPreviewSubmission(db:any,websiteId:string,body:any):Promise<boolean>{
  const buildId=typeof body?.preview_build_id==='string'?body.preview_build_id.slice(0,120):'';
@@ -1986,6 +1986,7 @@ app.post('/api/public/websites/:id/enquiries', async (c) => {
     externalSync=result.ok?'synced':'failed';
   }
   await notifyWebsiteOwner(db,c.env,website.client_id,website.id,'New website enquiry / estimate request',name+' submitted a request. Service: '+(service||'not specified')+'. Phone: '+phone+'. Email: '+(email||'not provided')+'. Message: '+message);
+  if(email)await notifyEnquiryCustomer(db,c.env,website.id,email,website.name||'the business');
   await notifyWebsiteOwnerSms(db,c.env,website.client_id,website.id,'New website enquiry from '+name+'. Call '+phone+'. '+message);
   return c.json({ success: true, message: externalSync==='failed'?'Your enquiry was saved. External provider synchronization needs attention.':'Your enquiry has been sent.', external_sync:externalSync }, 201);
 });
