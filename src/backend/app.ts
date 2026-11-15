@@ -495,7 +495,7 @@ app.get('/api/admin/websites', requireAdmin, async (c) => {
     let token = '';
     try {
       const saved = new URL(website.preview_url || '');
-      if (saved.pathname === '/__preview/' + encodeURIComponent(build.id)) token = saved.searchParams.get('token') || '';
+      if (saved.pathname === '/preview-site/' + encodeURIComponent(build.id)) token = saved.searchParams.get('key') || '';
     } catch {}
     let valid = false;
     if (token && build.preview_token_hash && new Date(build.preview_expires_at || 0).getTime() > Date.now()) {
@@ -511,7 +511,7 @@ app.get('/api/admin/websites', requireAdmin, async (c) => {
       await db.execute('UPDATE website_builds SET preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ?',
         [hash, expiresAt, new Date().toISOString(), build.id]);
     }
-    website.preview_url = previewOrigin + '/__preview/' + encodeURIComponent(build.id) + '?token=' + encodeURIComponent(token);
+    website.preview_url = previewOrigin + '/preview-site/' + encodeURIComponent(build.id) + '?key=' + encodeURIComponent(token);
     await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?',
       [website.preview_url, new Date().toISOString(), website.id]);
   }
@@ -658,7 +658,7 @@ app.get('/api/portal/websites', requireAuth, async (c) => {
     let token = '';
     try {
       const saved = new URL(website.preview_url);
-      if (saved.pathname === '/__preview/' + encodeURIComponent(build.id)) token = saved.searchParams.get('token') || '';
+      if (saved.pathname === '/preview-site/' + encodeURIComponent(build.id)) token = saved.searchParams.get('key') || '';
     } catch {}
     let valid = false;
     if (token && build.preview_token_hash && new Date(build.preview_expires_at || 0).getTime() > Date.now()) {
@@ -674,7 +674,7 @@ app.get('/api/portal/websites', requireAuth, async (c) => {
       await db.execute('UPDATE website_builds SET preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ?',
         [hash, expiresAt, new Date().toISOString(), build.id]);
     }
-    website.preview_url = previewOrigin + '/__preview/' + encodeURIComponent(build.id) + '?token=' + encodeURIComponent(token);
+    website.preview_url = previewOrigin + '/preview-site/' + encodeURIComponent(build.id) + '?key=' + encodeURIComponent(token);
     await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [website.preview_url, new Date().toISOString(), website.id]);
   }
   return c.json({ websites });
