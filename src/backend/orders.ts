@@ -162,7 +162,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
        LEFT JOIN website_builds b ON b.id = (
          SELECT b2.id FROM website_builds b2 WHERE b2.website_id = w.id ORDER BY b2.build_number DESC LIMIT 1
        )
-       WHERE w.client_id = ? AND w.preview_url IS NOT NULL AND w.preview_url != ''
+       WHERE w.client_id = ?
        ORDER BY w.updated_at DESC LIMIT 1`, [user.client_id]
     );
 
