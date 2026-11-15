@@ -6,6 +6,19 @@ import { logAuditEvent } from './auth';
 import { sendAgreementCopy } from './orderEmail';
 
 const text = (v: unknown, max: number) => typeof v === 'string' ? v.trim().slice(0, max) : '';
+
+function publicAppOrigin(configured?: string): string {
+  const fallback = 'https://novel-web-agency.aziza-naser-et.workers.dev';
+  try {
+    const url = new URL(configured || fallback);
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:' || host.endsWith('.weekend.dev') || host.endsWith('.googleusercontent.com') || host.endsWith('.webcontainer-api.io')) return fallback;
+    return url.origin;
+  } catch {
+    return fallback;
+  }
+}
+
 export const WHOP_ORDER_CHECKOUT_API_VERSION = '2026-10-27-2';
 export const WHOP_ORDER_CHECKOUT_VERSION = 4;
 
@@ -157,7 +170,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
     // their authenticated workspace. This avoids stale APP_URL hosts and
     // expired/mismatched tokens left in a previously emailed preview URL.
     if (website?.latest_build_id && !['failed','superseded'].includes(website.build_status)) {
-      const previewOrigin = new URL(c.req.url).origin;
+      const previewOrigin = publicAppOrigin(c.env?.APP_URL);
       let token = '';
       let storedOrigin = '';
       try {
@@ -191,7 +204,8 @@ export function registerOrderRoutes(app: Hono<Env>) {
       website.preview_url = stablePreviewUrl;
       delete website.preview_token_hash;
     }
-    details.preview_url=details.preview_url||website?.preview_url||'';
+    // Always prefer the repaired, current website preview URL over a stale copy in order details.
+    details.preview_url=website?.preview_url||details.preview_url||'';
     const onboardingPreview=website?{...website}:null;
     const hostingCancellation=await db.queryFirst<any>('SELECT id,status,requested_at,processed_at,agency_note FROM client_order_hosting_cancellation_requests WHERE order_id=? ORDER BY requested_at DESC LIMIT 1',[order.id]);
     return c.json({order,onboardingPreview,hostingCancellation,client:{id:client.id,name:client.name,company:client.company,email:client.contact_email},details,packages:await db.query<any>('SELECT package_key,name,price_cents,description,features_json FROM order_packages WHERE is_active=1 ORDER BY sort_order'),agreement,careConsent:await db.queryFirst<any>('SELECT id,plan_key,amount_cents,first_charge_date,billing_timezone,renewal_rule,cancellation_terms,consent_version,signer_name,accepted_at FROM client_order_care_consents WHERE order_id=? ORDER BY accepted_at DESC LIMIT 1',[order.id])});
