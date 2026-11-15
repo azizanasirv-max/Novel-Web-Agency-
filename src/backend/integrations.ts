@@ -191,7 +191,10 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
     const clientId=user.role==='admin'?String(body.client_id||''):String(user.client_id||'');
     const websiteId=String(body.website_id||''),email=String(body.email||'').trim().toLowerCase(),appPassword=String(body.app_password||'').replace(/\s/g,'');
-    if(!clientId||!websiteId||!/^[^\s@]+@gmail\.com$/i.test(email)||!/^[a-z]{4}(?:[a-z]{4}){3}$/i.test(appPassword))return c.json({error:'Validation Error',message:'Enter a Gmail address, its 16-character App Password, and select a website.'},400);
+    if(!websiteId)return c.json({error:'Validation Error',message:'Select a website first.'},400);
+    if(!clientId)return c.json({error:'Validation Error',message:'This website is not linked to a client. Assign its client first.'},400);
+    if(!/^[^\s@]+@gmail\.com$/i.test(email))return c.json({error:'Validation Error',message:'Enter a valid Gmail address ending in @gmail.com.'},400);
+    if(!/^[a-z0-9]{16}$/i.test(appPassword))return c.json({error:'Validation Error',message:'Enter the complete 16-character Google App Password. Spaces are ignored.'},400);
     const site=await db.queryFirst('SELECT id,client_id,config_json FROM websites WHERE id=? AND client_id=?',[websiteId,clientId]);
     if(!site||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     const secret=JSON.stringify({email,appPassword}),test=await verifyGmailSmtp(secret);
