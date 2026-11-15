@@ -57,7 +57,7 @@ async function validPreviewSubmission(db:any,websiteId:string,body:any):Promise<
  const buildId=typeof body?.preview_build_id==='string'?body.preview_build_id.slice(0,120):'';
  const key=typeof body?.preview_key==='string'?body.preview_key.slice(0,128):'';
  if(!buildId||!key)return false;
- const build=await db.queryFirst<any>("SELECT preview_token_hash FROM website_builds WHERE id=? AND website_id=? AND status NOT IN ('failed','superseded') AND preview_expires_at>?",[buildId,websiteId,new Date().toISOString()]);
+ const build=await db.queryFirst("SELECT preview_token_hash FROM website_builds WHERE id=? AND website_id=? AND status NOT IN ('failed','superseded') AND preview_expires_at>?",[buildId,websiteId,new Date().toISOString()]);
  if(!build?.preview_token_hash)return false;
  return hashToken(key)===build.preview_token_hash;
 }
