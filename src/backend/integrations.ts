@@ -5,7 +5,16 @@ import { logAuditEvent } from './auth';
 import crypto from 'node:crypto';
 import { verifyProviderConnection, executeProviderAction } from './providerAdapters';
 
-const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms']);
+const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms','resend','hubspot','cal.com']);
+const databaseProvider = (provider: string) => ({
+  maps: 'google_maps',
+  analytics: 'google_analytics',
+  google_business_profile: 'google_business_profile',
+  google_maps: 'google_maps',
+  google_analytics: 'google_analytics',
+  meta: 'meta',
+  stripe: 'stripe',
+}[provider] || 'other');
 const FEATURES = new Set(['booking','enquiries','estimates','email','sms','notifications','maps','analytics','chat','crm','scheduling','forms','reviews','other']);
 const NATIVE_FEATURES = new Set(['booking','enquiries','estimates','email','crm','scheduling','forms']);
 const encoder = new TextEncoder();
@@ -200,7 +209,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   app.post('/api/integrations/credentials', requireAuth, async c => {
     const user = c.get('user');
     const body = await c.req.json().catch(() => ({}));
-    const provider = typeof body.provider === 'string' ? body.provider : '';
+    const provider = typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : '';
+    const storedProvider = databaseProvider(provider);
     const label = typeof body.label === 'string' ? body.label.trim().slice(0,80) : '';
     const secret = typeof body.api_key === 'string' ? body.api_key.trim() : '';
     const credentialOwner = user.role === 'admin' && body.credential_owner === 'agency' ? 'agency' : 'client';
@@ -224,7 +234,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const now = new Date().toISOString();
     await db.execute(
       'INSERT INTO client_integration_credentials (id,client_id,website_id,provider,label,encrypted_value,iv,created_by,created_at,updated_at,credential_owner,connection_method,connection_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [id,clientId,websiteId,provider,label,sealed.encrypted_value,sealed.iv,user.id,now,now,credentialOwner,connectionMethod,'stored']
+      [id,clientId,websiteId,storedProvider,label,sealed.encrypted_value,sealed.iv,user.id,now,now,credentialOwner,connectionMethod,'stored']
     );
     await logAuditEvent(db,user.id,clientId,'INTEGRATION_CREDENTIAL_CREATED','INTEGRATION_CREDENTIAL',id,{provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,credential:{id,provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod,connection_status:'stored',created_at:now},message:'Credential encrypted and stored. Its value cannot be viewed again.'},201);
