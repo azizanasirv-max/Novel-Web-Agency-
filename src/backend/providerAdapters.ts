@@ -39,7 +39,7 @@ export async function executeProviderAction(input:{feature:string;provider:strin
   const to=Array.isArray(payload?.to)?payload.to.filter((v:any)=>typeof v==='string').slice(0,10):[text(payload?.to,180)];
   const from=text(payload?.from||settings.from||'onboarding@resend.dev',240);
   const subject=text(payload?.subject,200),body=text(payload?.text,10000);
-  if(!key||!to.length||to.some((v:string)=>!/^\\S+@\\S+\\.\\S+$/.test(v))||!/^\\S+@\\S+\\.\\S+$/.test(from)||!subject||!body){
+  if(!key||!to.length||to.some((v:string)=>!/^\S+@\S+\.\S+$/.test(v))||!/^\S+@\S+\.\S+$/.test(from)||!subject||!body){
    return{ok:false,provider,message:'Email action requires a valid recipient, sender, subject and message.'};
   }
   try{
