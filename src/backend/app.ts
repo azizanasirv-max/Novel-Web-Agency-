@@ -1965,7 +1965,7 @@ app.post('/api/public/websites/:id/enquiries', async (c) => {
   const service = boundedText(body.service, 120);
   const message = boundedText(body.message, 2000);
   if (!name || !phone || message.length < 8 || (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
-    return c.json({ error: 'Validation Error', message: 'Enter your name, phone and a message of at least 8 characters.' }, 400);
+    return c.json({ error: 'Validation Error', message: 'Enter your name, email, phone and a message of at least 8 characters.' }, 400);
   }
   const ip = c.req.header('cf-connecting-ip') || 'unknown';
   const limitKey = 'public_enquiry:' + hashToken(ip + ':' + website.id).slice(0, 48);
