@@ -4,8 +4,9 @@ import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 import crypto from 'node:crypto';
 import { verifyProviderConnection, executeProviderAction } from './providerAdapters';
+import { verifyGmailSmtp } from './gmailSmtp';
 
-const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms','resend','hubspot','cal.com']);
+const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms','resend','gmail_smtp','hubspot','cal.com']);
 const databaseProvider = (provider: string) => ({
   maps: 'google_maps',
   analytics: 'google_analytics',
@@ -183,6 +184,26 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);if(!site||(user.role==='client'&&site.client_id!==user.client_id))return c.json({error:'Forbidden'},403);
     const result=await executeAuthorizedIntegrationAction(db,c.env,websiteId,feature,action,body.payload||{},user.id);
     return c.json(result,result.status as any||200);
+  });
+
+
+  app.post('/api/integrations/gmail/connect', requireAuth, async c => {
+    const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
+    const clientId=user.role==='admin'?String(body.client_id||''):String(user.client_id||'');
+    const websiteId=String(body.website_id||''),email=String(body.email||'').trim().toLowerCase(),appPassword=String(body.app_password||'').replace(/\\s/g,'');
+    if(!clientId||!websiteId||!/^\\S+@gmail\\.com$/.test(email)||!/^([a-z]{4}){4}$/i.test(appPassword))return c.json({error:'Validation Error',message:'Enter a Gmail address, its 16-character App Password, and select a website.'},400);
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=? AND client_id=?',[websiteId,clientId]);
+    if(!site||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
+    const secret=JSON.stringify({email,appPassword}),test=await verifyGmailSmtp(secret);
+    if(!test.ok)return c.json({error:'Gmail Connection Failed',message:test.message},400);
+    let sealed;try{sealed=await encryptSecret(secret,c.env)}catch(error:any){return c.json({error:'Credential Vault Not Ready',message:error.message},503)}
+    const now=new Date().toISOString(),credentialId='cred-'+crypto.randomUUID(),integrationId=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=\'email\'',[websiteId]);
+    await db.execute('INSERT INTO client_integration_credentials (id,client_id,website_id,provider,label,encrypted_value,iv,created_by,created_at,updated_at,credential_owner,connection_method,connection_status,integration_kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[credentialId,clientId,websiteId,'other','Gmail SMTP · '+email,sealed.encrypted_value,sealed.iv,user.id,now,now,user.role==='admin'&&body.credential_owner==='agency'?'agency':'client','api_key','connected','email']);
+    const id=integrationId?.id||'int-'+crypto.randomUUID();
+    if(integrationId)await db.execute("UPDATE website_integrations SET provider='gmail_smtp',credential_owner=?,mode='external',status='connected',credential_id=?,settings_json='{}',updated_at=? WHERE id=?",[user.role==='admin'&&body.credential_owner==='agency'?'agency':'client',credentialId,now,id]);
+    else await db.execute("INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,settings_json,created_at,updated_at) VALUES (?,?,?,'email','gmail_smtp',?,'external','connected',?,'{}',?,?)",[id,clientId,websiteId,user.role==='admin'&&body.credential_owner==='agency'?'agency':'client',credentialId,now,now]);
+    await logAuditEvent(db,user.id,clientId,'GMAIL_EMAIL_CONNECTED','WEBSITE_INTEGRATION',id,{website_id:websiteId},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,message:'Gmail connected and test email accepted.',email,credential_id:credentialId});
   });
 
   app.get('/api/integrations/credentials', requireAuth, async c => {
