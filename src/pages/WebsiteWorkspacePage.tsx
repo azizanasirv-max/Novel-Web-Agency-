@@ -44,6 +44,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const [integrationProvider, setIntegrationProvider] = useState('google_business_profile');
   const [integrationLabel, setIntegrationLabel] = useState('');
   const [integrationKey, setIntegrationKey] = useState('');
+  const [gmailEmail,setGmailEmail]=useState(''); const [gmailPassword,setGmailPassword]=useState('');
 
   const call = async (url: string, init?: RequestInit) => {
     const response = await fetch(url, init);
@@ -213,6 +214,15 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     {isAdmin && <div className="rounded-xl border bg-white dark:bg-slate-900 p-4"><label className="block text-xs font-semibold mb-2">Choose client website</label><select className="w-full rounded-lg border p-2.5 bg-transparent" value={current?.id || ''} onChange={e => { const w = websites.find(x => x.id === e.target.value); if (w) void loadCurrent(w); }}><option value="">Select website</option>{websites.map(w => <option key={w.id} value={w.id}>{w.name} · {w.slug}</option>)}</select></div>}
     <div className="flex gap-2 border-b"><button onClick={() => setTab('content')} className={'px-4 py-3 text-sm '+(tab==='content'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Website editor</button><button onClick={() => setTab('source')} className={'px-4 py-3 text-sm '+(tab==='source'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Source code engine</button><button onClick={() => setTab('domains')} className={'px-4 py-3 text-sm '+(tab==='domains'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Domain</button><button onClick={() => setTab('enquiries')} className={'px-4 py-3 text-sm '+(tab==='enquiries'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Enquiries ({enquiries.length})</button><button onClick={() => setTab('integrations')} className={'px-4 py-3 text-sm '+(tab==='integrations'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Integrations & API keys</button></div>
     {message && <div role="status" className="rounded-lg border p-3 text-sm flex items-center gap-2"><AlertCircle size={16}/>{message}</div>}
+    {tab==='integrations' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4">
+      <div><h2 className="text-lg font-semibold">Business email notifications</h2><p className="mt-1 text-sm text-slate-500">Connect this business's Gmail once. Visitors only enter their contact details; NexusWeb sends the business notification and their confirmation automatically.</p></div>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="text-sm font-medium">Business Gmail address<input type="email" value={gmailEmail} onChange={e=>setGmailEmail(e.target.value)} placeholder="business@gmail.com" className="mt-1 w-full rounded-lg border p-3 bg-transparent"/></label>
+        <label className="text-sm font-medium">Google App Password<input type="password" autoComplete="new-password" value={gmailPassword} onChange={e=>setGmailPassword(e.target.value)} placeholder="16-character App Password" className="mt-1 w-full rounded-lg border p-3 bg-transparent"/></label>
+      </div>
+      <button disabled={busy||!gmailEmail.trim()||!gmailPassword.trim()||!current} onClick={async()=>{setBusy(true);setMessage('');try{const d=await call('/api/integrations/gmail/connect',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({website_id:current.id,client_id:isAdmin?current.client_id:undefined,email:gmailEmail,app_password:gmailPassword})});setGmailPassword('');setMessage(d.message||'Gmail connected.');const q=await call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id='+encodeURIComponent(current.id));setIntegrations(q.credentials||[]);}catch(e:any){setMessage(e.message)}finally{setBusy(false)}}} className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-40">Connect Gmail and send test</button>
+      <p className="text-xs text-slate-500">Requires Google 2-Step Verification and an App Password. The password is encrypted and cannot be viewed again.</p>
+    </section>}
     {tab==='integrations' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-5">
       <div><h2 className="text-lg font-semibold">Client integrations</h2><p className="mt-1 text-sm text-slate-500">Credentials are encrypted server-side, scoped to this website, and never displayed again after saving. Do not enter agency-owned provider keys here.</p></div>
       <div className="grid gap-3 sm:grid-cols-2">
