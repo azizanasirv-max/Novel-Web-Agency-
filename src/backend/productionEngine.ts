@@ -7,6 +7,19 @@ import { registerSourceEngineRoutes } from './sourceEngine';
 const MAX_SNAPSHOT_BYTES = 64 * 1024;
 const PREVIEW_TTL_MS = 5 * 24 * 60 * 60 * 1000;
 
+function publicAppOrigin(configured?: string): string {
+  const fallback = 'https://novel-web-agency.aziza-naser-et.workers.dev';
+  try {
+    const url = new URL(configured || fallback);
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== 'https:' || host.endsWith('.weekend.dev') || host.endsWith('.googleusercontent.com') || host.endsWith('.webcontainer-api.io')) return fallback;
+    return url.origin;
+  } catch {
+    return fallback;
+  }
+}
+
+
 function hex(bytes: ArrayBuffer): string {
   return Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, '0')).join('');
 }
@@ -63,7 +76,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     // Preview URLs must always target the Worker receiving this admin request.
     // APP_URL may be overridden by preview/development environments and must
     // never send production preview links to an unrelated host.
-    const base = new URL(c.req.url).origin;
+    const base = publicAppOrigin(c.env?.APP_URL);
     const now = new Date().toISOString();
     const website = await db.queryFirst<any>('SELECT preview_url FROM websites WHERE id = ?', [build.website_id]);
     const currentExpiry = new Date(build.preview_expires_at || 0).getTime();
