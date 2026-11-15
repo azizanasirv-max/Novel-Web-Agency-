@@ -1,4 +1,3 @@
-import { connect } from 'cloudflare:sockets';
 
 export type GmailSecret = { email: string; appPassword: string };
 
@@ -15,6 +14,7 @@ export async function sendGmailSmtp(raw:string,input:{to:string;subject:string;t
  const readReply=async()=>{for(let i=0;i<100;i++){while(!buffer.includes('\n')){const part=await reader!.read();if(part.done)throw new Error('SMTP connection closed.');buffer+=decoder.decode(part.value,{stream:true});if(buffer.length>16000)throw new Error('SMTP response too large.');}const p=buffer.indexOf('\n');const line=buffer.slice(0,p).replace(/\r$/,'');buffer=buffer.slice(p+1);if(/^\d{3} /.test(line))return line;if(!/^\d{3}-/.test(line))throw new Error('Unexpected SMTP response.');}throw new Error('SMTP response incomplete.');};
  const command=async(line:string,expected:number[])=>{await writer!.write(new TextEncoder().encode(line+'\r\n'));const reply=await readReply();const code=Number(reply.slice(0,3));if(!expected.includes(code))throw new Error('Gmail SMTP rejected a command ('+code+').');return reply;};
  try{
+  const {connect}=await import('cloudflare:sockets');
   socket=connect({hostname:'smtp.gmail.com',port:465},{secureTransport:'on'});
   reader=socket.readable.getReader();writer=socket.writable.getWriter();
   let greet=await readReply();if(!greet.startsWith('220'))throw new Error('Gmail SMTP service unavailable.');
