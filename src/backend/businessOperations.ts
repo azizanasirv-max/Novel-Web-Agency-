@@ -1,7 +1,7 @@
 import { Hono } from 'hono';
 import { getDb } from './db';
 import { requireAdmin, requireAuth, Env } from './middleware/authMiddleware';
-import { logAuditEvent } from './auth';
+import { logAuditEvent, hashToken } from './auth';
 import { notifyWebsiteOwner, notifyWebsiteOwnerSms } from './notifications';
 import { executeConfiguredIntegrationAction } from './integrations';
 import crypto from 'node:crypto';
@@ -17,6 +17,15 @@ async function ownedSite(db:any,websiteId:string,user:any,adminOnly=false){
  return{site};
 }
 function validEmail(v:string){return !v||/^\S+@\S+\.\S+$/.test(v);}
+async function validPreviewSubmission(db:any,websiteId:string,body:any):Promise<boolean>{
+ const buildId=typeof body?.preview_build_id==='string'?body.preview_build_id.slice(0,120):'';
+ const key=typeof body?.preview_key==='string'?body.preview_key.slice(0,128):'';
+ if(!buildId||!key)return false;
+ const build=await db.queryFirst<any>("SELECT preview_token_hash FROM website_builds WHERE id=? AND website_id=? AND status NOT IN ('failed','superseded') AND preview_expires_at>?",[buildId,websiteId,new Date().toISOString()]);
+ if(!build?.preview_token_hash)return false;
+ return hashToken(key)===build.preview_token_hash;
+}
+
 export function registerBusinessOperationsRoutes(app:Hono<Env>){
  app.get('/api/public/websites/:id/services',async c=>{
   const db=getDb(c.env?.DB),site=await db.queryFirst<any>("SELECT id FROM websites WHERE id=? AND status='active'",[c.req.param('id')]);
@@ -37,9 +46,10 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
  });
  // Public estimate request intake. Stored in NexusWeb first; external workflow is optional.
  app.post('/api/public/websites/:id/estimates',async c=>{
-  const db=getDb(c.env?.DB),site=await db.queryFirst<any>("SELECT id,client_id,status FROM websites WHERE id=? AND status='active'",[c.req.param('id')]);
+  const db=getDb(c.env?.DB),site=await db.queryFirst<any>("SELECT id,client_id,status FROM websites WHERE id=?",[c.req.param('id')]);
   if(!site)return c.json({error:'Not Found'},404);
   const b=await c.req.json().catch(()=>({}));
+  if(site.status!=='active'&&!(await validPreviewSubmission(db,site.id,b)))return c.json({error:'Not Found'},404);
   if(t(b.website_url,200))return c.json({success:true});
   const name=t(b.name,100),phone=t(b.phone,50),email=t(b.email,180).toLowerCase(),service=t(b.service,120),description=t(b.description||b.message,3000),location=t(b.location,300),preferredDate=t(b.preferred_date,10);
   if(name.length<2||phone.length<5||description.length<10||!validEmail(email))return c.json({error:'Validation Error',message:'Enter your name, phone number, a valid email address if supplied, and job details.'},400);
