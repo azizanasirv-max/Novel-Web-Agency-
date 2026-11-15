@@ -75,6 +75,29 @@ export function registerBusinessOperationsRoutes(app:Hono<Env>){
   return c.json({success:true,message:externalSync==='failed'?'Your request was saved in the business website. External provider synchronization needs attention.':'Your estimate request has been received.',estimate_id:estimateId,external_sync:externalSync},201);
  });
 
+
+ // Public enquiry intake. Uses the current website ID and accepts signed preview submissions.
+ app.post('/api/public/websites/:id/enquiries',async c=>{
+  const db=getDb(c.env?.DB),site=await db.queryFirst<any>("SELECT id,client_id,status FROM websites WHERE id=?",[c.req.param('id')]);
+  if(!site)return c.json({error:'Not Found',message:'Website not found.'},404);
+  const body=await c.req.json().catch(()=>({}));
+  if(site.status!=='active'&&!(await validPreviewSubmission(db,site.id,body)))return c.json({error:'Not Found',message:'This website preview is not accepting submissions. Refresh the preview and try again.'},404);
+  if(t(body.website_url,200))return c.json({success:true});
+  const name=t(body.name,100),phone=t(body.phone,50),email=t(body.email,180).toLowerCase(),service=t(body.service,120),message=t(body.message,2000);
+  if(name.length<2||phone.length<5||message.length<8||!validEmail(email))return c.json({error:'Validation Error',message:'Enter your name, phone number, a valid email address if supplied, and a message of at least 8 characters.'},400);
+  const ip=c.req.header('cf-connecting-ip')||'unknown';
+  const {checkRateLimit}=await import('./rateLimiter');
+  const limit=await checkRateLimit(db,'public_enquiry',crypto.createHash('sha256').update(ip+':'+site.id).digest('hex').slice(0,48),5,60*60*1000,{secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'});
+  if(!limit.allowed)return c.json({error:'Too Many Requests',message:'Please wait before sending another enquiry.'},429);
+  const stamp=now(),enquiryId=id('enq');
+  let customer=await db.queryFirst<any>('SELECT id FROM website_customers WHERE website_id=? AND phone=?',[site.id,phone]);
+  if(customer)await db.execute('UPDATE website_customers SET name=?,email=?,last_seen_at=? WHERE id=?',[name,email||null,stamp,customer.id]);
+  else{const customerId=id('cust');await db.execute('INSERT INTO website_customers(id,client_id,website_id,name,email,phone,first_seen_at,last_seen_at) VALUES(?,?,?,?,?,?,?,?)',[customerId,site.client_id,site.id,name,email||null,phone,stamp,stamp]);customer={id:customerId};}
+  await db.execute('INSERT INTO website_enquiries(id,client_id,website_id,name,email,phone,service,message,status,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',[enquiryId,site.client_id,site.id,name,email||null,phone,service||null,message,'new',stamp]);
+  await notifyWebsiteOwner(db,c.env,site.client_id,site.id,'New website enquiry',name+' sent an enquiry.'+(service?' Service: '+service+'.':'')+' Phone: '+phone+'. Email: '+(email||'not provided')+'. Message: '+message);
+  return c.json({success:true,message:'Your enquiry has been received. The business will contact you shortly.',enquiry_id:enquiryId},201);
+ });
+
  // Common read APIs for admin and client portal.
  for(const prefix of ['/api/admin/websites/:id','/api/portal/websites/:id']){
   const admin=prefix.startsWith('/api/admin');
