@@ -84,7 +84,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     let existingToken = '';
     try {
       const parsed = new URL(storedUrl);
-      if (parsed.pathname === '/__preview/' + encodeURIComponent(build.id)) existingToken = parsed.searchParams.get('token') || '';
+      if (parsed.pathname === '/preview-site/' + encodeURIComponent(build.id)) existingToken = parsed.searchParams.get('key') || '';
     } catch {
       existingToken = '';
     }
@@ -92,7 +92,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     // Reuse a still-valid token so refreshing, reopening, or resending a
     // preview does not invalidate a link already delivered to the client.
     if (existingToken && currentExpiry > Date.now() && await sha256(existingToken) === build.preview_token_hash) {
-      const stableUrl = base + '/__preview/' + encodeURIComponent(build.id) + '?token=' + encodeURIComponent(existingToken);
+      const stableUrl = base + '/preview-site/' + encodeURIComponent(build.id) + '?key=' + encodeURIComponent(existingToken);
       if (storedUrl !== stableUrl) {
         await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [stableUrl, now, build.website_id]);
       }
@@ -102,7 +102,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const token = randomToken();
     const expiresAt = new Date(Date.now() + PREVIEW_TTL_MS).toISOString();
     await db.execute('UPDATE website_builds SET preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ?', [await sha256(token), expiresAt, now, build.id]);
-    const previewUrl = base + '/__preview/' + encodeURIComponent(build.id) + '?token=' + token;
+    const previewUrl = base + '/preview-site/' + encodeURIComponent(build.id) + '?key=' + token;
     await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [previewUrl, now, build.website_id]);
     return c.json({ success: true, preview_url: previewUrl, expires_at: expiresAt, reused: false });
   });
@@ -139,7 +139,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     // Preview links must use the canonical production app origin, not the
     // host of a temporary editor/browser preview request.
     const base = publicAppOrigin(c.env?.APP_URL);
-    const previewUrl = base + '/__preview/' + encodeURIComponent(id) + '?token=' + token;
+    const previewUrl = base + '/preview-site/' + encodeURIComponent(id) + '?key=' + token;
     const tests = { engine: 'nexus-managed-runtime-v1', mode: 'worker-rendered-snapshot', checks: validation.checks, media: { approved_assets_included: approvedMedia.length, selected_hero_asset_id: snapshot.hero_asset_id || null }, note: 'These checks validate the current managed website content renderer. They do not compile arbitrary source code or test arbitrary third-party APIs.' };
     await db.execute("UPDATE website_builds SET status = 'superseded', updated_at = ? WHERE website_id = ? AND status IN ('ready','client_review','approved')", [createdAt, website.id]);
     await db.execute('INSERT INTO website_builds (id, website_id, client_id, build_number, source_hash, snapshot_json, status, preview_token_hash, preview_expires_at, test_results_json, created_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [id, website.id, website.client_id, buildNumber, sourceHash, snapshotJson, 'ready', tokenHash, expiresAt, JSON.stringify(tests), c.get('user').id, createdAt, createdAt]);
