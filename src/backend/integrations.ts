@@ -190,8 +190,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   app.post('/api/integrations/gmail/connect', requireAuth, async c => {
     const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
     const clientId=user.role==='admin'?String(body.client_id||''):String(user.client_id||'');
-    const websiteId=String(body.website_id||''),email=String(body.email||'').trim().toLowerCase(),appPassword=String(body.app_password||'').replace(/\\s/g,'');
-    if(!clientId||!websiteId||!/^\\S+@gmail\\.com$/.test(email)||!/^([a-z]{4}){4}$/i.test(appPassword))return c.json({error:'Validation Error',message:'Enter a Gmail address, its 16-character App Password, and select a website.'},400);
+    const websiteId=String(body.website_id||''),email=String(body.email||'').trim().toLowerCase(),appPassword=String(body.app_password||'').replace(/\s/g,'');
+    if(!clientId||!websiteId||!/^[^\s@]+@gmail\.com$/i.test(email)||!/^[a-z]{4}(?:[a-z]{4}){3}$/i.test(appPassword))return c.json({error:'Validation Error',message:'Enter a Gmail address, its 16-character App Password, and select a website.'},400);
     const site=await db.queryFirst('SELECT id,client_id,config_json FROM websites WHERE id=? AND client_id=?',[websiteId,clientId]);
     if(!site||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     const secret=JSON.stringify({email,appPassword}),test=await verifyGmailSmtp(secret);
