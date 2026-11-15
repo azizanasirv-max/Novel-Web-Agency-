@@ -7,7 +7,7 @@ export async function notifyWebsiteOwner(db:any,env:any,clientId:string,websiteI
  ]);
  let config:any={};try{config=JSON.parse(site?.config_json||'{}')}catch{}
  const recipient=String(config.notification_email||config.contact_email||owner?.contact_email||'').trim().toLowerCase();
- if(!/^\\S+@\\S+\\.\\S+$/.test(recipient))return;
+ if(!/^\S+@\S+\.\S+$/.test(recipient))return;
  const configured=await db.queryFirst("SELECT mode,status FROM website_integrations WHERE client_id=? AND website_id=? AND feature='email' LIMIT 1",[clientId,websiteId]);
  if(configured?.mode==='external'){
   if(configured.status!=='connected')return;
