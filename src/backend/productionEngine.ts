@@ -136,9 +136,9 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const createdAt = now.toISOString();
     const expiresAt = new Date(now.getTime() + PREVIEW_TTL_MS).toISOString();
     const snapshotJson = JSON.stringify(snapshot);
-    // The preview renderer is served by this Worker. Use the actual request
-    // origin rather than APP_URL, which may point at a development preview.
-    const base = new URL(c.req.url).origin;
+    // Preview links must use the canonical production app origin, not the
+    // host of a temporary editor/browser preview request.
+    const base = publicAppOrigin(c.env?.APP_URL);
     const previewUrl = base + '/__preview/' + encodeURIComponent(id) + '?token=' + token;
     const tests = { engine: 'nexus-managed-runtime-v1', mode: 'worker-rendered-snapshot', checks: validation.checks, media: { approved_assets_included: approvedMedia.length, selected_hero_asset_id: snapshot.hero_asset_id || null }, note: 'These checks validate the current managed website content renderer. They do not compile arbitrary source code or test arbitrary third-party APIs.' };
     await db.execute("UPDATE website_builds SET status = 'superseded', updated_at = ? WHERE website_id = ? AND status IN ('ready','client_review','approved')", [createdAt, website.id]);
