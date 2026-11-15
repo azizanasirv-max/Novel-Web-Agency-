@@ -53,6 +53,15 @@ import { registerBookingRoutes } from './booking';
 import { registerBusinessOperationsRoutes } from './businessOperations';
 import { notifyWebsiteOwner, notifyWebsiteOwnerSms } from './notifications';
 
+async function validPreviewSubmission(db:any,websiteId:string,body:any):Promise<boolean>{
+ const buildId=typeof body?.preview_build_id==='string'?body.preview_build_id.slice(0,120):'';
+ const key=typeof body?.preview_key==='string'?body.preview_key.slice(0,128):'';
+ if(!buildId||!key)return false;
+ const build=await db.queryFirst<any>("SELECT preview_token_hash FROM website_builds WHERE id=? AND website_id=? AND status NOT IN ('failed','superseded') AND preview_expires_at>?",[buildId,websiteId,new Date().toISOString()]);
+ if(!build?.preview_token_hash)return false;
+ return hashToken(key)===build.preview_token_hash;
+}
+
 export const app = new Hono<Env>();
 
 /** Resolve the browser-visible origin behind the Express preview proxy or Worker edge. */
@@ -1948,6 +1957,7 @@ app.post('/api/public/websites/:id/enquiries', async (c) => {
   const website = await db.queryFirst<Website>("SELECT * FROM websites WHERE id = ? AND status = 'active'", [c.req.param('id')]);
   if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
   const body = await c.req.json().catch(() => ({}));
+  if (website.status !== 'active' && !(await validPreviewSubmission(db,website.id,body))) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
   if (boundedText(body.website_url, 200)) return c.json({ success: true });
   const name = boundedText(body.name, 100);
   const phone = boundedText(body.phone, 50);
