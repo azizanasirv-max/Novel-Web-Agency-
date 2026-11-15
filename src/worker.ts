@@ -79,27 +79,40 @@ export default {
       return new Response('Not found', { status: 404 });
     }
 
-    if (pathname.startsWith('/__preview/')) {
-      const buildId = decodeURIComponent(pathname.slice('/__preview/'.length)).replaceAll('/', '');
-      const token = url.searchParams.get('token') || '';
-      if (!buildId || !token || token.length > 128) return new Response('Not found', { status: 404 });
+    // Standalone website-preview renderer. This route is deliberately outside the SPA
+    // and uses ?key=, never ?token=, so it cannot be mistaken for a login invitation.
+    if (pathname.startsWith('/preview-site/')) {
+      const buildId = decodeURIComponent(pathname.slice('/preview-site/'.length)).replaceAll('/', '');
+      const previewKey = url.searchParams.get('key') || '';
+      if (!buildId || !previewKey || previewKey.length > 128 || url.searchParams.has('token')) {
+        return new Response('Preview link is invalid.', { status: 404, headers: { 'cache-control': 'no-store' } });
+      }
       try {
         const db = getDb(env?.DB);
-        const build = await db.queryFirst<any>('SELECT id, website_id, snapshot_json, preview_token_hash, preview_expires_at FROM website_builds WHERE id = ?', [buildId]);
-        if (!build || new Date(build.preview_expires_at).getTime() < Date.now()) return new Response('Preview expired or unavailable', { status: 404 });
-        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-        const tokenHash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
-        if (tokenHash !== build.preview_token_hash) return new Response('Not found', { status: 404 });
+        const build = await db.queryFirst<any>(
+          "SELECT id, website_id, snapshot_json, preview_token_hash, preview_expires_at, status FROM website_builds WHERE id = ?",
+          [buildId]
+        );
+        const expiry = new Date(build?.preview_expires_at || 0).getTime();
+        if (!build || ['failed', 'superseded'].includes(build.status) || !build.snapshot_json || !Number.isFinite(expiry) || expiry <= Date.now()) {
+          return new Response('This website preview is no longer available.', { status: 404, headers: { 'cache-control': 'no-store' } });
+        }
+        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(previewKey));
+        const keyHash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+        if (!build.preview_token_hash || keyHash !== build.preview_token_hash) {
+          return new Response('This website preview link is invalid.', { status: 404, headers: { 'cache-control': 'no-store' } });
+        }
         const website = await db.queryFirst<any>('SELECT id, name, slug FROM websites WHERE id = ?', [build.website_id]);
-        if (!website) return new Response('Preview unavailable', { status: 404 });
+        if (!website) return new Response('Website preview not found.', { status: 404, headers: { 'cache-control': 'no-store' } });
         const preview = renderWebsite({ ...website, config_json: build.snapshot_json, status: 'preview' });
         const headers = new Headers(preview.headers);
         headers.set('cache-control', 'no-store, max-age=0');
         headers.set('referrer-policy', 'no-referrer');
+        headers.set('content-security-policy', "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
         return new Response(preview.body, { status: preview.status, headers });
       } catch (error) {
-        console.error('[WEBSITE_PREVIEW]', error);
-        return new Response('Preview unavailable', { status: 503 });
+        console.error('[WEBSITE_PREVIEW_V2]', error);
+        return new Response('Website preview is temporarily unavailable.', { status: 503, headers: { 'cache-control': 'no-store' } });
       }
     }
 
