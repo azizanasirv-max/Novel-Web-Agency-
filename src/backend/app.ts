@@ -602,6 +602,46 @@ app.get('/api/portal/websites', requireAuth, async (c) => {
   }
 
   const websites = await db.query<Website>('SELECT * FROM websites WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
+  // Return a real, public build-preview URL, never an invitation/login URL or
+  // a stale preview host. The preview itself is token-protected by /__preview.
+  const configuredOrigin = String(c.env?.APP_URL || 'https://novel-web-agency.aziza-naser-et.workers.dev');
+  let previewOrigin = 'https://novel-web-agency.aziza-naser-et.workers.dev';
+  try {
+    const parsedOrigin = new URL(configuredOrigin);
+    const host = parsedOrigin.hostname.toLowerCase();
+    if (parsedOrigin.protocol === 'https:' && !host.endsWith('.weekend.dev') && !host.endsWith('.googleusercontent.com') && !host.endsWith('.webcontainer-api.io')) {
+      previewOrigin = parsedOrigin.origin;
+    }
+  } catch {}
+  for (const website of websites as any[]) {
+    if (!website.preview_url) continue;
+    const build = await db.queryFirst<any>(
+      'SELECT id, status, preview_token_hash, preview_expires_at FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1',
+      [website.id]
+    );
+    if (!build || ['failed','superseded'].includes(build.status)) continue;
+    let token = '';
+    try {
+      const saved = new URL(website.preview_url);
+      if (saved.pathname === '/__preview/' + encodeURIComponent(build.id)) token = saved.searchParams.get('token') || '';
+    } catch {}
+    let valid = false;
+    if (token && build.preview_token_hash && new Date(build.preview_expires_at || 0).getTime() > Date.now()) {
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      const hash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+      valid = hash === build.preview_token_hash;
+    }
+    if (!valid) {
+      token = Array.from(crypto.getRandomValues(new Uint8Array(32)), value => value.toString(16).padStart(2, '0')).join('');
+      const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
+      const hash = Array.from(new Uint8Array(digest), value => value.toString(16).padStart(2, '0')).join('');
+      const expiresAt = new Date(Date.now() + 5 * 24 * 60 * 60 * 1000).toISOString();
+      await db.execute('UPDATE website_builds SET preview_token_hash = ?, preview_expires_at = ?, updated_at = ? WHERE id = ?',
+        [hash, expiresAt, new Date().toISOString(), build.id]);
+    }
+    website.preview_url = previewOrigin + '/__preview/' + encodeURIComponent(build.id) + '?token=' + encodeURIComponent(token);
+    await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [website.preview_url, new Date().toISOString(), website.id]);
+  }
   return c.json({ websites });
 });
 
