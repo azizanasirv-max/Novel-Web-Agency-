@@ -176,8 +176,8 @@ export function registerOrderRoutes(app: Hono<Env>) {
       try {
         const stored = new URL(website.preview_url || '');
         storedOrigin = stored.origin;
-        if (stored.pathname === '/__preview/' + encodeURIComponent(website.latest_build_id)) {
-          token = stored.searchParams.get('token') || '';
+        if (stored.pathname === '/preview-site/' + encodeURIComponent(website.latest_build_id)) {
+          token = stored.searchParams.get('key') || '';
         }
       } catch {
         token = '';
@@ -197,7 +197,7 @@ export function registerOrderRoutes(app: Hono<Env>) {
           [tokenHash, expiresAt, new Date().toISOString(), website.latest_build_id, website.id]);
         website.preview_expires_at = expiresAt;
       }
-      const stablePreviewUrl = previewOrigin + '/__preview/' + encodeURIComponent(website.latest_build_id) + '?token=' + token;
+      const stablePreviewUrl = previewOrigin + '/preview-site/' + encodeURIComponent(website.latest_build_id) + '?key=' + token;
       if (website.preview_url !== stablePreviewUrl || !tokenValid) {
         await db.execute('UPDATE websites SET preview_url = ?, updated_at = ? WHERE id = ?', [stablePreviewUrl, new Date().toISOString(), website.id]);
       }
