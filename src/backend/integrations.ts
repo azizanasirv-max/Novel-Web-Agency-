@@ -192,7 +192,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const clientId=user.role==='admin'?String(body.client_id||''):String(user.client_id||'');
     const websiteId=String(body.website_id||''),email=String(body.email||'').trim().toLowerCase(),appPassword=String(body.app_password||'').replace(/\\s/g,'');
     if(!clientId||!websiteId||!/^\\S+@gmail\\.com$/.test(email)||!/^([a-z]{4}){4}$/i.test(appPassword))return c.json({error:'Validation Error',message:'Enter a Gmail address, its 16-character App Password, and select a website.'},400);
-    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=? AND client_id=?',[websiteId,clientId]);
+    const site=await db.queryFirst('SELECT id,client_id,config_json FROM websites WHERE id=? AND client_id=?',[websiteId,clientId]);
     if(!site||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
     const secret=JSON.stringify({email,appPassword}),test=await verifyGmailSmtp(secret);
     if(!test.ok)return c.json({error:'Gmail Connection Failed',message:test.message},400);
@@ -202,6 +202,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const id=integrationId?.id||'int-'+crypto.randomUUID();
     if(integrationId)await db.execute("UPDATE website_integrations SET provider='gmail_smtp',credential_owner=?,mode='external',status='connected',credential_id=?,settings_json='{}',updated_at=? WHERE id=?",[user.role==='admin'&&body.credential_owner==='agency'?'agency':'client',credentialId,now,id]);
     else await db.execute("INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,settings_json,created_at,updated_at) VALUES (?,?,?,'email','gmail_smtp',?,'external','connected',?,'{}',?,?)",[id,clientId,websiteId,user.role==='admin'&&body.credential_owner==='agency'?'agency':'client',credentialId,now,now]);
+    let websiteConfig:any={};try{websiteConfig=JSON.parse(site.config_json||'{}')}catch{};websiteConfig.notification_email=email;await db.execute('UPDATE websites SET config_json=?,updated_at=? WHERE id=? AND client_id=?',[JSON.stringify(websiteConfig),now,websiteId,clientId]);
     await logAuditEvent(db,user.id,clientId,'GMAIL_EMAIL_CONNECTED','WEBSITE_INTEGRATION',id,{website_id:websiteId},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,message:'Gmail connected and test email accepted.',email,credential_id:credentialId});
   });
