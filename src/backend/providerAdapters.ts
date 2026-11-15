@@ -1,3 +1,4 @@
+import { sendGmailSmtp } from './gmailSmtp';
 type ProviderResult={ok:boolean;provider:string;message:string;httpStatus?:number;data?:any};
 const text=(v:any,max=500)=>typeof v==='string'?v.trim().slice(0,max):'';
 const secretObject=(raw:string):Record<string,any>=>{try{const v=JSON.parse(raw);return v&&typeof v==='object'&&!Array.isArray(v)?v:{apiKey:raw}}catch{return{apiKey:raw}}};
@@ -31,6 +32,11 @@ export async function verifyProviderConnection(feature:string,providerName:strin
  catch{return{ok:false,provider:providerName,message:'Provider API request failed or timed out.'};}
 }
 export async function executeProviderAction(input:{feature:string;provider:string;secret:string;action:string;payload:any;settings?:any}):Promise<ProviderResult>{
+ if(provider==='gmail_smtp'&&feature==='email'&&action==='send_email'){
+  const result=await sendGmailSmtp(secret,{to:Array.isArray(payload?.to)?String(payload.to[0]||''):String(payload?.to||''),subject:text(payload?.subject,180),text:text(payload?.text,10000),replyTo:text(payload?.reply_to,180)});
+  return{ok:result.ok,provider,httpStatus:result.ok?250:502,message:result.message};
+ }
+
  const {feature,provider,secret,action,payload,settings={}}=input;
  // Resend's native email action: no client-authored endpoint JSON is required.
  // The API key remains server-side and is never returned to the browser.
