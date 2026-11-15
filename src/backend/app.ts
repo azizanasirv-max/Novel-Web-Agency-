@@ -57,22 +57,24 @@ export const app = new Hono<Env>();
 
 /** Resolve the browser-visible origin behind the Express preview proxy or Worker edge. */
 function getPublicOrigin(c: any): string {
+  const fallback = 'https://novel-web-agency.aziza-naser-et.workers.dev';
   const requestUrl = new URL(c.req.url);
+  let candidate = requestUrl.origin;
   // Trust forwarded origin metadata only on the loopback request created by
-  // our own Express adapter. Never let arbitrary browser headers override a
-  // Cloudflare Worker request's real origin.
+  // our own Express adapter. Never trust a temporary browser/editor preview host.
   if (requestUrl.hostname === '127.0.0.1' || requestUrl.hostname === 'localhost') {
     const forwardedHost = c.req.header('x-forwarded-host')?.split(',')[0].trim();
     const forwardedProto = c.req.header('x-forwarded-proto')?.split(',')[0].trim().toLowerCase();
     if (forwardedHost && (forwardedProto === 'https' || forwardedProto === 'http')) {
-      try {
-        return new URL(`${forwardedProto}://${forwardedHost}`).origin;
-      } catch {
-        // Fall through to the internal request origin if proxy metadata is malformed.
-      }
+      try { candidate = new URL(`${forwardedProto}://${forwardedHost}`).origin; } catch {}
     }
   }
-  return requestUrl.origin;
+  try {
+    const parsed = new URL(candidate);
+    const host = parsed.hostname.toLowerCase();
+    if (parsed.protocol === 'https:' && !host.endsWith('.weekend.dev') && !host.endsWith('.googleusercontent.com') && !host.endsWith('.webcontainer-api.io')) return parsed.origin;
+  } catch {}
+  return fallback;
 }
 
 // Apply defensive response headers and prevent auth responses from being cached.
