@@ -21,6 +21,15 @@ export async function notifyWebsiteOwner(db:any,env:any,clientId:string,websiteI
  catch(error){console.warn('[WEBSITE_NOTIFICATION_FAILED]',String(error).slice(0,180));}
 }
 
+
+export async function notifyEnquiryCustomer(db:any,env:any,websiteId:string,recipient:string,businessName:string):Promise<boolean>{
+ const email=String(recipient||'').trim().toLowerCase();if(!/^\\S+@\\S+\\.\\S+$/.test(email))return false;
+ const text='Thank you for contacting '+(businessName||'us')+'. We have received your enquiry and will get back to you as soon as possible.';
+ const result=await executeConfiguredIntegrationAction(db,env,websiteId,'email','send_email',{to:email,subject:'We received your enquiry',text});
+ if(!result.ok)console.warn('[WEBSITE_CUSTOMER_CONFIRMATION_FAILED]',result.httpStatus||0,result.message);
+ return result.ok;
+}
+
 export async function notifyWebsiteOwnerSms(db:any,env:any,clientId:string,websiteId:string,message:string):Promise<void>{
  const configured=await db.queryFirst("SELECT mode,status FROM website_integrations WHERE client_id=? AND website_id=? AND feature='sms' LIMIT 1",[clientId,websiteId]);
  if(configured?.mode!=='external'||configured.status!=='connected')return;
