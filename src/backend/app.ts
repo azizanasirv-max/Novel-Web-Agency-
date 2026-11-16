@@ -164,7 +164,7 @@ app.post('/api/portal/guidance-room', requireAuth, async (c) => {
   if (actor.role !== 'client' || !actor.client_id) return c.json({ error: 'Forbidden', message: 'Client access is required.' }, 403);
   return createGuidanceCredentials(c, actor.client_id, actor, false);
 });
-app.post('/api/admin/clients/:id/guidance-room', requireAdmin, async (c) => createGuidanceCredentials(c, c.req.param('id'), c.get('user'), true));
+app.post('/api/admin/clients/:id/guidance-room', requireAdmin, async (c) => createGuidanceCredentials(c, c.req.param('id') || '', c.get('user'), true));
 
 
 /**
