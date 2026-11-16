@@ -22,6 +22,7 @@ import {
 import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { ProductionWorkspacePage } from './ProductionWorkspacePage';
 import { IntegrationsStoragePage } from './IntegrationsStoragePage';
+import { DailyGuidanceCall } from '../components/DailyGuidanceCall';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -34,6 +35,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
+  const [guidanceClient, setGuidanceClient] = useState<any | null>(null);
   const [websites, setWebsites] = useState<any[]>([]);
   const [websiteBuilds, setWebsiteBuilds] = useState<Record<string, any[]>>({});
   const [prospects, setProspects] = useState<Prospect[]>([]);
@@ -686,6 +688,7 @@ Novel Web Agency`;
             <button disabled={creatingClient} type="submit" className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50">{creatingClient ? 'Creating…' : 'Create Client Account'}</button>
           </form>
           {clientActionMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">{clientActionMessage}</div>}
+          {guidanceClient && <div className="mt-3"><div className="mb-2 flex items-center justify-between gap-2"><p className="text-xs font-semibold text-slate-700 dark:text-slate-200">Live guidance · {guidanceClient.company || guidanceClient.name}</p><button type="button" onClick={()=>setGuidanceClient(null)} className="text-xs text-slate-500 underline">Close</button></div><DailyGuidanceCall endpoint={"/api/admin/clients/"+encodeURIComponent(guidanceClient.id)+"/guidance-room"} title={"Join "+(guidanceClient.company || guidanceClient.name)} description="Join this client private guidance room from the admin workspace."/></div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -697,6 +700,7 @@ Novel Web Agency`;
                   <th className="py-3 px-3">Client status</th>
                   <th className="py-3 px-3">Onboarding stage</th>
                   <th className="py-3 px-3">Access</th>
+                  <th className="py-3 px-3">Live guidance</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -713,6 +717,7 @@ Novel Web Agency`;
                     </td>
                     <td className="py-3 px-3 text-[11px] font-semibold"><span className={c.onboarding_stage === 'existing' || c.onboarding_stage === 'complete' ? 'text-emerald-700' : 'text-amber-700'}>{({invited:'Invitation sent',portfolio:'Portfolio',business_info:'Business information',contract:'Contract',contract_hold:'Contract on hold',payment:'Payment step',onboarding:'Onboarding',complete:'Onboarded',existing:'Existing client'} as Record<string,string>)[c.onboarding_stage || 'existing'] || 'Existing client'}</span></td>
                     <td className="py-3 px-3"><button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create manual login link</button></td>
+                    <td className="py-3 px-3"><button type="button" disabled={c.status !== "active"} onClick={()=>setGuidanceClient(c)} className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap disabled:opacity-40">Join guidance</button></td>
                   </tr>
                 ))}
               </tbody>

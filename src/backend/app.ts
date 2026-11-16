@@ -132,6 +132,41 @@ registerMediaRoutes(app);
 registerBookingRoutes(app);
 registerBusinessOperationsRoutes(app);
 
+const DAILY_API_BASE = 'https://api.daily.co/v1';
+async function dailyPost(path: string, apiKey: string, body: unknown): Promise<any> {
+  const response = await fetch(DAILY_API_BASE + path, { method: 'POST', headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  const payload: any = await response.json().catch(() => ({}));
+  if (!response.ok) { console.error('[DAILY_API_ERROR]', { path, status: response.status }); throw new Error('Daily could not prepare the call. Check the API key and Daily account limits.'); }
+  return payload;
+}
+async function createGuidanceCredentials(c: any, clientId: string, actor: any, admin: boolean) {
+  const apiKey = c.env?.DAILY_API_KEY || (typeof process !== 'undefined' ? process.env?.DAILY_API_KEY : undefined);
+  if (!apiKey) return c.json({ error: 'Configuration Required', message: 'Live guidance is not configured. Please contact the agency.' }, 503);
+  const db = getDb(c.env?.DB);
+  const client = await db.queryFirst<any>('SELECT id, name, company, status FROM clients WHERE id = ?', [clientId]);
+  if (!client || client.status !== 'active') return c.json({ error: 'Not Found', message: 'This active client account could not be found.' }, 404);
+  const now = new Date(), roomExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000), tokenExpiry = new Date(now.getTime() + 6 * 60 * 60 * 1000);
+  let room = await db.queryFirst<any>('SELECT room_name, room_url, expires_at FROM client_guidance_rooms WHERE client_id = ? AND expires_at > ?', [clientId, now.toISOString()]);
+  if (!room) {
+    const roomName = 'nwa-' + crypto.randomUUID().replaceAll('-', '');
+    const created = await dailyPost('/rooms', apiKey, { name: roomName, privacy: 'private', properties: { exp: Math.floor(roomExpiry.getTime()/1000), max_participants: 2, start_video_off: true } });
+    if (typeof created.url !== 'string' || !created.url.startsWith('https://')) throw new Error('Daily returned an invalid room URL.');
+    await db.execute('INSERT INTO client_guidance_rooms (client_id, room_name, room_url, expires_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(client_id) DO UPDATE SET room_name=excluded.room_name, room_url=excluded.room_url, expires_at=excluded.expires_at, updated_at=excluded.updated_at', [clientId, roomName, created.url, roomExpiry.toISOString(), now.toISOString()]);
+    room = { room_name: roomName, room_url: created.url, expires_at: roomExpiry.toISOString() };
+  }
+  const tokenResult = await dailyPost('/meeting-tokens', apiKey, { properties: { room_name: room.room_name, exp: Math.floor(tokenExpiry.getTime()/1000), user_name: admin ? 'Novel Web Agency' : (actor?.name || client.name || 'Client'), is_owner: admin, start_video_off: true } });
+  if (typeof tokenResult.token !== 'string' || !tokenResult.token) throw new Error('Daily did not return a meeting token.');
+  await logAuditEvent(db, actor.id, clientId, admin ? 'DAILY_GUIDANCE_ADMIN_TOKEN_ISSUED' : 'DAILY_GUIDANCE_CLIENT_TOKEN_ISSUED', 'DAILY_ROOM', room.room_name, { token_expires_at: tokenExpiry.toISOString() }, c.req.header('cf-connecting-ip') || null);
+  return c.json({ success: true, roomUrl: room.room_url, token: tokenResult.token, expiresAt: tokenExpiry.toISOString(), roomExpiresAt: room.expires_at });
+}
+app.post('/api/portal/guidance-room', requireAuth, async (c) => {
+  const actor = c.get('user');
+  if (actor.role !== 'client' || !actor.client_id) return c.json({ error: 'Forbidden', message: 'Client access is required.' }, 403);
+  return createGuidanceCredentials(c, actor.client_id, actor, false);
+});
+app.post('/api/admin/clients/:id/guidance-room', requireAdmin, async (c) => createGuidanceCredentials(c, c.req.param('id'), c.get('user'), true));
+
+
 /**
  * Determine if current runtime context is production.
  * Evaluates Cloudflare Worker c.env.ENVIRONMENT first, then process.env.NODE_ENV.
