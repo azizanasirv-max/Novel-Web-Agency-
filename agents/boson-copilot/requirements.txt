@@ -1,2 +1,5 @@
 livekit-agents[openai]==1.8.12
-livekit-plugins-boson==1.8.12
+# Official LiveKit Higgs Realtime integration, merged upstream in livekit/agents.
+# Pin the upstream merge commit because the PyPI name is currently occupied by
+# an unrelated TTS-only community package (0.1.0).
+livekit-plugins-boson @ git+https://github.com/livekit/agents.git@647879d5d2ef25cc0268ee7ca741d061e4799464#subdirectory=livekit-plugins/livekit-plugins-boson
