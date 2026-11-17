@@ -74,6 +74,12 @@ jobs:
             Adds the LiveKit Cloud agent configuration generated during provisioning.
             No API keys or secrets are stored in this file.
 
+      - name: Checkout generated agent configuration
+        uses: actions/checkout@v4
+        with:
+          ref: livekit-boson-agent-config
+          token: ${{ secrets.GITHUB_TOKEN }}
+
       - name: Verify agent is running
         uses: livekit/deploy-action@v2.12.2
         env:
