@@ -18,6 +18,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
   const [remoteAudioCount, setRemoteAudioCount] = useState(0);
   const [error, setError] = useState('');
   const [copilotConsent, setCopilotConsent] = useState(false);
+  const [copilotDispatchStatus, setCopilotDispatchStatus] = useState<'idle' | 'not_enabled' | 'dispatched' | 'unavailable' | 'agent_connected' | 'receiving'>('idle');
   const [copilotMessages, setCopilotMessages] = useState<Array<{id:number;text:string;time:string}>>([]);
   const roomRef = useRef<Room | null>(null);
   const audioRef = useRef<HTMLDivElement | null>(null);
@@ -42,6 +43,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
     setAudioPlaybackBlocked(false);
     setError('');
     setParticipantCount(1);
+    if (copilotMode === 'admin') setCopilotDispatchStatus('idle');
   };
 
   useEffect(() => () => {
@@ -76,7 +78,13 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
     setStatus('connecting');
     setError('');
     setAudioPlaybackBlocked(false);
+    setCopilotMessages([]);
+    if (copilotMode === 'client') setCopilotDispatchStatus(copilotConsent ? 'dispatched' : 'not_enabled');
+    let joiningRoom: Room | null = null;
     try {
+      joiningRoom = new Room();
+      // Prime the browser audio context inside the Join button gesture for Android Chrome.
+      void joiningRoom.startAudio().catch(() => undefined);
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -85,24 +93,19 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'The audio call could not be prepared. Please try again.');
       if (!data.serverUrl || !data.token) throw new Error('LiveKit did not return valid room credentials.');
+      if (copilotMode === 'client') setCopilotDispatchStatus(data.copilotStatus || (copilotConsent ? 'unavailable' : 'not_enabled'));
 
-      const room = new Room({
-        adaptiveStream: false,
-        dynacast: false,
-        // Keep echo cancellation for speakerphone safety, but avoid aggressive
-        // browser noise suppression and gain pumping that can distort speech.
-        audioCaptureDefaults: {
-          echoCancellation: true,
-          noiseSuppression: false,
-          autoGainControl: false
-        }
-      });
+      const room = joiningRoom;
+      if (!room) throw new Error('Audio room could not be initialized.');
       if (copilotMode === 'admin') {
         room.registerTextStreamHandler('nexus.copilot', async (reader, participantInfo) => {
           if (!participantInfo.identity.startsWith('agent-')) return;
           try {
             const message = (await reader.readAll()).trim();
-            if (message) setCopilotMessages(items => [...items, { id: Date.now() + Math.random(), text: message, time: new Date().toLocaleTimeString() }].slice(-30));
+            if (message) {
+              setCopilotDispatchStatus('receiving');
+              setCopilotMessages(items => [...items, { id: Date.now() + Math.random(), text: message, time: new Date().toLocaleTimeString() }].slice(-30));
+            }
           } catch (streamError) {
             console.warn('Could not read private copilot message', streamError);
           }
@@ -131,8 +134,14 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
         detached.forEach(element => element.remove());
         if (wasAttached) setRemoteAudioCount(count => Math.max(0, count - 1));
       });
-      room.on(RoomEvent.ParticipantConnected, () => setParticipantCount(room.remoteParticipants.size + 1));
-      room.on(RoomEvent.ParticipantDisconnected, () => setParticipantCount(Math.max(1, room.remoteParticipants.size + 1)));
+      room.on(RoomEvent.ParticipantConnected, (participant) => {
+        setParticipantCount(room.remoteParticipants.size + 1);
+        if (copilotMode === 'admin' && participant.identity.startsWith('agent-')) setCopilotDispatchStatus('agent_connected');
+      });
+      room.on(RoomEvent.ParticipantDisconnected, (participant) => {
+        setParticipantCount(Math.max(1, room.remoteParticipants.size + 1));
+        if (copilotMode === 'admin' && participant.identity.startsWith('agent-')) setCopilotDispatchStatus('dispatched');
+      });
       room.on(RoomEvent.AudioPlaybackStatusChanged, () => setAudioPlaybackBlocked(!room.canPlaybackAudio));
       room.on(RoomEvent.MediaDevicesError, (deviceError) => {
         setError('Microphone/device error: ' + (deviceError?.message || 'Check microphone permission and ensure another app or browser tab is not using the microphone.'));
@@ -150,6 +159,8 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
 
       await room.connect(data.serverUrl, data.token);
       roomRef.current = room;
+      if (copilotMode === 'admin' && Array.from(room.remoteParticipants.values()).some(p => p.identity.startsWith('agent-'))) setCopilotDispatchStatus('agent_connected');
+      void room.startAudio().catch(() => setAudioPlaybackBlocked(true));
       await room.localParticipant.setMicrophoneEnabled(true);
       setMicEnabled(true);
       setParticipantCount(room.remoteParticipants.size + 1);
@@ -173,7 +184,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
       }
       setAudioPlaybackBlocked(!room.canPlaybackAudio);
     } catch (e: any) {
-      const room = roomRef.current;
+      const room = roomRef.current || joiningRoom;
       roomRef.current = null;
       if (room) {
         if (copilotMode === 'admin') room.unregisterTextStreamHandler('nexus.copilot');
@@ -229,8 +240,9 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
         )}
       </div>
       {error && <div role="alert" className="px-4 py-3 text-xs text-red-700">{error}</div>}
-      {copilotMode === 'admin' && <div className="border-t border-slate-100 bg-slate-50 px-4 py-3"><div className="mb-2 flex items-center justify-between"><p className="text-xs font-semibold text-slate-800">Private AI copilot</p><span className="text-[10px] text-slate-500">Text only · Admin only</span></div>{copilotMessages.length ? <div className="max-h-64 space-y-2 overflow-y-auto">{copilotMessages.map(item => <div key={item.id} className="rounded-lg border border-indigo-100 bg-white p-3"><p className="whitespace-pre-wrap text-xs leading-5 text-slate-700">{item.text}</p><p className="mt-1 text-[10px] text-slate-400">{item.time}</p></div>)}</div> : <p className="text-xs text-slate-500">Suggestions will appear here after a client has consented and the copilot joins.</p>}</div>}
-      <div ref={audioRef} className="absolute h-px w-px overflow-hidden" aria-label="Audio playback"/>
+      {copilotMode === 'client' && status === 'connected' && <div className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-600">{copilotDispatchStatus === 'dispatched' ? 'AI copilot dispatch requested. Your consultant can see it join shortly.' : copilotDispatchStatus === 'unavailable' ? 'AI copilot could not be started. The audio call remains available; please tell your consultant.' : copilotDispatchStatus === 'not_enabled' ? 'AI copilot is off for this call because consent was not enabled.' : 'AI copilot status: ' + copilotDispatchStatus}</div>}
+      {copilotMode === 'admin' && <div className="border-t border-slate-100 bg-slate-50 px-4 py-3"><div className="mb-2 flex items-center justify-between"><p className="text-xs font-semibold text-slate-800">Private AI copilot</p><span className="text-[10px] text-slate-500">{copilotDispatchStatus === 'receiving' ? 'Receiving suggestions' : copilotDispatchStatus === 'agent_connected' ? 'Agent joined · waiting for client speech' : copilotDispatchStatus === 'dispatched' ? 'Dispatched · waiting for agent' : 'Text only · Admin only'}</span></div>{copilotMessages.length ? <div className="max-h-64 space-y-2 overflow-y-auto">{copilotMessages.map(item => <div key={item.id} className="rounded-lg border border-indigo-100 bg-white p-3"><p className="whitespace-pre-wrap text-xs leading-5 text-slate-700">{item.text}</p><p className="mt-1 text-[10px] text-slate-400">{item.time}</p></div>)}</div> : <p className="text-xs text-slate-500">Suggestions will appear here after a client has consented and the copilot joins.</p>}</div>}
+      <div ref={audioRef} className="fixed left-0 top-0 z-[-1] h-px w-px overflow-hidden opacity-0" aria-label="Audio playback"/>
       <div className="px-4 py-3 text-xs leading-5 text-slate-600">
         {description} This call uses microphone audio only. Camera, video publishing, screen sharing, and recording are not enabled.
         {status === 'connected' && <span className="ml-1">Remote audio tracks received: {remoteAudioCount}. If this stays at 0, the other participant has not published an audio track to this room.</span>}
