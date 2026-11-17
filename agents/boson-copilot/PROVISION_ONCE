@@ -1,1 +1,2 @@
-One-time trigger to provision the Boson copilot in LiveKit Cloud. This file is not a secret.
+One-time trigger to provision the Boson copilot in LiveKit Cloud.
+Triggered after required LiveKit and Boson secrets were configured.
