@@ -188,6 +188,26 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   }, [user]);
 
 
+  const checkLiveKitConnection = async () => {
+    setLiveKitHealthLoading(true);
+    setLiveKitHealthError('');
+    try {
+      const response = await fetch('/api/admin/livekit/health', { cache: 'no-store' });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.success) throw new Error(data.message || ('LiveKit check failed: ' + (data.status || response.status)));
+      setLiveKitHealth(data);
+    } catch (error: any) {
+      setLiveKitHealth(null);
+      setLiveKitHealthError(error.message || 'Could not verify the Cloudflare to LiveKit connection.');
+    } finally {
+      setLiveKitHealthLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (activeTab === 'boson-copilot') void checkLiveKitConnection();
+  }, [activeTab]);
+
   const fetchClientServices = async (clientId: string) => {
     setServiceClientId(clientId); setClientServices([]);
     if (!clientId) return;
