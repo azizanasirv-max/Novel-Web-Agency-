@@ -1,1 +1,1 @@
-Deploy the Boson copilot into the pending agent created by the first provisioning attempt.
+Retry build with git installed for the pinned official LiveKit Boson plugin dependency.
