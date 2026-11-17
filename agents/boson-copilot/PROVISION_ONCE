@@ -1,1 +1,1 @@
-Retry deployment by adopting the existing LiveKit agent rather than creating a duplicate.
+Deploy the Boson copilot into the pending agent created by the first provisioning attempt.
