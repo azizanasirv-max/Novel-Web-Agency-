@@ -132,33 +132,103 @@ registerMediaRoutes(app);
 registerBookingRoutes(app);
 registerBusinessOperationsRoutes(app);
 
-const DAILY_API_BASE = 'https://api.daily.co/v1';
-async function dailyPost(path: string, apiKey: string, body: unknown): Promise<any> {
-  const response = await fetch(DAILY_API_BASE + path, { method: 'POST', headers: { Authorization: 'Bearer ' + apiKey, 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
-  const payload: any = await response.json().catch(() => ({}));
-  if (!response.ok) { console.error('[DAILY_API_ERROR]', { path, status: response.status }); throw new Error('Daily could not prepare the call. Check the API key and Daily account limits.'); }
-  return payload;
+function base64UrlEncode(value: string | Uint8Array): string {
+  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  }
+  return btoa(binary).replace(/=/g, '').replace(/\\+/g, '-').replace(/\\//g, '_');
 }
+
+async function createLiveKitParticipantToken(apiKey: string, apiSecret: string, roomName: string, identity: string, displayName: string): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+  const payload = base64UrlEncode(JSON.stringify({
+    iss: apiKey,
+    sub: identity,
+    name: displayName.slice(0, 120),
+    nbf: now - 10,
+    exp: now + 60 * 60,
+    video: {
+      room: roomName,
+      roomJoin: true,
+      canPublish: true,
+      canSubscribe: true,
+      canPublishData: false,
+      canPublishSources: ['microphone']
+    }
+  }));
+  const signingInput = header + '.' + payload;
+  const key = await globalThis.crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(apiSecret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const signature = await globalThis.crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signingInput));
+  return signingInput + '.' + base64UrlEncode(new Uint8Array(signature));
+}
+
 async function createGuidanceCredentials(c: any, clientId: string, actor: any, admin: boolean) {
-  const apiKey = c.env?.DAILY_API_KEY || (typeof process !== 'undefined' ? process.env?.DAILY_API_KEY : undefined);
-  if (!apiKey) return c.json({ error: 'Configuration Required', message: 'Live guidance is not configured. Please contact the agency.' }, 503);
+  const serverUrl = c.env?.LIVEKIT_URL || (typeof process !== 'undefined' ? process.env?.LIVEKIT_URL : undefined);
+  const apiKey = c.env?.LIVEKIT_API_KEY || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_KEY : undefined);
+  const apiSecret = c.env?.LIVEKIT_API_SECRET || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_SECRET : undefined);
+  if (!serverUrl || !apiKey || !apiSecret) {
+    return c.json({ error: 'Configuration Required', message: 'Live audio is not configured. Please contact the agency.' }, 503);
+  }
+  if (!/^wss:\\/\\//i.test(serverUrl)) {
+    return c.json({ error: 'Configuration Required', message: 'The LiveKit server URL must start with wss://.' }, 503);
+  }
+
   const db = getDb(c.env?.DB);
   const client = await db.queryFirst<any>('SELECT id, name, company, status FROM clients WHERE id = ?', [clientId]);
   if (!client || client.status !== 'active') return c.json({ error: 'Not Found', message: 'This active client account could not be found.' }, 404);
-  const now = new Date(), roomExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000), tokenExpiry = new Date(now.getTime() + 6 * 60 * 60 * 1000);
-  let room = await db.queryFirst<any>('SELECT room_name, room_url, expires_at FROM client_guidance_rooms WHERE client_id = ? AND expires_at > ?', [clientId, now.toISOString()]);
+
+  const now = new Date();
+  const roomExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
+  const tokenExpiry = new Date(now.getTime() + 60 * 60 * 1000);
+  let room = await db.queryFirst<any>(
+    "SELECT room_name, expires_at FROM client_livekit_rooms WHERE client_id = ? AND expires_at > ?",
+    [clientId, now.toISOString()]
+  );
   if (!room) {
-    const roomName = 'nwa-' + crypto.randomUUID().replaceAll('-', '');
-    const created = await dailyPost('/rooms', apiKey, { name: roomName, privacy: 'private', properties: { exp: Math.floor(roomExpiry.getTime()/1000), max_participants: 2, start_video_off: true } });
-    if (typeof created.url !== 'string' || !created.url.startsWith('https://')) throw new Error('Daily returned an invalid room URL.');
-    await db.execute('INSERT INTO client_guidance_rooms (client_id, room_name, room_url, expires_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(client_id) DO UPDATE SET room_name=excluded.room_name, room_url=excluded.room_url, expires_at=excluded.expires_at, updated_at=excluded.updated_at', [clientId, roomName, created.url, roomExpiry.toISOString(), now.toISOString()]);
-    room = { room_name: roomName, room_url: created.url, expires_at: roomExpiry.toISOString() };
+    const roomName = 'lk-' + crypto.randomUUID().replaceAll('-', '');
+    await db.execute(
+      'INSERT INTO client_livekit_rooms (client_id, room_name, server_url, expires_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(client_id) DO UPDATE SET room_name=excluded.room_name, server_url=excluded.server_url, expires_at=excluded.expires_at, updated_at=excluded.updated_at',
+      [clientId, roomName, serverUrl, roomExpiry.toISOString(), now.toISOString()]
+    );
+    room = { room_name: roomName, expires_at: roomExpiry.toISOString() };
   }
-  const tokenResult = await dailyPost('/meeting-tokens', apiKey, { properties: { room_name: room.room_name, exp: Math.floor(tokenExpiry.getTime()/1000), user_name: admin ? 'Novel Web Agency' : (actor?.name || client.name || 'Client'), is_owner: admin, start_video_off: true } });
-  if (typeof tokenResult.token !== 'string' || !tokenResult.token) throw new Error('Daily did not return a meeting token.');
-  await logAuditEvent(db, actor.id, clientId, admin ? 'DAILY_GUIDANCE_ADMIN_TOKEN_ISSUED' : 'DAILY_GUIDANCE_CLIENT_TOKEN_ISSUED', 'DAILY_ROOM', room.room_name, { token_expires_at: tokenExpiry.toISOString() }, c.req.header('cf-connecting-ip') || null);
-  return c.json({ success: true, roomUrl: room.room_url, token: tokenResult.token, expiresAt: tokenExpiry.toISOString(), roomExpiresAt: room.expires_at });
+
+  // Identities and room names are opaque; display names are carried separately.
+  const identity = (admin ? 'admin-' : 'client-') + crypto.randomUUID().replaceAll('-', '');
+  const displayName = admin ? 'Novel Web Agency' : (actor?.name || client.name || 'Client');
+  const token = await createLiveKitParticipantToken(apiKey, apiSecret, room.room_name, identity, displayName);
+
+  await logAuditEvent(
+    db,
+    actor.id,
+    clientId,
+    admin ? 'LIVEKIT_GUIDANCE_ADMIN_TOKEN_ISSUED' : 'LIVEKIT_GUIDANCE_CLIENT_TOKEN_ISSUED',
+    'LIVEKIT_ROOM',
+    room.room_name,
+    { token_expires_at: tokenExpiry.toISOString(), media_mode: 'audio_only' },
+    c.req.header('cf-connecting-ip') || null
+  );
+
+  return c.json({
+    success: true,
+    serverUrl,
+    token,
+    roomName: room.room_name,
+    expiresAt: tokenExpiry.toISOString(),
+    roomExpiresAt: room.expires_at,
+    mediaMode: 'audio_only'
+  });
 }
+
 app.post('/api/portal/guidance-room', requireAuth, async (c) => {
   const actor = c.get('user');
   if (actor.role !== 'client' || !actor.client_id) return c.json({ error: 'Forbidden', message: 'Client access is required.' }, 403);
