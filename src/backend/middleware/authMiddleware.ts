@@ -13,7 +13,7 @@ export interface Env {
     ADMIN_PASSWORD?: string;
     ADMIN_EMAIL?: string;
     WHOP_API_KEY?: string;
-    DAILY_API_KEY?: string;
+    LIVEKIT_URL?: string;\n    LIVEKIT_API_KEY?: string;\n    LIVEKIT_API_SECRET?: string;
     WHOP_WEBHOOK_SECRET?: string;
     RESEND_API_KEY?: string;
     RESEND_FROM_EMAIL?: string;
