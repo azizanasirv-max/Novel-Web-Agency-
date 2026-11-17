@@ -75,13 +75,19 @@ async def entrypoint(ctx: JobContext) -> None:
         ]
         if not admin_identities:
             pending_suggestions.append(message)
+            logger.info("Queued private copilot text; no administrator is in the room yet")
             return
 
-        await ctx.room.local_participant.send_text(
-            message,
-            destination_identities=admin_identities,
-            topic=COPILOT_TOPIC,
-        )
+        try:
+            await ctx.room.local_participant.send_text(
+                message,
+                destination_identities=admin_identities,
+                topic=COPILOT_TOPIC,
+            )
+            logger.info("Delivered private copilot text to %d administrator(s)", len(admin_identities))
+        except Exception:
+            logger.exception("Private copilot text delivery failed; queuing for retry")
+            pending_suggestions.append(message)
 
     async def flush_pending(admin_identity: str) -> None:
         while pending_suggestions:
@@ -99,8 +105,10 @@ async def entrypoint(ctx: JobContext) -> None:
 
     @ctx.room.on("participant_connected")
     def on_participant_connected(participant: rtc.RemoteParticipant) -> None:
-        if participant.identity.startswith("admin-") and pending_suggestions:
-            asyncio.create_task(flush_pending(participant.identity))
+        if participant.identity.startswith("admin-"):
+            logger.info("Administrator joined; flushing %d queued private copilot message(s)", len(pending_suggestions))
+            if pending_suggestions:
+                asyncio.create_task(flush_pending(participant.identity))
 
     session = AgentSession(
         llm=boson.realtime.RealtimeModel(
@@ -109,15 +117,32 @@ async def entrypoint(ctx: JobContext) -> None:
         )
     )
 
+    @session.on("user_input_transcribed")
+    def on_user_input_transcribed(event) -> None:
+        transcript = (getattr(event, "transcript", "") or "").strip()
+        if transcript:
+            logger.info("Client speech transcription received (%d characters)", len(transcript))
+
     @session.on("conversation_item_added")
     def on_conversation_item_added(event) -> None:
         item = event.item
-        if not isinstance(item, ChatMessage) or item.role != "assistant":
+        item_type = getattr(item, "type", None)
+        role = getattr(item, "role", None)
+        text_content = getattr(item, "text_content", None)
+        logger.info("Realtime conversation item: type=%s role=%s text_chars=%d",
+                    item_type, role, len(text_content or ""))
+        if item_type != "message" or role != "assistant":
             return
 
-        suggestion = (item.text_content or "").strip()
+        suggestion = (text_content or "").strip()
         if suggestion:
             asyncio.create_task(send_to_admins(suggestion))
+        else:
+            logger.warning("Boson assistant message had no committed text content")
+
+    @session.on("error")
+    def on_session_error(event) -> None:
+        logger.error("Boson AgentSession error: %s", getattr(event, "error", event))
 
     copilot_agent = Agent(
         instructions=(
