@@ -558,7 +558,8 @@ Novel Web Agency`;
     <WorkspaceShell mode="admin" user={user} onLogout={onLogout} activeSection={activeTab}
       onSelect={(id) => setActiveTab(id as typeof activeTab)} onRefresh={fetchAllData} loading={loading}
       items={[
-        { id: 'overview', label: 'Overview', icon: Shield },\n        { id: 'boson-copilot', label: 'Boson Copilot', icon: Bot },
+        { id: 'overview', label: 'Overview', icon: Shield },
+        { id: 'boson-copilot', label: 'Boson Copilot', icon: Bot },
         { id: 'prospects', label: 'Prospects', icon: Users, count: prospects.length },
         { id: 'clients', label: 'Clients', icon: Users, count: clients.length },
         { id: 'orders', label: 'Client orders', icon: FileText, count: orders.length },
