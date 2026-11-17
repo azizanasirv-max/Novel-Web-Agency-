@@ -212,7 +212,6 @@ async function createGuidanceCredentials(c: any, clientId: string, actor: any, a
   // Explicit dispatch is triggered only after the client has acknowledged the AI copilot notice.
   // It is a separate participant and does not publish audio to the consultation.
   if (!admin && copilotConsent) {
-    const dispatchToken = await createLiveKitParticipantToken(apiKey, apiSecret, room.room_name, 'nexus-dispatch-' + crypto.randomUUID().replaceAll('-', ''), 'Nexus dispatch', undefined);
     // Replace the join grant with a room-admin service grant for the dispatch RPC.
     const dispatchClaims = {
       iss: apiKey,
@@ -227,7 +226,7 @@ async function createGuidanceCredentials(c: any, clientId: string, actor: any, a
     const dispatchKey = await globalThis.crypto.subtle.importKey('raw', new TextEncoder().encode(apiSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
     const dispatchSignature = await globalThis.crypto.subtle.sign('HMAC', dispatchKey, new TextEncoder().encode(dispatchInput));
     const roomAdminToken = dispatchInput + '.' + base64UrlEncode(new Uint8Array(dispatchSignature));
-    const dispatchUrl = serverUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\\/$/, '') + '/twirp/livekit.AgentDispatch/CreateDispatch';
+    const dispatchUrl = serverUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\/$/, '') + '/twirp/livekit.AgentDispatch/CreateDispatch';
     const dispatchResponse = await fetch(dispatchUrl, {
       method: 'POST',
       headers: { Authorization: 'Bearer ' + roomAdminToken, 'Content-Type': 'application/json' },
