@@ -270,6 +270,68 @@ async function createGuidanceCredentials(c: any, clientId: string, actor: any, a
   });
 }
 
+// Admin-only connectivity probe: proves the Cloudflare Worker can authenticate
+// against the configured LiveKit project without exposing credentials to the browser.
+app.get('/api/admin/livekit/health', requireAdmin, async (c) => {
+  const serverUrl = c.env?.LIVEKIT_URL || (typeof process !== 'undefined' ? process.env?.LIVEKIT_URL : undefined);
+  const apiKey = c.env?.LIVEKIT_API_KEY || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_KEY : undefined);
+  const apiSecret = c.env?.LIVEKIT_API_SECRET || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_SECRET : undefined);
+  const configured = { serverUrl: Boolean(serverUrl), apiKey: Boolean(apiKey), apiSecret: Boolean(apiSecret) };
+  if (!serverUrl || !apiKey || !apiSecret) {
+    return c.json({ success: false, status: 'missing_configuration', configured }, 503);
+  }
+  if (!/^wss:\/\//i.test(serverUrl)) {
+    return c.json({ success: false, status: 'invalid_server_url', configured }, 503);
+  }
+
+  try {
+    const now = Math.floor(Date.now() / 1000);
+    const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const claims = {
+      iss: apiKey,
+      sub: 'nexus-health-' + crypto.randomUUID().replaceAll('-', ''),
+      nbf: now - 10,
+      exp: now + 60,
+      video: { roomList: true }
+    };
+    const payload = base64UrlEncode(JSON.stringify(claims));
+    const signingInput = header + '.' + payload;
+    const key = await globalThis.crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(apiSecret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+    const signature = await globalThis.crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signingInput));
+    const token = signingInput + '.' + base64UrlEncode(new Uint8Array(signature));
+    const apiUrl = serverUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\/$/, '') + '/twirp/livekit.RoomService/ListRooms';
+    const response = await fetch(apiUrl, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+      signal: AbortSignal.timeout(8000)
+    });
+    if (!response.ok) {
+      const detail = await response.text().catch(() => '');
+      console.error('[LIVEKIT_HEALTH_CHECK_FAILED]', { status: response.status, detail: detail.slice(0, 300) });
+      return c.json({ success: false, status: 'authentication_failed', configured, upstreamStatus: response.status }, 502);
+    }
+    const result = await response.json().catch(() => ({})) as any;
+    return c.json({
+      success: true,
+      status: 'connected',
+      configured,
+      serverUrl,
+      visibleRoomCount: Array.isArray(result.rooms) ? result.rooms.length : null,
+      checkedAt: new Date().toISOString()
+    });
+  } catch (error: any) {
+    console.error('[LIVEKIT_HEALTH_CHECK_ERROR]', error);
+    return c.json({ success: false, status: 'connection_error', configured, message: 'Cloudflare could not complete the LiveKit connection check.' }, 502);
+  }
+});
+
 app.post('/api/portal/guidance-room', requireAuth, async (c) => {
   const actor = c.get('user');
   if (actor.role !== 'client' || !actor.client_id) return c.json({ error: 'Forbidden', message: 'Client access is required.' }, 403);
