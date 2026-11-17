@@ -178,7 +178,7 @@ async function createGuidanceCredentials(c: any, clientId: string, actor: any, a
   if (!serverUrl || !apiKey || !apiSecret) {
     return c.json({ error: 'Configuration Required', message: 'Live audio is not configured. Please contact the agency.' }, 503);
   }
-  if (!/^wss:\\/\\//i.test(serverUrl)) {
+  if (!/^wss:\/\//i.test(serverUrl)) {
     return c.json({ error: 'Configuration Required', message: 'The LiveKit server URL must start with wss://.' }, 503);
   }
 
