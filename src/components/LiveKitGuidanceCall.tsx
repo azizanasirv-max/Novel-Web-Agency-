@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Room, RoomEvent, Track } from 'livekit-client';
-import { Loader2, Mic, MicOff, Phone, PhoneOff, Users, Wifi, Volume2, Headphones } from 'lucide-react';
+import { Loader2, Mic, MicOff, Phone, PhoneOff, Users, Wifi, Volume2 } from 'lucide-react';
 
 type Props = { endpoint: string; title?: string; description?: string };
 type CallStatus = 'idle' | 'connecting' | 'connected' | 'error';
@@ -15,28 +15,15 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
   const [participantCount, setParticipantCount] = useState(1);
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [remoteAudioCount, setRemoteAudioCount] = useState(0);
-  const [localMicTest, setLocalMicTest] = useState(false);
   const [error, setError] = useState('');
   const roomRef = useRef<Room | null>(null);
   const audioRef = useRef<HTMLDivElement | null>(null);
-  const micTestStreamRef = useRef<MediaStream | null>(null);
-  const micTestAudioRef = useRef<HTMLAudioElement | null>(null);
+  const attachedTracksRef = useRef(new Set<Track>());
 
   const clearAudio = () => {
     if (audioRef.current) audioRef.current.replaceChildren();
+    attachedTracksRef.current.clear();
     setRemoteAudioCount(0);
-  };
-
-  const stopMicTest = () => {
-    micTestStreamRef.current?.getTracks().forEach(track => track.stop());
-    micTestStreamRef.current = null;
-    if (micTestAudioRef.current) {
-      micTestAudioRef.current.pause();
-      micTestAudioRef.current.srcObject = null;
-      micTestAudioRef.current.remove();
-      micTestAudioRef.current = null;
-    }
-    setLocalMicTest(false);
   };
 
   const leave = async () => {
@@ -55,45 +42,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
     const room = roomRef.current;
     roomRef.current = null;
     if (room) void room.disconnect();
-    micTestStreamRef.current?.getTracks().forEach(track => track.stop());
-    if (micTestAudioRef.current) {
-      micTestAudioRef.current.pause();
-      micTestAudioRef.current.srcObject = null;
-    }
   }, []);
-
-  const startMicTest = async () => {
-    setError('');
-    try {
-      // Local loopback is only a microphone/speaker check, not a conference call.
-      // Use headphones to prevent acoustic feedback.
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        video: false
-      });
-      micTestStreamRef.current = stream;
-      const audio = document.createElement('audio');
-      audio.autoplay = true;
-      audio.controls = true;
-      audio.muted = false;
-      audio.volume = 1;
-      audio.setAttribute('playsinline', 'true');
-      audio.srcObject = stream;
-      micTestAudioRef.current = audio;
-      // Mobile browsers may refuse playback from a detached audio element.
-      // Attach it to the visible test area so the user can press Play if autoplay is blocked.
-      audioRef.current?.appendChild(audio);
-      setLocalMicTest(true);
-      try {
-        await audio.play();
-      } catch {
-        setError('Microphone permission is active, but Android blocked automatic playback. Press Play on the audio player below and check media volume.');
-      }
-    } catch (e: any) {
-      stopMicTest();
-      setError(e?.message || 'Microphone test failed. Allow microphone access and check your device.');
-    }
-  };
 
   const resumeAudio = async () => {
     const room = roomRef.current;
@@ -118,7 +67,6 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
   };
 
   const join = async () => {
-    stopMicTest();
     setStatus('connecting');
     setError('');
     setAudioPlaybackBlocked(false);
@@ -132,9 +80,20 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
       if (!response.ok) throw new Error(data.message || 'The audio call could not be prepared. Please try again.');
       if (!data.serverUrl || !data.token) throw new Error('LiveKit did not return valid room credentials.');
 
-      const room = new Room({ adaptiveStream: false, dynacast: false });
+      const room = new Room({
+        adaptiveStream: false,
+        dynacast: false,
+        // Keep echo cancellation for speakerphone safety, but avoid aggressive
+        // browser noise suppression and gain pumping that can distort speech.
+        audioCaptureDefaults: {
+          echoCancellation: true,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
+      });
       room.on(RoomEvent.TrackSubscribed, async (track, publication, participant) => {
-        if (track.kind !== Track.Kind.Audio || !audioRef.current) return;
+        if (track.kind !== Track.Kind.Audio || !audioRef.current || attachedTracksRef.current.has(track)) return;
+        attachedTracksRef.current.add(track);
         const element = track.attach() as HTMLAudioElement;
         element.autoplay = true;
         element.muted = false;
@@ -150,9 +109,10 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
         }
       });
       room.on(RoomEvent.TrackUnsubscribed, (track) => {
+        const wasAttached = attachedTracksRef.current.delete(track);
         const detached = track.detach();
         detached.forEach(element => element.remove());
-        setRemoteAudioCount(count => Math.max(0, count - detached.length));
+        if (wasAttached) setRemoteAudioCount(count => Math.max(0, count - 1));
       });
       room.on(RoomEvent.ParticipantConnected, () => setParticipantCount(room.remoteParticipants.size + 1));
       room.on(RoomEvent.ParticipantDisconnected, () => setParticipantCount(Math.max(1, room.remoteParticipants.size + 1)));
@@ -180,7 +140,8 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
 
       for (const participant of room.remoteParticipants.values()) {
         for (const publication of participant.audioTrackPublications.values()) {
-          if (publication.track && audioRef.current && !publication.track.isMuted) {
+          if (publication.track && audioRef.current && !publication.track.isMuted && !attachedTracksRef.current.has(publication.track)) {
+            attachedTracksRef.current.add(publication.track);
             const element = publication.track.attach() as HTMLAudioElement;
             element.autoplay = true;
             element.muted = false;
@@ -239,9 +200,6 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {status === 'idle' && <button type="button" onClick={() => void (localMicTest ? stopMicTest() : startMicTest())} className="inline-flex items-center gap-2 rounded-lg border border-emerald-700 px-3 py-2.5 text-xs font-semibold text-emerald-800">
-              <Headphones size={14}/>{localMicTest ? 'Stop mic test' : 'Hear my microphone'}
-            </button>}
             <button type="button" onClick={() => void join()} disabled={status === 'connecting'} className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60">
               {status === 'connecting' ? <Loader2 size={14} className="animate-spin"/> : <Wifi size={14}/>}
               {status === 'connecting' ? 'Connecting…' : 'Join audio call'}
@@ -250,8 +208,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
         )}
       </div>
       {error && <div role="alert" className="px-4 py-3 text-xs text-red-700">{error}</div>}
-      {localMicTest && <div className="px-4 py-2 text-xs text-amber-800">Microphone test is playing your own voice locally. Use headphones to avoid echo. This does not test the internet call.</div>}
-      <div ref={audioRef} className={localMicTest ? 'flex items-center gap-3 px-4 py-3' : 'absolute h-px w-px overflow-hidden'} aria-label="Audio playback"/>
+      <div ref={audioRef} className="absolute h-px w-px overflow-hidden" aria-label="Audio playback"/>
       <div className="px-4 py-3 text-xs leading-5 text-slate-600">
         {description} This call uses microphone audio only. Camera, video publishing, screen sharing, and recording are not enabled.
         {status === 'connected' && <span className="ml-1">Remote audio tracks received: {remoteAudioCount}. If this stays at 0, the other participant has not published an audio track to this room.</span>}
