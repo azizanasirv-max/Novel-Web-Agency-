@@ -34,7 +34,34 @@ async def entrypoint(ctx: JobContext) -> None:
         logger.error("Missing or invalid client_identity in dispatch metadata")
         return
 
-    await ctx.connect(auto_subscribe=rtc.AutoSubscribe.SUBSCRIBE_ALL)
+    # Fail closed: the agent initially subscribes to NO room tracks. It then
+    # subscribes only to microphone audio published by this exact client.
+    # In particular, administrator tracks are never subscribed or received.
+    def subscribe_client_microphone(
+        publication: rtc.RemoteTrackPublication,
+        participant: rtc.RemoteParticipant,
+    ) -> None:
+        if participant.identity != client_identity:
+            return
+        if publication.kind != rtc.TrackKind.KIND_AUDIO:
+            return
+        if publication.source != rtc.TrackSource.SOURCE_MICROPHONE:
+            return
+        if not publication.subscribed:
+            publication.set_subscribed(True)
+            logger.info("Subscribed to client's microphone track %s", publication.sid)
+
+    # Register before connecting so newly published tracks cannot race setup.
+    ctx.room.on("track_published", subscribe_client_microphone)
+    await ctx.connect(auto_subscribe=rtc.AutoSubscribe.SUBSCRIBE_NONE)
+
+    # Also handle the case where the client published its microphone before
+    # the agent joined. This scans metadata only; it does not receive media
+    # until the exact client microphone publication is explicitly subscribed.
+    client = ctx.room.remote_participants.get(client_identity)
+    if client is not None:
+        for publication in client.track_publications.values():
+            subscribe_client_microphone(publication, client)
 
     # Suggestions are buffered only in memory until an administrator joins.
     # They are never written to D1, files, or a recording.
@@ -108,9 +135,9 @@ async def entrypoint(ctx: JobContext) -> None:
         )
     )
 
-    # The model receives only the client's audio track. Room-wide text output
-    # and all agent audio output are disabled; suggestions are sent separately
-    # to admin-* identities only via the nexus.copilot text-stream topic.
+    # RoomIO is linked to the same exact client identity. No room-wide audio
+    # or transcription is published; only private admin-directed text streams
+    # are sent on nexus.copilot.
     await session.start(
         agent=copilot_agent,
         room=ctx.room,
