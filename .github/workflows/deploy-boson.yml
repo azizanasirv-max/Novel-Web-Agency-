@@ -1,4 +1,4 @@
-name: Deploy Boson Copilot to LiveKit Cloud
+name: Verify Boson Copilot on LiveKit Cloud
 
 on:
   push:
@@ -9,107 +9,41 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
 
 concurrency:
   group: boson-livekit-agent-production
   cancel-in-progress: false
 
 jobs:
-  deploy-existing-agent:
+  verify-agent:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 10
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Validate required GitHub Actions secrets
-        env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
-          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
-          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
-          BOSON_API_KEY: ${{ secrets.BOSON_API_KEY }}
-        run: |
-          for name in LIVEKIT_URL LIVEKIT_API_KEY LIVEKIT_API_SECRET BOSON_API_KEY; do
-            if [ -z "${!name}" ]; then
-              echo "::error::Missing GitHub Actions secret: ${name}"
-              exit 1
-            fi
-          done
 
       - name: Install LiveKit CLI
         run: |
           curl -sSL https://get.livekit.io/cli | bash
           lk --version
 
-      - name: Locate the existing Boson copilot agent
-        id: agent
+      - name: Check Boson agent status
         env:
           LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
           LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
           LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
         run: |
           set -euo pipefail
-          lk agent list --json > "$RUNNER_TEMP/livekit-agents.json"
-          echo "Agents visible in the configured LiveKit project:"
-          jq -r '.agents[]? | [(.agentId // .agent_id // ""), (.agentName // .agent_name // "")] | @tsv' "$RUNNER_TEMP/livekit-agents.json"
-          AGENT_ID="$(jq -r '[.agents[]? | select((.agentName // .agent_name // "") == "<Pending>") | (.agentId // .agent_id // "")] | if length == 1 then .[0] else empty end' "$RUNNER_TEMP/livekit-agents.json")"
-          if [ -z "$AGENT_ID" ]; then
-            echo "::error::Could not uniquely identify the pending agent registered by the earlier failed provisioning attempt. No other agent was overwritten."
-            exit 1
-          fi
-          echo "agent_id=$AGENT_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Generate configuration for the existing agent
-        env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
-          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
-          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
-        run: |
-          lk agent config --id "${{ steps.agent.outputs.agent_id }}" agents/boson-copilot
-          test -s agents/boson-copilot/livekit.toml
-
-      - name: Deploy the private text-only Boson copilot
-        env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
-          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
-          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
-          BOSON_API_KEY: ${{ secrets.BOSON_API_KEY }}
-        run: |
-          lk agent deploy --id "${{ steps.agent.outputs.agent_id }}" --secrets "BOSON_API_KEY=${BOSON_API_KEY}" agents/boson-copilot
-
-      - name: Save generated LiveKit agent configuration in a pull request
-        uses: peter-evans/create-pull-request@v7
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          add-paths: agents/boson-copilot/livekit.toml
-          branch: livekit-boson-agent-config
-          delete-branch: false
-          title: "Add LiveKit Cloud Boson agent configuration"
-          commit-message: "Add LiveKit Cloud Boson agent configuration"
-          body: |
-            Adds the non-secret LiveKit Cloud agent ID and project configuration.
-            No API keys or secrets are stored in this file.
-
-      - name: Verify agent reaches Running state
-        env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
-          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
-          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 30); do
-            echo "LiveKit status check ${attempt}/30"
-            STATUS="$(lk agent status --id "${{ steps.agent.outputs.agent_id }}" agents/boson-copilot 2>&1 || true)"
+          for attempt in $(seq 1 24); do
+            echo "LiveKit agent status check ${attempt}/24"
+            STATUS="$(lk agent status --id "CA_rJQFCzS8ZrSV" agents/boson-copilot 2>&1 || true)"
             echo "$STATUS"
-            if echo "$STATUS" | grep -Eqi '(^|[^[:alpha:]])Running([^[:alpha:]]|$)'; then
-              echo "Boson copilot is Running."
+            if echo "$STATUS" | grep -Eqi '(^|[^[:alpha:]])Running([^[:alpha:]]|$)' && ! echo "$STATUS" | grep -Eqi 'Not Running|Stopped|Failed|Error'; then
+              echo "Boson copilot reports Running."
               exit 0
             fi
             sleep 10
           done
-          echo "::error::Boson copilot did not reach Running state within five minutes."
+          echo "::error::Boson copilot did not report Running within four minutes."
           exit 1
