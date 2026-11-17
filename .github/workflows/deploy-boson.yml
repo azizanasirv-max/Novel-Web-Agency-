@@ -1,11 +1,16 @@
-name: Verify Boson Copilot on LiveKit Cloud
+name: Deploy and verify Boson Copilot on LiveKit Cloud
 
 on:
   push:
     branches:
       - main
     paths:
+      - agents/boson-copilot/agent.py
+      - agents/boson-copilot/requirements.txt
+      - agents/boson-copilot/Dockerfile
+      - agents/boson-copilot/livekit.toml
       - agents/boson-copilot/PROVISION_ONCE
+      - .github/workflows/deploy-boson.yml
   workflow_dispatch:
 
 permissions:
@@ -16,28 +21,47 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  verify-agent:
+  deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 25
+    env:
+      LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
+      LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
+      LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+      BOSON_API_KEY: ${{ secrets.BOSON_API_KEY }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Validate required secrets
+        run: |
+          set -euo pipefail
+          test -n "$LIVEKIT_URL"
+          test -n "$LIVEKIT_API_KEY"
+          test -n "$LIVEKIT_API_SECRET"
+          test -n "$BOSON_API_KEY"
+          echo "All required LiveKit and Boson secrets are present."
 
       - name: Install LiveKit CLI
         run: |
           curl -sSL https://get.livekit.io/cli | bash
           lk --version
 
-      - name: Check Boson agent status
-        env:
-          LIVEKIT_URL: ${{ secrets.LIVEKIT_URL }}
-          LIVEKIT_API_KEY: ${{ secrets.LIVEKIT_API_KEY }}
-          LIVEKIT_API_SECRET: ${{ secrets.LIVEKIT_API_SECRET }}
+      - name: Prepare temporary agent secrets
+        working-directory: agents/boson-copilot
+        run: |
+          umask 077
+          printf 'BOSON_API_KEY=%s\n' "$BOSON_API_KEY" > secrets.env
+          trap 'rm -f secrets.env' EXIT
+          lk agent deploy --secrets-file ./secrets.env
+
+      - name: Verify deployed agent is running
+        working-directory: agents/boson-copilot
         run: |
           set -euo pipefail
-          for attempt in $(seq 1 24); do
-            echo "LiveKit agent status check ${attempt}/24"
-            STATUS="$(lk agent status --id "CA_rJQFCzS8ZrSV" agents/boson-copilot 2>&1 || true)"
+          for attempt in $(seq 1 30); do
+            echo "LiveKit agent status check ${attempt}/30"
+            STATUS="$(lk agent status --id "CA_rJQFCzS8ZrSV" . 2>&1 || true)"
             echo "$STATUS"
             if echo "$STATUS" | grep -Eqi '(^|[^[:alpha:]])Running([^[:alpha:]]|$)' && ! echo "$STATUS" | grep -Eqi 'Not Running|Stopped|Failed|Error'; then
               echo "Boson copilot reports Running."
@@ -45,5 +69,5 @@ jobs:
             fi
             sleep 10
           done
-          echo "::error::Boson copilot did not report Running within four minutes."
+          echo "::error::Boson copilot did not report Running within five minutes."
           exit 1
