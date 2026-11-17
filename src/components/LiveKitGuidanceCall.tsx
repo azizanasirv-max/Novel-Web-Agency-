@@ -82,7 +82,16 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
     if (copilotMode === 'client') setCopilotDispatchStatus(copilotConsent ? 'dispatched' : 'not_enabled');
     let joiningRoom: Room | null = null;
     try {
-      joiningRoom = new Room();
+      joiningRoom = new Room({
+        // Speakerphone-first capture: keep browser acoustic echo cancellation and
+        // speech cleanup enabled on Android; mono avoids unnecessary stereo capture.
+        audioCaptureDefaults: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+          channelCount: 1,
+        },
+      });
       // Prime the browser audio context inside the Join button gesture for Android Chrome.
       void joiningRoom.startAudio().catch(() => undefined);
       const response = await fetch(endpoint, {
@@ -119,7 +128,12 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
         element.muted = false;
         element.volume = 1;
         element.setAttribute('playsinline', 'true');
+        element.setAttribute('webkit-playsinline', 'true');
+        element.preload = 'auto';
         element.dataset.participant = participant.identity;
+        // Keep the media element in the rendered document tree. A negative
+        // z-index/fully hidden ancestor can interfere with mobile playback.
+        Object.assign(element.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0.01', pointerEvents: 'none' });
         audioRef.current.appendChild(element);
         setRemoteAudioCount(count => count + 1);
         try {
@@ -175,7 +189,10 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
             element.muted = false;
             element.volume = 1;
             element.setAttribute('playsinline', 'true');
+            element.setAttribute('webkit-playsinline', 'true');
+            element.preload = 'auto';
             element.dataset.participant = participant.identity;
+            Object.assign(element.style, { position: 'fixed', left: '0', top: '0', width: '1px', height: '1px', opacity: '0.01', pointerEvents: 'none' });
             audioRef.current.appendChild(element);
             setRemoteAudioCount(count => count + 1);
             void element.play().catch(() => setAudioPlaybackBlocked(true));
@@ -242,9 +259,9 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
       {error && <div role="alert" className="px-4 py-3 text-xs text-red-700">{error}</div>}
       {copilotMode === 'client' && status === 'connected' && <div className="border-t border-slate-100 px-4 py-2 text-[11px] text-slate-600">{copilotDispatchStatus === 'dispatched' ? 'AI copilot dispatch requested. Your consultant can see it join shortly.' : copilotDispatchStatus === 'unavailable' ? 'AI copilot could not be started. The audio call remains available; please tell your consultant.' : copilotDispatchStatus === 'not_enabled' ? 'AI copilot is off for this call because consent was not enabled.' : 'AI copilot status: ' + copilotDispatchStatus}</div>}
       {copilotMode === 'admin' && <div className="border-t border-slate-100 bg-slate-50 px-4 py-3"><div className="mb-2 flex items-center justify-between"><p className="text-xs font-semibold text-slate-800">Private AI copilot</p><span className="text-[10px] text-slate-500">{copilotDispatchStatus === 'receiving' ? 'Receiving suggestions' : copilotDispatchStatus === 'agent_connected' ? 'Agent joined · waiting for client speech' : copilotDispatchStatus === 'dispatched' ? 'Dispatched · waiting for agent' : 'Text only · Admin only'}</span></div>{copilotMessages.length ? <div className="max-h-64 space-y-2 overflow-y-auto">{copilotMessages.map(item => <div key={item.id} className="rounded-lg border border-indigo-100 bg-white p-3"><p className="whitespace-pre-wrap text-xs leading-5 text-slate-700">{item.text}</p><p className="mt-1 text-[10px] text-slate-400">{item.time}</p></div>)}</div> : <p className="text-xs text-slate-500">Suggestions will appear here after a client has consented and the copilot joins.</p>}</div>}
-      <div ref={audioRef} className="fixed left-0 top-0 z-[-1] h-px w-px overflow-hidden opacity-0" aria-label="Audio playback"/>
+      <div ref={audioRef} className="pointer-events-none fixed left-0 top-0 h-px w-px overflow-visible" aria-label="Audio playback"/>
       <div className="px-4 py-3 text-xs leading-5 text-slate-600">
-        {description} This call uses microphone audio only. Camera, video publishing, screen sharing, and recording are not enabled.
+        {description} This call uses microphone audio only. Camera, video publishing, screen sharing, and recording are not enabled. For speakerphone use, keep the phone about an arm's length from your mouth and reduce speaker volume if the other person hears echo.
         {status === 'connected' && <span className="ml-1">Remote audio tracks received: {remoteAudioCount}. If this stays at 0, the other participant has not published an audio track to this room.</span>}
         {status === 'idle' && <span className="ml-1">For a real call test, use two separate devices. One phone split-screen cannot reliably provide two independent microphone sessions.</span>}
       </div>
