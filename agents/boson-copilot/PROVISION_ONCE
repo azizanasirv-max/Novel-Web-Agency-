@@ -1,2 +1,1 @@
-One-time trigger to provision the Boson copilot in LiveKit Cloud.
-Triggered after required LiveKit and Boson secrets were configured.
+Retry Boson LiveKit provisioning using the official LiveKit Higgs Realtime plugin source.
