@@ -208,6 +208,7 @@ async function createGuidanceCredentials(c: any, clientId: string, actor: any, a
   const identity = (admin ? 'admin-' : 'client-') + crypto.randomUUID().replaceAll('-', '');
   const displayName = admin ? 'Novel Web Agency' : (actor?.name || client.name || 'Client');
   const token = await createLiveKitParticipantToken(apiKey, apiSecret, room.room_name, identity, displayName);
+  let copilotStatus: 'not_enabled' | 'dispatched' | 'unavailable' = copilotConsent && !admin ? 'unavailable' : 'not_enabled';
 
   // Explicit dispatch is triggered only after the client has acknowledged the AI copilot notice.
   // It is a separate participant and does not publish audio to the consultation.
@@ -239,9 +240,11 @@ async function createGuidanceCredentials(c: any, clientId: string, actor: any, a
     if (!dispatchResponse.ok) {
       const detail = await dispatchResponse.text().catch(() => '');
       console.error('[BOSON_AGENT_DISPATCH_FAILED]', { status: dispatchResponse.status, detail: detail.slice(0, 500) });
-      return c.json({ error: 'Copilot Unavailable', message: 'The audio room is ready, but the private AI copilot could not be started. You can retry joining with AI assistance enabled.' }, 503);
+      copilotStatus = 'unavailable';
+    } else {
+      copilotStatus = 'dispatched';
     }
-    await logAuditEvent(db, actor.id, clientId, 'BOSON_COPILOT_DISPATCHED', 'LIVEKIT_ROOM', room.room_name, { agent_name: 'nexus-boson-copilot', consent: true }, c.req.header('cf-connecting-ip') || null);
+    if (copilotStatus === 'dispatched') await logAuditEvent(db, actor.id, clientId, 'BOSON_COPILOT_DISPATCHED', 'LIVEKIT_ROOM', room.room_name, { agent_name: 'nexus-boson-copilot', consent: true }, c.req.header('cf-connecting-ip') || null);
   }
 
   await logAuditEvent(
@@ -262,7 +265,8 @@ async function createGuidanceCredentials(c: any, clientId: string, actor: any, a
     roomName: room.room_name,
     expiresAt: tokenExpiry.toISOString(),
     roomExpiresAt: room.expires_at,
-    mediaMode: 'audio_only'
+    mediaMode: 'audio_only',
+    copilotStatus
   });
 }
 
