@@ -141,10 +141,10 @@ function base64UrlEncode(value: string | Uint8Array): string {
   return btoa(binary).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
 }
 
-async function createLiveKitParticipantToken(apiKey: string, apiSecret: string, roomName: string, identity: string, displayName: string): Promise<string> {
+async function createLiveKitParticipantToken(apiKey: string, apiSecret: string, roomName: string, identity: string, displayName: string, roomConfig?: any): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const payload = base64UrlEncode(JSON.stringify({
+  const claims: Record<string, any> = {
     iss: apiKey,
     sub: identity,
     name: displayName.slice(0, 120),
@@ -158,7 +158,9 @@ async function createLiveKitParticipantToken(apiKey: string, apiSecret: string, 
       canPublishData: false,
       canPublishSources: ['microphone']
     }
-  }));
+  };
+  if (roomConfig) claims.roomConfig = roomConfig;
+  const payload = base64UrlEncode(JSON.stringify(claims));
   const signingInput = header + '.' + payload;
   const key = await globalThis.crypto.subtle.importKey(
     'raw',
@@ -171,7 +173,7 @@ async function createLiveKitParticipantToken(apiKey: string, apiSecret: string, 
   return signingInput + '.' + base64UrlEncode(new Uint8Array(signature));
 }
 
-async function createGuidanceCredentials(c: any, clientId: string, actor: any, admin: boolean) {
+async function createGuidanceCredentials(c: any, clientId: string, actor: any, admin: boolean, copilotConsent = false) {
   const serverUrl = c.env?.LIVEKIT_URL || (typeof process !== 'undefined' ? process.env?.LIVEKIT_URL : undefined);
   const apiKey = c.env?.LIVEKIT_API_KEY || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_KEY : undefined);
   const apiSecret = c.env?.LIVEKIT_API_SECRET || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_SECRET : undefined);
@@ -206,6 +208,42 @@ async function createGuidanceCredentials(c: any, clientId: string, actor: any, a
   const identity = (admin ? 'admin-' : 'client-') + crypto.randomUUID().replaceAll('-', '');
   const displayName = admin ? 'Novel Web Agency' : (actor?.name || client.name || 'Client');
   const token = await createLiveKitParticipantToken(apiKey, apiSecret, room.room_name, identity, displayName);
+
+  // Explicit dispatch is triggered only after the client has acknowledged the AI copilot notice.
+  // It is a separate participant and does not publish audio to the consultation.
+  if (!admin && copilotConsent) {
+    const dispatchToken = await createLiveKitParticipantToken(apiKey, apiSecret, room.room_name, 'nexus-dispatch-' + crypto.randomUUID().replaceAll('-', ''), 'Nexus dispatch', undefined);
+    // Replace the join grant with a room-admin service grant for the dispatch RPC.
+    const dispatchClaims = {
+      iss: apiKey,
+      sub: 'nexus-dispatch-' + crypto.randomUUID().replaceAll('-', ''),
+      nbf: Math.floor(Date.now() / 1000) - 10,
+      exp: Math.floor(Date.now() / 1000) + 60,
+      video: { room: room.room_name, roomAdmin: true }
+    };
+    const dispatchHeader = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
+    const dispatchPayload = base64UrlEncode(JSON.stringify(dispatchClaims));
+    const dispatchInput = dispatchHeader + '.' + dispatchPayload;
+    const dispatchKey = await globalThis.crypto.subtle.importKey('raw', new TextEncoder().encode(apiSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+    const dispatchSignature = await globalThis.crypto.subtle.sign('HMAC', dispatchKey, new TextEncoder().encode(dispatchInput));
+    const roomAdminToken = dispatchInput + '.' + base64UrlEncode(new Uint8Array(dispatchSignature));
+    const dispatchUrl = serverUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\\/$/, '') + '/twirp/livekit.AgentDispatch/CreateDispatch';
+    const dispatchResponse = await fetch(dispatchUrl, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + roomAdminToken, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        room: room.room_name,
+        agent_name: 'nexus-boson-copilot',
+        metadata: JSON.stringify({ client_identity: identity })
+      })
+    });
+    if (!dispatchResponse.ok) {
+      const detail = await dispatchResponse.text().catch(() => '');
+      console.error('[BOSON_AGENT_DISPATCH_FAILED]', { status: dispatchResponse.status, detail: detail.slice(0, 500) });
+      return c.json({ error: 'Copilot Unavailable', message: 'The audio room is ready, but the private AI copilot could not be started. You can retry joining with AI assistance enabled.' }, 503);
+    }
+    await logAuditEvent(db, actor.id, clientId, 'BOSON_COPILOT_DISPATCHED', 'LIVEKIT_ROOM', room.room_name, { agent_name: 'nexus-boson-copilot', consent: true }, c.req.header('cf-connecting-ip') || null);
+  }
 
   await logAuditEvent(
     db,
