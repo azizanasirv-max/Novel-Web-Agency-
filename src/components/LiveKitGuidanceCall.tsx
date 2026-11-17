@@ -220,7 +220,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
-            {copilotMode === 'client' && <label className="flex max-w-md items-start gap-2 text-xs leading-5 text-slate-600"><input type="checkbox" checked={copilotConsent} onChange={e => setCopilotConsent(e.target.checked)} className="mt-1"/> <span>I agree to let the AI copilot process my microphone audio during this consultation and provide private text suggestions to the agency consultant. It will not speak or record the call.</span></label>}
+            {copilotMode === 'client' && <label className="flex max-w-md items-start gap-2 text-xs leading-5 text-slate-600"><input type="checkbox" checked={copilotConsent} onChange={e => setCopilotConsent(e.target.checked)} className="mt-1"/> <span>I agree that my microphone audio may be sent to Boson Higgs Realtime for AI assistance during this consultation. The copilot listens to my microphone only and sends private text suggestions to the agency consultant; it will not speak or publish audio into the call. Provider data handling policies apply.</span></label>}
             <button type="button" onClick={() => void join()} disabled={status === 'connecting'} className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60">
               {status === 'connecting' ? <Loader2 size={14} className="animate-spin"/> : <Wifi size={14}/>}
               {status === 'connecting' ? 'Connecting…' : 'Join audio call'}
