@@ -2,13 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Room, RoomEvent, Track } from 'livekit-client';
 import { Loader2, Mic, MicOff, Phone, PhoneOff, Users, Wifi, Volume2 } from 'lucide-react';
 
-type Props = { endpoint: string; title?: string; description?: string };
+type Props = { endpoint: string; title?: string; description?: string; copilotMode?: 'admin' | 'client' | 'off' };
 type CallStatus = 'idle' | 'connecting' | 'connected' | 'error';
 
 export const LiveKitGuidanceCall: React.FC<Props> = ({
   endpoint,
   title = 'Live audio guidance',
-  description = 'Join the agency in a private audio call. Keep this panel open while you continue through your workspace.'
+  description = 'Join the agency in a private audio call. Keep this panel open while you continue through your workspace.',
+  copilotMode = 'off'
 }) => {
   const [status, setStatus] = useState<CallStatus>('idle');
   const [micEnabled, setMicEnabled] = useState(false);
@@ -16,6 +17,8 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
   const [audioPlaybackBlocked, setAudioPlaybackBlocked] = useState(false);
   const [remoteAudioCount, setRemoteAudioCount] = useState(0);
   const [error, setError] = useState('');
+  const [copilotConsent, setCopilotConsent] = useState(false);
+  const [copilotMessages, setCopilotMessages] = useState<Array<{id:number;text:string;time:string}>>([]);
   const roomRef = useRef<Room | null>(null);
   const audioRef = useRef<HTMLDivElement | null>(null);
   const attachedTracksRef = useRef(new Set<Track>());
@@ -29,7 +32,10 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
   const leave = async () => {
     const room = roomRef.current;
     roomRef.current = null;
-    if (room) await room.disconnect();
+    if (room) {
+      if (copilotMode === 'admin') room.unregisterTextStreamHandler('nexus.copilot');
+      await room.disconnect();
+    }
     clearAudio();
     setStatus('idle');
     setMicEnabled(false);
@@ -74,7 +80,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({})
+        body: JSON.stringify({ copilotConsent: copilotMode === 'client' && copilotConsent })
       });
       const data = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(data.message || 'The audio call could not be prepared. Please try again.');
@@ -91,6 +97,17 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
           autoGainControl: false
         }
       });
+      if (copilotMode === 'admin') {
+        room.registerTextStreamHandler('nexus.copilot', async (reader, participantInfo) => {
+          if (!participantInfo.identity.startsWith('agent-')) return;
+          try {
+            const message = (await reader.readAll()).trim();
+            if (message) setCopilotMessages(items => [...items, { id: Date.now() + Math.random(), text: message, time: new Date().toLocaleTimeString() }].slice(-30));
+          } catch (streamError) {
+            console.warn('Could not read private copilot message', streamError);
+          }
+        });
+      }
       room.on(RoomEvent.TrackSubscribed, async (track, publication, participant) => {
         if (track.kind !== Track.Kind.Audio || !audioRef.current || attachedTracksRef.current.has(track)) return;
         attachedTracksRef.current.add(track);
@@ -158,7 +175,10 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
     } catch (e: any) {
       const room = roomRef.current;
       roomRef.current = null;
-      if (room) await room.disconnect().catch(() => undefined);
+      if (room) {
+        if (copilotMode === 'admin') room.unregisterTextStreamHandler('nexus.copilot');
+        await room.disconnect().catch(() => undefined);
+      }
       clearAudio();
       setStatus('error');
       setError(e?.message || 'Unable to connect to the audio call.');
@@ -200,6 +220,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2">
+            {copilotMode === 'client' && <label className="flex max-w-md items-start gap-2 text-xs leading-5 text-slate-600"><input type="checkbox" checked={copilotConsent} onChange={e => setCopilotConsent(e.target.checked)} className="mt-1"/> <span>I agree to let the AI copilot process my microphone audio during this consultation and provide private text suggestions to the agency consultant. It will not speak or record the call.</span></label>}
             <button type="button" onClick={() => void join()} disabled={status === 'connecting'} className="inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-4 py-2.5 text-xs font-semibold text-white disabled:opacity-60">
               {status === 'connecting' ? <Loader2 size={14} className="animate-spin"/> : <Wifi size={14}/>}
               {status === 'connecting' ? 'Connecting…' : 'Join audio call'}
@@ -208,6 +229,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
         )}
       </div>
       {error && <div role="alert" className="px-4 py-3 text-xs text-red-700">{error}</div>}
+      {copilotMode === 'admin' && <div className="border-t border-slate-100 bg-slate-50 px-4 py-3"><div className="mb-2 flex items-center justify-between"><p className="text-xs font-semibold text-slate-800">Private AI copilot</p><span className="text-[10px] text-slate-500">Text only · Admin only</span></div>{copilotMessages.length ? <div className="max-h-64 space-y-2 overflow-y-auto">{copilotMessages.map(item => <div key={item.id} className="rounded-lg border border-indigo-100 bg-white p-3"><p className="whitespace-pre-wrap text-xs leading-5 text-slate-700">{item.text}</p><p className="mt-1 text-[10px] text-slate-400">{item.time}</p></div>)}</div> : <p className="text-xs text-slate-500">Suggestions will appear here after a client has consented and the copilot joins.</p>}</div>}
       <div ref={audioRef} className="absolute h-px w-px overflow-hidden" aria-label="Audio playback"/>
       <div className="px-4 py-3 text-xs leading-5 text-slate-600">
         {description} This call uses microphone audio only. Camera, video publishing, screen sharing, and recording are not enabled.
