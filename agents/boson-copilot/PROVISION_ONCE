@@ -1,1 +1,1 @@
-Retry Boson LiveKit provisioning using the official LiveKit Higgs Realtime plugin source.
+Retry deployment by adopting the existing LiveKit agent rather than creating a duplicate.
