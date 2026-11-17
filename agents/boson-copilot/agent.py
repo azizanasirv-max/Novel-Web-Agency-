@@ -9,7 +9,6 @@ from collections import deque
 
 from livekit import rtc
 from livekit.agents import Agent, AgentServer, AgentSession, JobContext, room_io
-from livekit.agents.llm import ChatMessage
 from livekit.plugins import boson
 
 logging.basicConfig(level=logging.INFO)
@@ -175,6 +174,9 @@ async def entrypoint(ctx: JobContext) -> None:
             close_on_disconnect=True,
         ),
     )
+
+    logger.info("Boson copilot session initialized for client identity %s", client_identity)
+    await send_to_admins("Copilot session initialized. Waiting for the client's first spoken turn.")
 
 
 if __name__ == "__main__":
