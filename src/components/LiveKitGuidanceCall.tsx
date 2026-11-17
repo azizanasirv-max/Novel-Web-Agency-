@@ -74,13 +74,21 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
       micTestStreamRef.current = stream;
       const audio = document.createElement('audio');
       audio.autoplay = true;
+      audio.controls = true;
       audio.muted = false;
       audio.volume = 1;
       audio.setAttribute('playsinline', 'true');
       audio.srcObject = stream;
       micTestAudioRef.current = audio;
-      await audio.play();
+      // Mobile browsers may refuse playback from a detached audio element.
+      // Attach it to the visible test area so the user can press Play if autoplay is blocked.
+      audioRef.current?.appendChild(audio);
       setLocalMicTest(true);
+      try {
+        await audio.play();
+      } catch {
+        setError('Microphone permission is active, but Android blocked automatic playback. Press Play on the audio player below and check media volume.');
+      }
     } catch (e: any) {
       stopMicTest();
       setError(e?.message || 'Microphone test failed. Allow microphone access and check your device.');
@@ -243,7 +251,7 @@ export const LiveKitGuidanceCall: React.FC<Props> = ({
       </div>
       {error && <div role="alert" className="px-4 py-3 text-xs text-red-700">{error}</div>}
       {localMicTest && <div className="px-4 py-2 text-xs text-amber-800">Microphone test is playing your own voice locally. Use headphones to avoid echo. This does not test the internet call.</div>}
-      <div ref={audioRef} className="absolute h-px w-px overflow-hidden" aria-label="Remote participant audio"/>
+      <div ref={audioRef} className={localMicTest ? 'flex items-center gap-3 px-4 py-3' : 'absolute h-px w-px overflow-hidden'} aria-label="Audio playback"/>
       <div className="px-4 py-3 text-xs leading-5 text-slate-600">
         {description} This call uses microphone audio only. Camera, video publishing, screen sharing, and recording are not enabled.
         {status === 'connected' && <span className="ml-1">Remote audio tracks received: {remoteAudioCount}. If this stays at 0, the other participant has not published an audio track to this room.</span>}
