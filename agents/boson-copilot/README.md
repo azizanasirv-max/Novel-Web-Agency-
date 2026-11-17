@@ -12,15 +12,19 @@ A private, text-only Higgs Realtime copilot for Novel Web Agency guidance rooms.
 - Sends committed copilot suggestions on the `nexus.copilot` text-stream topic to `admin-...` identities only.
 - Keeps a small in-memory queue while no administrator is present; no transcript or suggestion is persisted by this service.
 
-The client portal displays a notice and requires acknowledgement before joining while AI assistance is enabled.
+The client portal displays an explicit notice and requires acknowledgement before dispatch. Only the client's microphone track is linked to the agent; the consultant's microphone is not sent to Boson. The app does not request call recording, but provider-side processing and retention are subject to LiveKit and Boson's policies.
 
 ## Deploy to LiveKit Cloud
 
-Install and authenticate the LiveKit CLI, then from this directory create the agent:
+Install the LiveKit CLI, link your LiveKit Cloud project, and create a local secrets file containing your Boson key:
 
 ```bash
+lk cloud auth
+printf 'BOSON_API_KEY=YOUR_KEY_HERE\\n' > secrets.env
 lk agent create --region us-east --secrets-file ./secrets.env
 ```
+
+Replace the placeholder locally; do not commit the file. The CLI writes a `livekit.toml` file for this agent. If your main consultation clients are in the United States, `us-east` is a reasonable starting region; choose a region close to the majority of clients.
 
 The `secrets.env` file must contain `BOSON_API_KEY=...`. Keep it local; it is ignored by Git. Choose a deployment region close to the primary client base. If your clients are mainly in the United States, `us-east` is a reasonable starting point.
 
