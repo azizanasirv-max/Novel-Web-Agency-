@@ -22,7 +22,7 @@ on:
         description: "OpenAI-compatible API base URL (default: Groq)"
         required: true
         type: string
-        default: "https://api.groq.com/openai/v1"
+        default: "https://api.x.ai/v1"
       llm_model:
         description: "Model ID (blank = auto-select an available model)"
         required: false
