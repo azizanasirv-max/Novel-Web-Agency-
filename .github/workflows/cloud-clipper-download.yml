@@ -7,7 +7,7 @@ on:
         description: "Video URL to send to MeTube"
         required: true
         type: string
-        default: "https://www.youtube.com/watch?v=L7UIdzPE38E"
+        default: "https://dlmultimedia.esa.int/download/public/videos/2024/11/004/2411_004_AR_EN.mp4"
       confirm_rights:
         description: "I own this video or have permission to download and process it"
         required: true
@@ -72,6 +72,7 @@ jobs:
           fi
 
       - name: Start MeTube downloader
+        if: ${{ !endsWith(inputs.video_url, '.mp4') }}
         run: |
           docker pull ghcr.io/alexta69/metube:latest
           docker_args=(run -d \
@@ -96,6 +97,7 @@ jobs:
           exit 1
 
       - name: Submit video URL to MeTube
+        if: ${{ !endsWith(inputs.video_url, '.mp4') }}
         env:
           VIDEO_URL: ${{ inputs.video_url }}
         run: |
@@ -105,7 +107,22 @@ jobs:
             http://127.0.0.1:8081/add
           echo "Video submitted to MeTube."
 
+      - name: Download direct video file
+        if: ${{ endsWith(inputs.video_url, '.mp4') }}
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: |
+          set -euo pipefail
+          output="downloads/source-video.mp4"
+          curl --fail --location --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 1800 "$VIDEO_URL" -o "$output"
+          test -s "$output"
+          file "$output"
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$output"
+          echo "SOURCE_VIDEO=$output" >> "$GITHUB_ENV"
+          echo "Direct video download complete: $output"
+
       - name: Wait for MeTube download to finish (live status)
+        if: ${{ !endsWith(inputs.video_url, '.mp4') }}
         env:
           VIDEO_URL: ${{ inputs.video_url }}
         run: |
