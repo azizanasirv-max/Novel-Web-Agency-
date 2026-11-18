@@ -152,6 +152,7 @@ jobs:
       - name: Install AI clipping dependencies
         run: |
           python -m pip install --upgrade pip
+          python -m pip install -r ai-shorts/requirements.txt
           python -m pip install -r ai-shorts/requirements-local.txt
 
       - name: Generate AI-selected vertical shorts
@@ -161,7 +162,7 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           LOCAL_WHISPER_MODEL: base
           LOCAL_WHISPER_DEVICE: cpu
-          LOCAL_OUTPUT_DIR: output
+          LOCAL_OUTPUT_DIR: ../output
           NUM_CLIPS: ${{ inputs.num_clips }}
         run: |
           cd ai-shorts
@@ -169,7 +170,6 @@ jobs:
             --mode local \
             --num-clips "$NUM_CLIPS" \
             --aspect-ratio 9:16 \
-            --format 1080 \
             --output-json ../output/highlights.json
 
       - name: Enforce 1080x1920 output and collect clips
