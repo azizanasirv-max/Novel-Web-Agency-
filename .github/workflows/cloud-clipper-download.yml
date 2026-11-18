@@ -82,7 +82,6 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r ai-shorts/requirements.txt
           python -m pip install -r ai-shorts/requirements-local.txt
-          python -m pip install google-genai openai
           # faster-whisper currently calls av.open(..., metadata_errors="ignore").
           # PyAV 19 removed that parameter; pin the compatible PyAV 18 line.
           python -m pip install --force-reinstall "av>=14.4,<19"
@@ -201,13 +200,8 @@ jobs:
           printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$downloaded" "$duration" "$size" > output/source-info.txt
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$downloaded"
 
-      - name: Generate AI-selected vertical shorts (Whisper + Gemini + Groq GPT-OSS)
+      - name: Generate transcript-selected vertical shorts (Whisper + OpenCV)
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: gemini-3.8-flash
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
-          GROQ_MODEL: openai/gpt-oss-120b
           LOCAL_WHISPER_MODEL: base
           LOCAL_WHISPER_DEVICE: cpu
           LOCAL_OUTPUT_DIR: output/whisper-cache
@@ -232,7 +226,6 @@ jobs:
           path: |
             clips/*.mp4
             output/highlights.json
-            output/visual-analysis.json
             output/whisper-cache/*.srt
             output/source-info.txt
           if-no-files-found: error
