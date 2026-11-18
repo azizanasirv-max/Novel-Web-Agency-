@@ -202,6 +202,59 @@ jobs:
               return response.choices[0].message.content or ''
           PY
           echo "AI highlight model configured: $LLM_MODEL"
+          python - <<'PY'
+          from pathlib import Path
+          p=Path('ai-shorts/shorts_generator/local/clipper.py')
+          s=p.read_text()
+          old='''    last_center: Optional[Tuple[int, int]] = None
+    smoothing = 0.15  # how aggressively to chase a new face position
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        faces = face_cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(40, 40))
+        if len(faces) > 0:
+            # Pick the largest face — usually the speaker.
+            x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
+            cx = x + w // 2
+            cy = y + h // 2
+            if last_center is None:
+                last_center = (cx, cy)
+            else:
+                lx, ly = last_center
+                last_center = (
+                    int(lx + (cx - lx) * smoothing),
+                    int(ly + (cy - ly) * smoothing),
+                )'''
+          new='''    last_center: Optional[Tuple[int, int]] = None
+    smoothing = 0.15
+    frame_index = 0
+    detect_scale = min(1.0, 480.0 / max(1, src_w))
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            break
+        frame_index += 1
+        # Face detection is the expensive part: run on a 480px preview every 5 frames.
+        if frame_index % 5 == 1:
+            small = cv2.resize(frame, None, fx=detect_scale, fy=detect_scale, interpolation=cv2.INTER_AREA) if detect_scale < 1.0 else frame
+            gray = cv2.cvtColor(small, cv2.COLOR_BGR2GRAY)
+            faces = face_cascade.detectMultiScale(gray, scaleFactor=1.15, minNeighbors=4, minSize=(20, 20))
+            if len(faces) > 0:
+                x, y, w, h = max(faces, key=lambda f: f[2] * f[3])
+                cx = int((x + w / 2) / detect_scale)
+                cy = int((y + h / 2) / detect_scale)
+                if last_center is None:
+                    last_center = (cx, cy)
+                else:
+                    lx, ly = last_center
+                    last_center = (int(lx + (cx - lx) * smoothing), int(ly + (cy - ly) * smoothing))'''
+          if old not in s: raise SystemExit('Could not safely apply faster face tracking patch.')
+          p.write_text(s.replace(old,new))
+          print('Optimized face tracking: 480px detection preview, every 5th frame.')
+          PY
 
       - name: Generate vertical shorts with selected AI model
         env:
