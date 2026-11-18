@@ -85,6 +85,15 @@ jobs:
           # faster-whisper currently calls av.open(..., metadata_errors="ignore").
           # PyAV 19 removed that parameter; pin the compatible PyAV 18 line.
           python -m pip install --force-reinstall "av>=14.4,<19"
+          # Upstream face cropper requires the OpenCV 4.x Haar-cascade API.
+          python -m pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python || true
+          python -m pip install --no-deps "opencv-python-headless==4.10.0.84"
+          python - <<'PY'
+          import cv2
+          print(f"OpenCV {cv2.__version__}; CascadeClassifier={hasattr(cv2, 'CascadeClassifier')}")
+          if not hasattr(cv2, "CascadeClassifier"):
+              raise SystemExit("OpenCV Haar-cascade API unavailable.")
+          PY
           python - <<'PY'
           import av, sys
           major = int(av.__version__.split(".", 1)[0])
