@@ -14,7 +14,7 @@ on:
         type: boolean
         default: false
       num_clips:
-        description: "Number of evenly distributed shorts to render (1-10)"
+        description: "Number of AI-selected shorts to render (1-10)"
         required: true
         type: number
         default: 5
@@ -50,7 +50,7 @@ jobs:
           try: count = int(float(os.environ.get("NUM_CLIPS", "5")))
           except ValueError: raise SystemExit("Number of clips must be an integer from 1 to 10.")
           if not 1 <= count <= 10: raise SystemExit("Number of clips must be from 1 to 10.")
-          print(f"Input accepted. Requested clips: {count}. No AI key is required.")
+          print(f"Input accepted. Requested AI-selected clips: {count}.")
           PY
 
       - name: Prepare workspace and install FFmpeg
@@ -58,6 +58,22 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           mkdir -p downloads ai-shorts output clips
+
+      - name: Checkout AI YouTube Shorts Generator
+        run: |
+          set -euo pipefail
+          git clone https://github.com/Anil-matcha/AI-Youtube-Shorts-Generator.git ai-shorts
+          git -C ai-shorts checkout 1142a747b0056da5551970e88ca9f1ec85deafc5
+          echo "Using pinned AI YouTube Shorts Generator commit:"
+          git -C ai-shorts log -1 --oneline
+
+      - name: Install AI clipping dependencies
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip
+          python -m pip install -r ai-shorts/requirements.txt
+          python -m pip install -r ai-shorts/requirements-local.txt
+          python -m pip install google-genai openai opencv-python-headless
 
       - name: Prepare optional YouTube authentication
         env:
@@ -164,40 +180,25 @@ jobs:
           printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$downloaded" "$duration" "$size" > output/source-info.txt
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$downloaded"
 
-      - name: Create evenly distributed vertical shorts (no AI)
+      - name: Generate AI-selected vertical shorts (Whisper + Gemini + Groq GPT-OSS)
         env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: gemini-2.5-flash
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
+          GROQ_MODEL: openai/gpt-oss-120b
+          LOCAL_WHISPER_MODEL: base
+          LOCAL_WHISPER_DEVICE: cpu
+          LOCAL_OUTPUT_DIR: ../output/whisper-cache
           NUM_CLIPS: ${{ inputs.num_clips }}
         run: |
           set -euo pipefail
-          mkdir -p clips
-          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$SOURCE_VIDEO")"
-          SOURCE_DURATION="$duration" python - <<'PY'
-          import os
-          duration=float(os.environ["SOURCE_DURATION"])
-          count=int(os.environ["NUM_CLIPS"])
-          if duration <= 0: raise SystemExit("Could not determine source video duration.")
-          clip_len=min(45.0,duration/count)
-          if clip_len < 5: raise SystemExit("Video is too short for the requested clip count.")
-          available=max(0.0,duration-clip_len)
-          starts=[available*i/(count-1) if count>1 else available/2 for i in range(count)]
-          with open("output/clip-plan.tsv","w") as f:
-              for i,start in enumerate(starts,1): f.write(f"{i}\t{start:.3f}\t{clip_len:.3f}\n")
-          print(f"Prepared {count} clips of {clip_len:.1f} seconds from a {duration:.1f}-second video.")
-          PY
-          while IFS=$'\t' read -r index start clip_len; do
-            target="$(printf 'clips/short_%02d.mp4' "$index")"
-            echo "Rendering clip $index: start=$start duration=$clip_len"
-            ffmpeg -hide_banner -loglevel error -y -ss "$start" -i "$SOURCE_VIDEO" -t "$clip_len" \
-              -map 0:v:0 -map '0:a?' \
-              -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920" \
-              -c:v libx264 -preset veryfast -crf 20 \
-              -c:a aac -b:a 192k -movflags +faststart "$target"
-            test -s "$target"
-          done < output/clip-plan.tsv
-          echo "Rendered clips:"
-          for clip in clips/*.mp4; do
-            ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$clip" | awk -v f="$clip" '{print f " — " $0}'
-          done
+          python .github/scripts/run_ai_clipper.py "$SOURCE_VIDEO" \
+            --num-clips "$NUM_CLIPS" \
+            --aspect-ratio 9:16
+          test -s output/highlights.json
+          test -n "$(find clips -maxdepth 1 -type f -name 'short_*.mp4' -size +0c -print -quit)"
+          echo "AI clip selection and rendering completed."
 
       - name: Stop MeTube
         if: always()
@@ -209,7 +210,9 @@ jobs:
           name: cloud-clipper-shorts
           path: |
             clips/*.mp4
-            output/clip-plan.tsv
+            output/highlights.json
+            output/visual-analysis.json
+            output/whisper-cache/*.srt
             output/source-info.txt
           if-no-files-found: error
           retention-days: 3
