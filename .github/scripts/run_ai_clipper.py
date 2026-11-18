@@ -27,7 +27,7 @@ def analyze_frames(video_path, output_path):
     except ImportError as exc:
         fail(f"Gemini/OpenCV dependencies are missing: {exc}")
 
-    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
+    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
     interval = float(os.getenv("VISUAL_SAMPLE_INTERVAL", "6"))
     max_frames = int(os.getenv("VISUAL_MAX_FRAMES", "120"))
     cap = cv2.VideoCapture(video_path)
