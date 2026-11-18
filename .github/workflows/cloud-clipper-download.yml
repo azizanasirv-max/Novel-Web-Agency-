@@ -19,10 +19,10 @@ on:
         type: number
         default: 5
       llm_base_url:
-        description: "xAI (Grok) OpenAI-compatible API base URL"
+        description: "Groq OpenAI-compatible API base URL (use your Groq API key)"
         required: true
         type: string
-        default: "https://api.x.ai/v1"
+        default: "https://api.groq.com/openai/v1"
       llm_model:
         description: "Model ID (blank = auto-select an available model)"
         required: false
@@ -86,13 +86,28 @@ jobs:
           req=urllib.request.Request(base+'/models',headers={'Authorization':'Bearer '+os.environ['GROK_API_KEY']})
           try:
               with urllib.request.urlopen(req,timeout=25) as r: data=json.load(r)
-          except Exception as e: raise SystemExit('Could not query provider /models: '+str(e))
+          except urllib.error.HTTPError as e:
+              body=e.read().decode('utf-8','replace')
+              raise SystemExit(f'Provider /models returned HTTP {e.code}: {body[:1200]}')
+          except Exception as e:
+              raise SystemExit('Could not query provider /models: '+str(e))
           models=[str(x.get('id')) for x in data.get('data',[]) if x.get('id')]
           if not models: raise SystemExit('Provider returned no model IDs from /models.')
           requested=os.environ.get('REQUESTED_MODEL','').strip()
-          preferred=['openai/gpt-oss-120b','openai/gpt-oss-20b','qwen/qwen3.8-27b','qwen/qwen3.6-27b']
-          if requested and requested not in models: raise SystemExit('Requested model is not available: '+requested+'; available: '+', '.join(models[:30]))
-          selected=requested or next((m for m in preferred if m in models),models[0])
+          if requested and requested not in models: raise SystemExit('Requested model is not available: '+requested+'; available: '+', '.join(models[:50]))
+          # Prefer the strongest available general-purpose model, using only IDs
+          # actually returned by this Groq account. Fall back safely if names differ.
+          lowered={m.lower():m for m in models}
+          priorities=[('gpt-oss-120b','gpt-oss-120b'),('qwen-27b','qwen'),('qwen3-32b','qwen3-32b'),('gpt-oss-20b','gpt-oss-20b'),('llama-3.1-8b-instant','llama-3.1-8b-instant'),('llama-8b','llama')]
+          selected=requested
+          if not selected:
+              for hint, fallback in priorities:
+                  match=next((m for m in models if hint in m.lower()),None)
+                  if match:
+                      selected=match
+                      break
+              if not selected:
+                  selected=next((m for m in models if any(t in m.lower() for t in ('gpt','qwen','llama'))),models[0])
           print('Provider:',base); print('Available models:',len(models)); print('Selected model:',selected)
           with open(os.environ['GITHUB_ENV'],'a') as f: f.write('LLM_BASE_URL='+base+'\nLLM_MODEL='+selected+'\n')
           PY
