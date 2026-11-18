@@ -117,7 +117,10 @@ jobs:
           curl --fail --location --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 1800 "$VIDEO_URL" -o "$output"
           test -s "$output"
           file "$output"
-          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$output"
+          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$output")"
+          size="$(stat -c '%s' "$output")"
+          if [ -z "$duration" ] || [ "$size" -le 0 ]; then echo "Downloaded file failed media validation."; exit 1; fi
+          printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$output" "$duration" "$size" > output/source-info.txt
           echo "SOURCE_VIDEO=$output" >> "$GITHUB_ENV"
           echo "Direct video download complete: $output"
 
