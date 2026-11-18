@@ -1,0 +1,88 @@
+name: Cloud Clipper - Download Source Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Public YouTube video URL"
+        required: true
+        type: string
+      confirm_rights:
+        description: "I own this video or have permission to download and process it"
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cloud-clipper-download
+  cancel-in-progress: false
+
+jobs:
+  download:
+    name: Download authorized source video
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate authorization and URL
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+          CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.parse import urlparse
+
+          if os.environ.get("CONFIRM_RIGHTS", "").lower() != "true":
+              raise SystemExit("You must confirm that you own this video or have permission to download and process it.")
+
+          url = os.environ.get("VIDEO_URL", "").strip()
+          parsed = urlparse(url)
+          host = (parsed.hostname or "").lower()
+          allowed = host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
+          if parsed.scheme != "https" or not allowed:
+              raise SystemExit("Enter an HTTPS URL from youtube.com or youtu.be.")
+          print("Input URL and authorization confirmation accepted.")
+          PY
+
+      - name: Install downloader and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install --upgrade yt-dlp
+
+      - name: Download video
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: |
+          mkdir -p downloaded
+          yt-dlp \
+            --no-playlist \
+            --max-downloads 1 \
+            --match-filter "duration <= 7200" \
+            --format "bv*+ba/b" \
+            --merge-output-format mp4 \
+            --remux-video mp4 \
+            --max-filesize 4G \
+            --output "downloaded/%(title).120B-%(id)s.%(ext)s" \
+            "$VIDEO_URL"
+
+          if ! find downloaded -maxdepth 1 -type f \( -iname '*.mp4' -o -iname '*.mkv' -o -iname '*.webm' \) -print -quit | grep -q .; then
+            echo "No downloaded video file was produced."
+            exit 1
+          fi
+
+      - name: Show downloaded file details
+        run: |
+          find downloaded -maxdepth 1 -type f -printf '%f | %s bytes\n'
+
+      - name: Upload source video as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cloud-clipper-source-video
+          path: downloaded/*
+          if-no-files-found: error
+          retention-days: 1
