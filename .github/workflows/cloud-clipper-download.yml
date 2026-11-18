@@ -206,8 +206,6 @@ jobs:
       - name: Generate vertical shorts with selected AI model
         env:
           GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
-          LLM_BASE_URL: ${{ env.LLM_BASE_URL }}
-          LLM_MODEL: ${{ env.LLM_MODEL }}
           LOCAL_WHISPER_MODEL: tiny
           LOCAL_WHISPER_DEVICE: cpu
           LOCAL_OUTPUT_DIR: ../output
