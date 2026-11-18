@@ -197,8 +197,8 @@ jobs:
           import os
           from openai import OpenAI
           def call_local_llm(prompt: str) -> str:
-              client = OpenAI(api_key=os.environ['GROK_API_KEY'], base_url=os.environ['LLM_BASE_URL'], timeout=120.0, max_retries=2)
-              response = client.chat.completions.create(model=os.environ['LLM_MODEL'], temperature=0.2, messages=[{'role':'user','content':prompt}], response_format={'type':'json_object'})
+              client = OpenAI(api_key=os.environ['GROK_API_KEY'], base_url=os.environ['LLM_BASE_URL'], timeout=180.0, max_retries=1)
+              response = client.chat.completions.create(model=os.environ['LLM_MODEL'], temperature=0.2, messages=[{'role':'user','content':prompt}])
               return response.choices[0].message.content or ''
           PY
           echo "AI highlight model configured: $LLM_MODEL"
