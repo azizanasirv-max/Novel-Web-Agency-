@@ -48,7 +48,8 @@ def select_highlights(transcript, count):
     if len(segments) < 2:
         fail("Whisper produced too few speech segments to select coherent clips.")
     duration = float(transcript.get("duration") or segments[-1].get("end", 0))
-    # Candidate boundaries follow Whisper segment boundaries, never arbitrary timestamps.
+    # Evaluate every speech-aligned window in the 40-100s range. Do not require
+    # Whisper to emit short sentence-sized segments; its VAD may group long turns.
     candidates = []
     for i, first in enumerate(segments):
         start = float(first.get("start", 0))
@@ -57,54 +58,73 @@ def select_highlights(transcript, count):
         for j in range(i, len(segments)):
             end = float(segments[j].get("end", start))
             length = end - start
+            if length > 100:
+                break
             if length < 40:
                 continue
-            if length > 95:
-                break
             selected = segments[i:j + 1]
-            texts = [str(s.get("text", "")).strip() for s in selected]
+            texts = [str(s.get("text", "")).strip() for s in selected if str(s.get("text", "")).strip()]
             joined = " ".join(texts)
-            if len(re.findall(r"\w+", joined)) < 45:
+            words = re.findall(r"[A-Za-z0-9']+", joined)
+            if len(words) < 12:
                 continue
             scores = [segment_score(t) for t in texts]
-            # Reward a strong opening and sustained substance, not just a keyword.
-            opening = sum(scores[:min(3, len(scores))]) / max(1, min(3, len(scores)))
+            opening = sum(scores[:min(4, len(scores))]) / max(1, min(4, len(scores)))
             density = sum(scores) / max(1, len(scores))
-            ending = 1.0 if re.search(r"[.!?][\"')\]]?$", texts[-1]) else 0.0
+            punctuation = 1.5 if re.search(r"[.!?][\\"')\\]]?$", texts[-1]) else 0.0
             duration_fit = 2.0 - abs(length - 65.0) / 35.0
-            total = opening * 2.2 + density * 1.4 + ending + duration_fit
+            total = opening * 2.0 + density * 1.2 + punctuation + duration_fit
             candidates.append({
-                "title": re.sub(r"\s+", " ", joined)[:72].strip() or "Selected highlight",
+                "title": re.sub(r"\\s+", " ", joined)[:72].strip() or "Selected highlight",
                 "start_time": round(start, 3),
                 "end_time": round(end, 3),
                 "score": max(1, min(100, int(total * 2.2))),
                 "hook_sentence": " ".join(texts[:2])[:240],
-                "virality_reason": "Transcript-scored for a strong opening, information density, and a complete speech passage.",
+                "virality_reason": "Transcript-scored for opening strength, information density, and a complete speech passage.",
             })
-    if not candidates:
-        # Short-source fallback: choose one complete speech passage if possible.
-        start = float(segments[0].get("start", 0))
-        end = min(duration, float(segments[-1].get("end", duration)))
-        if end - start >= 15:
-            text = " ".join(str(s.get("text", "")) for s in segments)
-            candidates.append({
-                "title": re.sub(r"\s+", " ", text)[:72],
-                "start_time": start, "end_time": end, "score": 50,
-                "hook_sentence": text[:240],
-                "virality_reason": "Best available complete transcript passage for a short source.",
-            })
+    # Rank and select with overlap suppression. If the speech is continuous,
+    # progressively relax the overlap threshold to still provide distinct clips.
     candidates.sort(key=lambda x: x["score"], reverse=True)
     chosen = []
-    for item in candidates:
-        s, e = item["start_time"], item["end_time"]
-        if any(min(e, x["end_time"]) - max(s, x["start_time"]) > 0.25 * min(e-s, x["end_time"]-x["start_time"]) for x in chosen):
-            continue
-        chosen.append(item)
+    for threshold in (0.25, 0.50, 0.75):
+        for item in candidates:
+            if item in chosen:
+                continue
+            s, e = item["start_time"], item["end_time"]
+            if any(min(e, x["end_time"]) - max(s, x["start_time"]) > threshold * min(e-s, x["end_time"]-x["start_time"]) for x in chosen):
+                continue
+            chosen.append(item)
+            if len(chosen) >= count:
+                break
         if len(chosen) >= count:
             break
+    # Last-resort speech-aligned windows for sparse transcripts, spaced across
+    # the actual speech range (not arbitrary fixed timestamp cuts).
+    if len(chosen) < count:
+        for i, first in enumerate(segments):
+            start = float(first.get("start", 0))
+            target_end = start + 65.0
+            possible = [s for s in segments[i:] if 40 <= float(s.get("end", start)) - start <= 100]
+            if not possible:
+                continue
+            last = min(possible, key=lambda s: abs(float(s["end"]) - target_end))
+            end = float(last["end"])
+            if any(min(end, x["end_time"]) - max(start, x["start_time"]) > 0.2 * min(end-start, x["end_time"]-x["start_time"]) for x in chosen):
+                continue
+            text = " ".join(str(s.get("text", "")) for s in segments[i:] if float(s.get("start", 0)) <= end)
+            chosen.append({
+                "title": re.sub(r"\\s+", " ", text)[:72].strip() or "Speech highlight",
+                "start_time": round(start, 3), "end_time": round(end, 3),
+                "score": 35, "hook_sentence": text[:240],
+                "virality_reason": "Additional non-overlapping speech-aligned window; transcript was sparse.",
+            })
+            if len(chosen) >= count:
+                break
+    chosen.sort(key=lambda x: x["score"], reverse=True)
     if not chosen:
-        fail("Transcript scoring could not find any valid highlight windows.")
-    return chosen, candidates
+        fail("Transcript scoring could not find any valid speech-aligned highlight windows.")
+    return chosen[:count], candidates
+
 
 def main():
     parser = argparse.ArgumentParser()
