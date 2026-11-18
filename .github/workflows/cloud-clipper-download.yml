@@ -18,6 +18,16 @@ on:
         required: true
         type: number
         default: 5
+      llm_base_url:
+        description: "OpenAI-compatible API base URL (default: Groq)"
+        required: true
+        type: string
+        default: "https://api.groq.com/openai/v1"
+      llm_model:
+        description: "Model ID (blank = auto-select an available model)"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -38,6 +48,7 @@ jobs:
           VIDEO_URL: ${{ inputs.video_url }}
           CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
           NUM_CLIPS: ${{ inputs.num_clips }}
+          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
         run: |
           python - <<'PY'
           import os
@@ -58,7 +69,32 @@ jobs:
           if not 1 <= count <= 10:
               raise SystemExit("Number of clips must be from 1 to 10.")
 
-          print(f"Input accepted. No external AI API key required; requested clips: {count}.")
+          if not os.environ.get("GROK_API_KEY", "").strip():
+              raise SystemExit("Missing repository secret GROK_API_KEY.")
+          print(f"Input accepted. AI API key detected; requested clips: {count}.")
+          PY
+
+      - name: Resolve AI model from provider model list
+        env:
+          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
+          LLM_BASE_URL: ${{ inputs.llm_base_url }}
+          REQUESTED_MODEL: ${{ inputs.llm_model }}
+        run: |
+          python - <<'PY'
+          import json, os, urllib.request
+          base=os.environ['LLM_BASE_URL'].strip().rstrip('/')
+          req=urllib.request.Request(base+'/models',headers={'Authorization':'Bearer '+os.environ['GROK_API_KEY']})
+          try:
+              with urllib.request.urlopen(req,timeout=25) as r: data=json.load(r)
+          except Exception as e: raise SystemExit('Could not query provider /models: '+str(e))
+          models=[str(x.get('id')) for x in data.get('data',[]) if x.get('id')]
+          if not models: raise SystemExit('Provider returned no model IDs from /models.')
+          requested=os.environ.get('REQUESTED_MODEL','').strip()
+          preferred=['openai/gpt-oss-120b','qwen/qwen3-32b','qwen/qwen3-235b-a22b','llama-3.3-70b-versatile','llama-3.1-8b-instant']
+          if requested and requested not in models: raise SystemExit('Requested model is not available: '+requested+'; available: '+', '.join(models[:30]))
+          selected=requested or next((m for m in preferred if m in models),models[0])
+          print('Provider:',base); print('Available models:',len(models)); print('Selected model:',selected)
+          with open(os.environ['GITHUB_ENV'],'a') as f: f.write('LLM_BASE_URL='+base+'\nLLM_MODEL='+selected+'\n')
           PY
 
       - name: Prepare workspace and install FFmpeg
@@ -98,41 +134,42 @@ jobs:
             http://127.0.0.1:8081/add
           echo "Video submitted to MeTube."
 
-      - name: Wait for MeTube download to finish
+      - name: Wait for MeTube download to finish (live status)
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
         run: |
-          deadline=$((SECONDS + 2700))
+          set -euo pipefail
+          deadline=$((SECONDS + 2400))
+          last_report=0
           downloaded=""
-
+          echo "Polling MeTube /history every 5 seconds; maximum wait: 40 minutes."
           while [ "$SECONDS" -lt "$deadline" ]; do
-            candidate="$(find downloads -maxdepth 1 -type f \( -iname '*.mp4' -o -iname '*.mkv' -o -iname '*.webm' -o -iname '*.mov' \) -size +0c -print -quit)"
-            if [ -n "$candidate" ]; then
-              sleep 8
-              size1="$(stat -c '%s' "$candidate" 2>/dev/null || echo 0)"
-              sleep 8
-              size2="$(stat -c '%s' "$candidate" 2>/dev/null || echo 0)"
-              if [ "$size1" -gt 0 ] && [ "$size1" = "$size2" ]; then
-                downloaded="$candidate"
-                break
-              fi
+            history="$(curl --silent --show-error --fail --max-time 15 http://127.0.0.1:8081/history 2>/dev/null || true)"
+            if [ -n "$history" ]; then
+              state="$(printf '%s' "$history" | python -c 'import json,sys,os; h=json.load(sys.stdin); u=os.environ["VIDEO_URL"]; rows=h.get("queue",[])+h.get("pending",[])+h.get("done",[]); x=next((v for v in rows if v.get("url")==u),None); print("not-listed" if x is None else "ERROR:"+str(x.get("error") or x.get("msg") or "download failed") if x.get("status")=="error" else "|".join(str(x.get(k) or "") for k in ("status","percent","speed","eta","title")))' 2>/dev/null || echo history-unavailable)"
+              if [[ "$state" == ERROR:* ]]; then echo "MeTube error: ${state#ERROR:}"; docker logs cloud-clipper-metube --tail 120 || true; exit 1; fi
+              if [ "$state" != "not-listed" ] && [ "$state" != "history-unavailable" ]; then
+                IFS='|' read -r status percent speed eta title <<< "$state"
+                if (( SECONDS - last_report >= 15 )); then echo "MeTube: $status | $percent | speed: ${speed:-n/a} | ETA: ${eta:-n/a} | $title"; last_report=$SECONDS; fi
+              elif [ "$state" = "not-listed" ] && (( SECONDS - last_report >= 15 )); then echo "Waiting for MeTube queue entry..."; last_report=$SECONDS; fi
+            else
+              if (( SECONDS - last_report >= 15 )); then echo "MeTube history endpoint unavailable; retrying..."; last_report=$SECONDS; fi
+            fi
+            done_status="$(printf '%s' "$history" | python -c 'import json,sys,os; h=json.load(sys.stdin); x=next((v for v in h.get("done",[]) if v.get("url")==os.environ["VIDEO_URL"]),None); print(x.get("status", "") if x else "")' 2>/dev/null || true)"
+            if [ "$done_status" = "finished" ]; then
+              downloaded="$(find downloads -type f \( -iname '*.mp4' -o -iname '*.mkv' -o -iname '*.webm' -o -iname '*.mov' \) -size +0c -print -quit)"
+              if [ -n "$downloaded" ]; then break; fi
+              echo "MeTube says finished; waiting for the file to appear..."
             fi
             sleep 5
           done
-
-          if [ -z "$downloaded" ]; then
-            docker logs cloud-clipper-metube || true
-            echo "No completed video appeared in MeTube's download directory within 45 minutes."
-            exit 1
-          fi
-
+          if [ -z "$downloaded" ]; then echo "Timed out waiting for MeTube. Recent logs:"; docker logs cloud-clipper-metube --tail 160 || true; exit 1; fi
           test -s "$downloaded"
-          echo "Downloaded source: $downloaded"
+          echo "Download complete: $downloaded"
           echo "SOURCE_VIDEO=$downloaded" >> "$GITHUB_ENV"
           duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$downloaded")"
           size="$(stat -c '%s' "$downloaded")"
-          if [ -z "$duration" ] || [ "$size" -le 0 ]; then
-            echo "Downloaded file failed media validation."
-            exit 1
-          fi
+          if [ -z "$duration" ] || [ "$size" -le 0 ]; then echo "Downloaded file failed media validation."; exit 1; fi
           printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$downloaded" "$duration" "$size" > output/source-info.txt
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$downloaded"
 
@@ -152,98 +189,35 @@ jobs:
           # requirements-local.txt already includes requirements.txt.
           python -m pip install -r ai-shorts/requirements-local.txt
 
-      - name: Configure no-key local highlight selection
-        run: |
-          cat > ai-shorts/shorts_generator/local/no_key_selector.py <<'PY'
-          """Deterministic transcript-based highlight selection; no external LLM/API."""
-          import re
-          from typing import Dict, List
-
-          HOOKS = {
-              "secret": 5, "surprising": 5, "never": 3, "always": 2, "mistake": 4,
-              "important": 3, "because": 2, "problem": 3, "solution": 3, "discover": 4,
-              "found": 2, "remember": 2, "truth": 4, "actually": 2, "imagine": 3,
-              "first": 2, "finally": 2, "however": 2, "why": 2, "how": 2,
-              "incredible": 4, "amazing": 3, "danger": 3, "wrong": 3, "change": 2,
-          }
-
-          def get_highlights_no_key(transcript: Dict, num_clips: int = 5) -> Dict:
-              segments = transcript.get("segments", [])
-              duration = float(transcript.get("duration", 0) or (segments[-1]["end"] if segments else 0))
-              if not segments or duration <= 0:
-                  return {"highlights": []}
-
-              # Generate 60-second candidate windows, advancing every 20 seconds.
-              candidates: List[Dict] = []
-              window = min(60.0, max(30.0, duration))
-              step = 20.0
-              start = 0.0
-              while start < duration:
-                  end = min(start + window, duration)
-                  chosen = [s for s in segments if float(s["end"]) > start and float(s["start"]) < end]
-                  if chosen and end - start >= 20:
-                      text = " ".join(str(s.get("text", "")).strip() for s in chosen)
-                      words = re.findall(r"[A-Za-z']+", text.lower())
-                      if len(words) >= 35:
-                          hook_score = sum(weight for word, weight in HOOKS.items() if word in words)
-                          question_score = min(8, text.count("?") * 2)
-                          number_score = min(6, len(re.findall(r"\b\d+(?:\.\d+)?\b", text)) * 2)
-                          density_score = min(12, len(words) // 18)
-                          duration_score = 8 if 45 <= end - start <= 90 else 3
-                          score = min(100, 25 + hook_score + question_score + number_score + density_score + duration_score)
-                          first_sentence = re.split(r"(?<=[.!?])\s+", text)[0][:180]
-                          candidates.append({
-                              "title": (first_sentence[:72] or "Selected highlight"),
-                              "start_time": float(chosen[0]["start"]),
-                              "end_time": float(chosen[-1]["end"]),
-                              "score": score,
-                              "hook_sentence": first_sentence,
-                              "virality_reason": "Selected using local transcript signals: hook wording, questions, numbers, and speech density."
-                          })
-                  start += step
-
-              # Greedy score ranking with overlap suppression.
-              candidates.sort(key=lambda item: item["score"], reverse=True)
-              selected = []
-              for item in candidates:
-                  a, b = item["start_time"], item["end_time"]
-                  if any(min(b, x["end_time"]) - max(a, x["start_time"]) > 0.5 * (b - a) for x in selected):
-                      continue
-                  selected.append(item)
-                  if len(selected) >= num_clips:
-                      break
-              return {"highlights": selected}
-          PY
-
-          python - <<'PY'
-          from pathlib import Path
-          path = Path("ai-shorts/shorts_generator/pipeline.py")
-          source = path.read_text(encoding="utf-8")
-          source = source.replace(
-              "from .highlights import call_muapi_llm, get_highlights",
-              "from .highlights import call_muapi_llm, get_highlights"
-          )
-          source = source.replace(
-              "    from .local.llm import call_local_llm\n",
-              "    from .local.no_key_selector import get_highlights_no_key\n"
-          )
-          old = "highlights_result = get_highlights(transcript, num_clips=num_clips, llm_fn=call_local_llm)"
-          new = "highlights_result = get_highlights_no_key(transcript, num_clips=num_clips)"
-          if source.count(old) != 1:
-              raise SystemExit("Could not safely switch local pipeline to no-key selector.")
-          path.write_text(source.replace(old, new), encoding="utf-8")
-          print("Local pipeline now uses transcript scoring; no LLM key is read.")
-          PY
-
-      - name: Generate vertical shorts (no external AI API key)
+      - name: Configure generic OpenAI-compatible AI model
         env:
-          LOCAL_WHISPER_MODEL: base
+          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
+          LLM_BASE_URL: ${{ env.LLM_BASE_URL }}
+          LLM_MODEL: ${{ env.LLM_MODEL }}
+        run: |
+          cat > ai-shorts/shorts_generator/local/llm.py <<'PY'
+          import os
+          from openai import OpenAI
+          def call_local_llm(prompt: str) -> str:
+              client = OpenAI(api_key=os.environ['GROK_API_KEY'], base_url=os.environ['LLM_BASE_URL'], timeout=120.0, max_retries=2)
+              response = client.chat.completions.create(model=os.environ['LLM_MODEL'], temperature=0.2, messages=[{'role':'user','content':prompt}], response_format={'type':'json_object'})
+              return response.choices[0].message.content or ''
+          PY
+          echo "AI highlight model configured: $LLM_MODEL"
+
+      - name: Generate vertical shorts with selected AI model
+        env:
+          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
+          LLM_BASE_URL: ${{ env.LLM_BASE_URL }}
+          LLM_MODEL: ${{ env.LLM_MODEL }}
+          LOCAL_WHISPER_MODEL: tiny
           LOCAL_WHISPER_DEVICE: cpu
           LOCAL_OUTPUT_DIR: ../output
           NUM_CLIPS: ${{ inputs.num_clips }}
         run: |
           cd ai-shorts
-          python main.py "$SOURCE_VIDEO" \
+          echo "Transcribing with Whisper tiny on CPU; selecting highlights with $LLM_MODEL."
+          python -u main.py "$SOURCE_VIDEO" \
             --mode local \
             --num-clips "$NUM_CLIPS" \
             --aspect-ratio 9:16 \
