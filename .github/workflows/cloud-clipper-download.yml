@@ -7,6 +7,7 @@ on:
         description: "Video URL to send to MeTube"
         required: true
         type: string
+        default: "https://www.youtube.com/watch?v=5SaFTm2bcac"
       confirm_rights:
         description: "I own this video or have permission to download and process it"
         required: true
