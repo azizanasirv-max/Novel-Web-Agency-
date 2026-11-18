@@ -59,14 +59,29 @@ jobs:
           sudo apt-get install -y ffmpeg
           mkdir -p downloads ai-shorts output clips
 
+      - name: Prepare optional YouTube authentication
+        env:
+          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
+        run: |
+          if [ -n "${YOUTUBE_COOKIES:-}" ]; then
+            umask 077
+            printf '%s\n' "$YOUTUBE_COOKIES" > downloads/.youtube-cookies.txt
+            echo "Private YouTube cookies are configured for this run."
+          else
+            echo "No YouTube cookies secret configured; attempting unauthenticated download."
+          fi
+
       - name: Start MeTube downloader
         run: |
           docker pull ghcr.io/alexta69/metube:latest
-          docker run -d \
+          docker_args=(run -d \
             --name cloud-clipper-metube \
             -p 8081:8081 \
-            -v "$GITHUB_WORKSPACE/downloads:/downloads" \
-            ghcr.io/alexta69/metube:latest
+            -v "$GITHUB_WORKSPACE/downloads:/downloads")
+          if [ -s downloads/.youtube-cookies.txt ]; then
+            docker_args+=(-e 'YTDL_OPTIONS={"cookiefile":"/downloads/.youtube-cookies.txt"}')
+          fi
+          docker "${docker_args[@]}" ghcr.io/alexta69/metube:latest
 
           for attempt in $(seq 1 60); do
             if curl --silent --fail http://127.0.0.1:8081/ >/dev/null; then
