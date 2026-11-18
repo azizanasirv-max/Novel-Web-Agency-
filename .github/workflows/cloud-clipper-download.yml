@@ -192,8 +192,6 @@ jobs:
       - name: Configure generic OpenAI-compatible AI model
         env:
           GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
-          LLM_BASE_URL: ${{ env.LLM_BASE_URL }}
-          LLM_MODEL: ${{ env.LLM_MODEL }}
         run: |
           cat > ai-shorts/shorts_generator/local/llm.py <<'PY'
           import os
