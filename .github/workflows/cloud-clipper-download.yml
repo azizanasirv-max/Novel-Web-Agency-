@@ -18,13 +18,12 @@ on:
         type: number
         default: 5
       llm_provider:
-        description: "Provider used for AI highlight selection"
+        description: "AI provider used for highlight selection"
         required: true
         type: choice
         options:
-          - openai
-          - gemini
-        default: openai
+          - grok
+        default: grok
 
 permissions:
   contents: read
@@ -46,8 +45,7 @@ jobs:
           CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
           NUM_CLIPS: ${{ inputs.num_clips }}
           LLM_PROVIDER: ${{ inputs.llm_provider }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
         run: |
           python - <<'PY'
           import os
@@ -68,10 +66,11 @@ jobs:
           if not 1 <= count <= 10:
               raise SystemExit("Number of clips must be from 1 to 10.")
 
-          provider = os.environ.get("LLM_PROVIDER", "openai").lower()
-          key_name = "OPENAI_API_KEY" if provider == "openai" else "GEMINI_API_KEY"
-          if not os.environ.get(key_name):
-              raise SystemExit(f"Add the {key_name} repository secret before running this workflow.")
+          provider = os.environ.get("LLM_PROVIDER", "grok").lower()
+          if provider != "grok":
+              raise SystemExit("This workflow is configured for Grok. Select grok.")
+          if not os.environ.get("XAI_API_KEY"):
+              raise SystemExit("Add the XAI_API_KEY repository secret in Settings > Secrets and variables > Actions.")
 
           print(f"Input accepted. Provider: {provider}; requested clips: {count}.")
           PY
@@ -167,11 +166,29 @@ jobs:
           # requirements-local.txt already includes requirements.txt.
           python -m pip install -r ai-shorts/requirements-local.txt
 
+      - name: Configure AI Shorts Generator to use Grok
+        env:
+          XAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+
+          path = Path("ai-shorts/shorts_generator/local/llm.py")
+          source = path.read_text(encoding="utf-8")
+          old = "client = OpenAI(api_key=require_openai_key())"
+          new = 'client = OpenAI(api_key=require_openai_key(), base_url="https://api.x.ai/v1")'
+          if source.count(old) != 1:
+              raise SystemExit("Could not safely patch the generator's OpenAI-compatible client.")
+          path.write_text(source.replace(old, new), encoding="utf-8")
+          print("Configured the generator's OpenAI-compatible client for xAI.")
+          PY
+
       - name: Generate AI-selected vertical shorts
         env:
-          LLM_PROVIDER: ${{ inputs.llm_provider }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LLM_PROVIDER: openai
+          OPENAI_API_KEY: ${{ secrets.XAI_API_KEY }}
+          OPENAI_MODEL: grok-4.7
           LOCAL_WHISPER_MODEL: base
           LOCAL_WHISPER_DEVICE: cpu
           LOCAL_OUTPUT_DIR: ../output
