@@ -164,32 +164,6 @@ jobs:
             ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$clip" | awk -v f="$clip" '{print f " — " $0}'
           done
 
-      - name: Enforce 1080x1920 output and collect clips
-        run: |
-          mkdir -p clips
-          mapfile -t candidates < <(find output -type f -name 'short_*.mp4' -size +0c | sort)
-          if [ "${#candidates[@]}" -eq 0 ]; then
-            echo "The AI clipping pipeline did not produce any short_*.mp4 files."
-            find output -maxdepth 3 -type f -printf '%p (%s bytes)\n' || true
-            exit 1
-          fi
-
-          index=1
-          for source in "${candidates[@]}"; do
-            target="$(printf 'clips/short_%02d.mp4' "$index")"
-            ffmpeg -hide_banner -loglevel error -y -i "$source" \
-              -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920" \
-              -c:v libx264 -preset veryfast -crf 20 \
-              -c:a aac -b:a 192k -movflags +faststart "$target"
-            index=$((index + 1))
-          done
-
-          echo "Rendered clips:"
-          for clip in clips/*.mp4; do
-            ffprobe -v error -select_streams v:0 -show_entries stream=width,height \
-              -of csv=s=x:p=0 "$clip" | awk -v f="$clip" '{print f " — " $0}'
-          done
-
       - name: Stop MeTube
         if: always()
         run: docker rm -f cloud-clipper-metube >/dev/null 2>&1 || true
