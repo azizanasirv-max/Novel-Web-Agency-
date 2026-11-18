@@ -10,6 +10,7 @@ import json
 import os
 import sys
 import time
+import subprocess
 from pathlib import Path
 
 def fail(message):
@@ -224,6 +225,37 @@ def main():
     successful = [item for item in rendered if item.get("clip_url") and Path(item["clip_url"]).is_file()]
     if not successful:
         fail("AI selected highlights, but no clips rendered successfully.")
+
+    # The upstream face-aware cropper preserves its native crop dimensions.
+    # Normalize every finished clip to the requested 1080x1920 delivery size.
+    normalized = []
+    for item in successful:
+        clip_path = Path(item["clip_url"])
+        temp_path = clip_path.with_name(clip_path.stem + ".1080x1920.mp4")
+        command = [
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(clip_path),
+            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+            str(temp_path),
+        ]
+        try:
+            subprocess.run(command, check=True)
+            os.replace(temp_path, clip_path)
+            probe = subprocess.check_output([
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height", "-of", "json", str(clip_path)
+            ], text=True)
+            dimensions = json.loads(probe)["streams"][0]
+            if dimensions.get("width") != 1080 or dimensions.get("height") != 1920:
+                fail(f"Output resolution validation failed for {clip_path}: {dimensions}")
+            normalized.append(item)
+            print(f"[1080x1920 verified] {clip_path}", flush=True)
+        except Exception as exc:
+            temp_path.unlink(missing_ok=True)
+            fail(f"Could not normalize/verify clip {clip_path}: {exc}")
+    successful = normalized
 
     output = {
         "source_video": source,
