@@ -26,7 +26,7 @@ def analyze_frames(video_path, output_path):
     except ImportError as exc:
         fail(f"Gemini/OpenCV dependencies are missing: {exc}")
 
-    model = os.getenv("GEMINI_MODEL", "gemini-3.8-flash")
+    model = os.getenv("GEMINI_MODEL", "gemini-2.5-flash")
     interval = float(os.getenv("VISUAL_SAMPLE_INTERVAL", "6"))
     max_frames = int(os.getenv("VISUAL_MAX_FRAMES", "120"))
     cap = cv2.VideoCapture(video_path)
@@ -159,15 +159,14 @@ def main():
     generator_dir = Path("ai-shorts").resolve()
     if not (generator_dir / "shorts_generator").is_dir():
         fail("AI YouTube Shorts Generator repository was not checked out into ai-shorts/.")
+    os.environ.setdefault("LOCAL_OUTPUT_DIR", "output/whisper-cache")
+    os.environ.setdefault("LOCAL_WHISPER_MODEL", "base")
+    os.environ.setdefault("LOCAL_WHISPER_DEVICE", "cpu")
     sys.path.insert(0, str(generator_dir))
 
     from shorts_generator.local.transcriber import transcribe_local
     from shorts_generator.local.clipper import crop_highlights_local
     import shorts_generator.highlights as highlight_engine
-
-    os.environ.setdefault("LOCAL_OUTPUT_DIR", "output/whisper-cache")
-    os.environ.setdefault("LOCAL_WHISPER_MODEL", "base")
-    os.environ.setdefault("LOCAL_WHISPER_DEVICE", "cpu")
 
     print("[Whisper] Transcribing source audio...", flush=True)
     transcript = transcribe_local(source)
