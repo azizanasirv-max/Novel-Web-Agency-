@@ -1,4 +1,4 @@
-name: Cloud Clipper - Download, AI Clip, Export
+name: Cloud Clipper - Download, Auto Clip, Export
 
 on:
   workflow_dispatch:
@@ -14,20 +14,10 @@ on:
         type: boolean
         default: false
       num_clips:
-        description: "Number of AI-selected shorts to render (1-10)"
+        description: "Number of evenly distributed shorts to render (1-10)"
         required: true
         type: number
         default: 5
-      llm_base_url:
-        description: "Groq OpenAI-compatible API base URL (use your Groq API key)"
-        required: true
-        type: string
-        default: "https://api.groq.com/openai/v1"
-      llm_model:
-        description: "Model ID (blank = auto-select an available model)"
-        required: false
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -43,73 +33,24 @@ jobs:
     timeout-minutes: 180
 
     steps:
-      - name: Validate input and required API key
+      - name: Validate input
         env:
           VIDEO_URL: ${{ inputs.video_url }}
           CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
           NUM_CLIPS: ${{ inputs.num_clips }}
-          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
         run: |
           python - <<'PY'
           import os
           from urllib.parse import urlparse
-
           if os.environ.get("CONFIRM_RIGHTS", "").lower() != "true":
               raise SystemExit("Confirm that you own this video or have permission to process it.")
-
-          url = os.environ.get("VIDEO_URL", "").strip()
-          parsed = urlparse(url)
+          parsed = urlparse(os.environ.get("VIDEO_URL", "").strip())
           if parsed.scheme != "https" or not parsed.hostname:
               raise SystemExit("Enter a valid HTTPS video URL.")
-
-          try:
-              count = int(float(os.environ.get("NUM_CLIPS", "5")))
-          except ValueError:
-              raise SystemExit("Number of clips must be an integer from 1 to 10.")
-          if not 1 <= count <= 10:
-              raise SystemExit("Number of clips must be from 1 to 10.")
-
-          if not os.environ.get("GROK_API_KEY", "").strip():
-              raise SystemExit("Missing repository secret GROK_API_KEY.")
-          print(f"Input accepted. AI API key detected; requested clips: {count}.")
-          PY
-
-      - name: Resolve AI model from provider model list
-        env:
-          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
-          LLM_BASE_URL: ${{ inputs.llm_base_url }}
-          REQUESTED_MODEL: ${{ inputs.llm_model }}
-        run: |
-          python - <<'PY'
-          import json, os, urllib.request
-          base=os.environ['LLM_BASE_URL'].strip().rstrip('/')
-          req=urllib.request.Request(base+'/models',headers={'Authorization':'Bearer '+os.environ['GROK_API_KEY']})
-          try:
-              with urllib.request.urlopen(req,timeout=25) as r: data=json.load(r)
-          except urllib.error.HTTPError as e:
-              body=e.read().decode('utf-8','replace')
-              raise SystemExit(f'Provider /models returned HTTP {e.code}: {body[:1200]}')
-          except Exception as e:
-              raise SystemExit('Could not query provider /models: '+str(e))
-          models=[str(x.get('id')) for x in data.get('data',[]) if x.get('id')]
-          if not models: raise SystemExit('Provider returned no model IDs from /models.')
-          requested=os.environ.get('REQUESTED_MODEL','').strip()
-          if requested and requested not in models: raise SystemExit('Requested model is not available: '+requested+'; available: '+', '.join(models[:50]))
-          # Prefer the strongest available general-purpose model, using only IDs
-          # actually returned by this Groq account. Fall back safely if names differ.
-          lowered={m.lower():m for m in models}
-          priorities=[('gpt-oss-120b','gpt-oss-120b'),('qwen-27b','qwen'),('qwen3-32b','qwen3-32b'),('gpt-oss-20b','gpt-oss-20b'),('llama-3.1-8b-instant','llama-3.1-8b-instant'),('llama-8b','llama')]
-          selected=requested
-          if not selected:
-              for hint, fallback in priorities:
-                  match=next((m for m in models if hint in m.lower()),None)
-                  if match:
-                      selected=match
-                      break
-              if not selected:
-                  selected=next((m for m in models if any(t in m.lower() for t in ('gpt','qwen','llama'))),models[0])
-          print('Provider:',base); print('Available models:',len(models)); print('Selected model:',selected)
-          with open(os.environ['GITHUB_ENV'],'a') as f: f.write('LLM_BASE_URL='+base+'\nLLM_MODEL='+selected+'\n')
+          try: count = int(float(os.environ.get("NUM_CLIPS", "5")))
+          except ValueError: raise SystemExit("Number of clips must be an integer from 1 to 10.")
+          if not 1 <= count <= 10: raise SystemExit("Number of clips must be from 1 to 10.")
+          print(f"Input accepted. Requested clips: {count}. No AI key is required.")
           PY
 
       - name: Prepare workspace and install FFmpeg
@@ -188,52 +129,40 @@ jobs:
           printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$downloaded" "$duration" "$size" > output/source-info.txt
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$downloaded"
 
-      - name: Clone pinned AI YouTube Shorts Generator
-        run: |
-          git init ai-shorts
-          git -C ai-shorts remote add origin https://github.com/Anil-matcha/AI-Youtube-Shorts-Generator.git
-          git -C ai-shorts fetch --depth 1 origin 1142a747b0056da5551970e88ca9f1ec85deafc5
-          git -C ai-shorts checkout --detach FETCH_HEAD
-          test -s ai-shorts/main.py
-          test -s ai-shorts/requirements-local.txt
-          echo "AI Shorts Generator commit: $(git -C ai-shorts rev-parse HEAD)"
-
-      - name: Install AI clipping dependencies
-        run: |
-          python -m pip install --upgrade pip
-          # requirements-local.txt already includes requirements.txt.
-          python -m pip install -r ai-shorts/requirements-local.txt
-
-      - name: Configure generic OpenAI-compatible AI model
+      - name: Create evenly distributed vertical shorts (no AI)
         env:
-          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
-        run: |
-          cat > ai-shorts/shorts_generator/local/llm.py <<'PY'
-          import os
-          from openai import OpenAI
-          def call_local_llm(prompt: str) -> str:
-              client = OpenAI(api_key=os.environ['GROK_API_KEY'], base_url=os.environ['LLM_BASE_URL'], timeout=180.0, max_retries=1)
-              response = client.chat.completions.create(model=os.environ['LLM_MODEL'], temperature=0.2, messages=[{'role':'user','content':prompt}])
-              return response.choices[0].message.content or ''
-          PY
-          echo "AI highlight model configured: $LLM_MODEL"
-
-
-      - name: Generate vertical shorts with selected AI model
-        env:
-          GROK_API_KEY: ${{ secrets.GROK_API_KEY }}
-          LOCAL_WHISPER_MODEL: tiny
-          LOCAL_WHISPER_DEVICE: cpu
-          LOCAL_OUTPUT_DIR: ../output
           NUM_CLIPS: ${{ inputs.num_clips }}
         run: |
-          cd ai-shorts
-          echo "Transcribing with Whisper tiny on CPU; selecting highlights with $LLM_MODEL."
-          python -u main.py "$SOURCE_VIDEO" \
-            --mode local \
-            --num-clips "$NUM_CLIPS" \
-            --aspect-ratio 9:16 \
-            --output-json ../output/highlights.json
+          set -euo pipefail
+          mkdir -p clips
+          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$SOURCE_VIDEO")"
+          SOURCE_DURATION="$duration" python - <<'PY'
+          import os
+          duration=float(os.environ["SOURCE_DURATION"])
+          count=int(os.environ["NUM_CLIPS"])
+          if duration <= 0: raise SystemExit("Could not determine source video duration.")
+          clip_len=min(45.0,duration/count)
+          if clip_len < 5: raise SystemExit("Video is too short for the requested clip count.")
+          available=max(0.0,duration-clip_len)
+          starts=[available*i/(count-1) if count>1 else available/2 for i in range(count)]
+          with open("output/clip-plan.tsv","w") as f:
+              for i,start in enumerate(starts,1): f.write(f"{i}\t{start:.3f}\t{clip_len:.3f}\n")
+          print(f"Prepared {count} clips of {clip_len:.1f} seconds from a {duration:.1f}-second video.")
+          PY
+          while IFS=$'\t' read -r index start clip_len; do
+            target="$(printf 'clips/short_%02d.mp4' "$index")"
+            echo "Rendering clip $index: start=$start duration=$clip_len"
+            ffmpeg -hide_banner -loglevel error -y -ss "$start" -i "$SOURCE_VIDEO" -t "$clip_len" \
+              -map 0:v:0 -map '0:a?' \
+              -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920" \
+              -c:v libx264 -preset veryfast -crf 20 \
+              -c:a aac -b:a 192k -movflags +faststart "$target"
+            test -s "$target"
+          done < output/clip-plan.tsv
+          echo "Rendered clips:"
+          for clip in clips/*.mp4; do
+            ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$clip" | awk -v f="$clip" '{print f " — " $0}'
+          done
 
       - name: Enforce 1080x1920 output and collect clips
         run: |
@@ -271,7 +200,7 @@ jobs:
           name: cloud-clipper-shorts
           path: |
             clips/*.mp4
-            output/highlights.json
+            output/clip-plan.tsv
             output/source-info.txt
           if-no-files-found: error
           retention-days: 3
