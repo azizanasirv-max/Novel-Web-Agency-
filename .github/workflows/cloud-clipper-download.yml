@@ -189,7 +189,7 @@ jobs:
           GROQ_MODEL: openai/gpt-oss-120b
           LOCAL_WHISPER_MODEL: base
           LOCAL_WHISPER_DEVICE: cpu
-          LOCAL_OUTPUT_DIR: ../output/whisper-cache
+          LOCAL_OUTPUT_DIR: output/whisper-cache
           NUM_CLIPS: ${{ inputs.num_clips }}
         run: |
           set -euo pipefail
