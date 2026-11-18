@@ -19,10 +19,10 @@ on:
         type: number
         default: 5
       llm_base_url:
-        description: "Groq OpenAI-compatible API base URL"
+        description: "xAI (Grok) OpenAI-compatible API base URL"
         required: true
         type: string
-        default: "https://api.groq.com/openai/v1"
+        default: "https://api.x.ai/v1"
       llm_model:
         description: "Model ID (blank = auto-select an available model)"
         required: false
