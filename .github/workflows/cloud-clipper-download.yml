@@ -33,6 +33,9 @@ jobs:
     timeout-minutes: 180
 
     steps:
+      - name: Checkout Cloud Clipper repository
+        uses: actions/checkout@v4
+
       - name: Validate input
         env:
           VIDEO_URL: ${{ inputs.video_url }}
