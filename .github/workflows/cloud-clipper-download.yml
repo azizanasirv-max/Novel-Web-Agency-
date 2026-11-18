@@ -36,6 +36,12 @@ jobs:
       - name: Checkout Cloud Clipper repository
         uses: actions/checkout@v4
 
+      - name: Set up compatible Python runtime
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
       - name: Validate input
         env:
           VIDEO_URL: ${{ inputs.video_url }}
@@ -76,7 +82,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r ai-shorts/requirements.txt
           python -m pip install -r ai-shorts/requirements-local.txt
-          python -m pip install google-genai openai opencv-python-headless
+          python -m pip install google-genai openai
+          # faster-whisper currently calls av.open(..., metadata_errors="ignore").
+          # PyAV 19 removed that parameter; pin the compatible PyAV 18 line.
+          python -m pip install --force-reinstall "av>=14.4,<19"
+          python - <<'PY'
+          import av, sys
+          major = int(av.__version__.split(".", 1)[0])
+          print(f"Python {sys.version.split()[0]} | PyAV {av.__version__}")
+          if major >= 19:
+              raise SystemExit("Incompatible PyAV: faster-whisper requires PyAV <19 until its decoder call is updated.")
+          if "metadata_errors" not in (av.open.__doc__ or ""):
+              raise SystemExit("Installed PyAV does not expose metadata_errors; Whisper decode would fail.")
+          PY
 
       - name: Prepare optional YouTube authentication
         env:
