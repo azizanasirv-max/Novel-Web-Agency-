@@ -1,10 +1,10 @@
-name: Cloud Clipper - Download Source Video
+name: Cloud Clipper - Download, AI Clip, Export
 
 on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Public YouTube video URL"
+        description: "Video URL to send to MeTube"
         required: true
         type: string
       confirm_rights:
@@ -12,77 +12,202 @@ on:
         required: true
         type: boolean
         default: false
+      num_clips:
+        description: "Number of AI-selected shorts to render (1-10)"
+        required: true
+        type: number
+        default: 5
+      llm_provider:
+        description: "Provider used for AI highlight selection"
+        required: true
+        type: choice
+        options:
+          - openai
+          - gemini
+        default: openai
 
 permissions:
   contents: read
 
 concurrency:
-  group: cloud-clipper-download
+  group: cloud-clipper
   cancel-in-progress: false
 
 jobs:
-  download:
-    name: Download authorized source video
+  process-video:
+    name: Download with MeTube, generate shorts, package artifact
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 180
+
     steps:
-      - name: Validate authorization and URL
+      - name: Validate input and required API key
         env:
           VIDEO_URL: ${{ inputs.video_url }}
           CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+          NUM_CLIPS: ${{ inputs.num_clips }}
+          LLM_PROVIDER: ${{ inputs.llm_provider }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python - <<'PY'
           import os
           from urllib.parse import urlparse
 
           if os.environ.get("CONFIRM_RIGHTS", "").lower() != "true":
-              raise SystemExit("You must confirm that you own this video or have permission to download and process it.")
+              raise SystemExit("Confirm that you own this video or have permission to process it.")
 
           url = os.environ.get("VIDEO_URL", "").strip()
           parsed = urlparse(url)
-          host = (parsed.hostname or "").lower()
-          allowed = host == "youtu.be" or host == "youtube.com" or host.endswith(".youtube.com")
-          if parsed.scheme != "https" or not allowed:
-              raise SystemExit("Enter an HTTPS URL from youtube.com or youtu.be.")
-          print("Input URL and authorization confirmation accepted.")
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise SystemExit("Enter a valid HTTPS video URL.")
+
+          try:
+              count = int(float(os.environ.get("NUM_CLIPS", "5")))
+          except ValueError:
+              raise SystemExit("Number of clips must be an integer from 1 to 10.")
+          if not 1 <= count <= 10:
+              raise SystemExit("Number of clips must be from 1 to 10.")
+
+          provider = os.environ.get("LLM_PROVIDER", "openai").lower()
+          key_name = "OPENAI_API_KEY" if provider == "openai" else "GEMINI_API_KEY"
+          if not os.environ.get(key_name):
+              raise SystemExit(f"Add the {key_name} repository secret before running this workflow.")
+
+          print(f"Input accepted. Provider: {provider}; requested clips: {count}.")
           PY
 
-      - name: Install downloader and FFmpeg
+      - name: Prepare workspace and install FFmpeg
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          python -m pip install --upgrade pip
-          python -m pip install --upgrade yt-dlp
+          mkdir -p downloads ai-shorts output clips
 
-      - name: Download video
+      - name: Start MeTube downloader
+        run: |
+          docker pull ghcr.io/alexta69/metube:latest
+          docker run -d \
+            --name cloud-clipper-metube \
+            -p 8081:8081 \
+            -v "$GITHUB_WORKSPACE/downloads:/downloads" \
+            ghcr.io/alexta69/metube:latest
+
+          for attempt in $(seq 1 60); do
+            if curl --silent --fail http://127.0.0.1:8081/ >/dev/null; then
+              echo "MeTube is ready."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          docker logs cloud-clipper-metube || true
+          echo "MeTube did not become ready."
+          exit 1
+
+      - name: Submit video URL to MeTube
         env:
           VIDEO_URL: ${{ inputs.video_url }}
         run: |
-          mkdir -p downloaded
-          yt-dlp \
-            --no-playlist \
-            --max-downloads 1 \
-            --match-filter "duration <= 7200" \
-            --format "bv*+ba/b" \
-            --merge-output-format mp4 \
-            --remux-video mp4 \
-            --max-filesize 4G \
-            --output "downloaded/%(title).120B-%(id)s.%(ext)s" \
-            "$VIDEO_URL"
+          curl --fail-with-body --silent --show-error \
+            -H "Content-Type: application/json" \
+            -d "$(python -c 'import json,os; print(json.dumps({"url":os.environ["VIDEO_URL"],"quality":"best"}))')" \
+            http://127.0.0.1:8081/add
+          echo "Video submitted to MeTube."
 
-          if ! find downloaded -maxdepth 1 -type f \( -iname '*.mp4' -o -iname '*.mkv' -o -iname '*.webm' \) -print -quit | grep -q .; then
-            echo "No downloaded video file was produced."
+      - name: Wait for MeTube download to finish
+        run: |
+          deadline=$((SECONDS + 2700))
+          downloaded=""
+
+          while [ "$SECONDS" -lt "$deadline" ]; do
+            candidate="$(find downloads -maxdepth 1 -type f \( -iname '*.mp4' -o -iname '*.mkv' -o -iname '*.webm' -o -iname '*.mov' \) -size +0c -print -quit)"
+            if [ -n "$candidate" ]; then
+              sleep 8
+              size1="$(stat -c '%s' "$candidate" 2>/dev/null || echo 0)"
+              sleep 8
+              size2="$(stat -c '%s' "$candidate" 2>/dev/null || echo 0)"
+              if [ "$size1" -gt 0 ] && [ "$size1" = "$size2" ]; then
+                downloaded="$candidate"
+                break
+              fi
+            fi
+            sleep 5
+          done
+
+          if [ -z "$downloaded" ]; then
+            docker logs cloud-clipper-metube || true
+            echo "No completed video appeared in MeTube's download directory within 45 minutes."
             exit 1
           fi
 
-      - name: Show downloaded file details
-        run: |
-          find downloaded -maxdepth 1 -type f -printf '%f | %s bytes\n'
+          echo "Downloaded source: $downloaded"
+          echo "SOURCE_VIDEO=$downloaded" >> "$GITHUB_ENV"
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$downloaded"
 
-      - name: Upload source video as workflow artifact
+      - name: Clone AI YouTube Shorts Generator
+        run: |
+          git clone --depth 1 https://github.com/Anil-matcha/AI-Youtube-Shorts-Generator.git ai-shorts
+          test -f ai-shorts/main.py
+          test -f ai-shorts/requirements-local.txt
+
+      - name: Install AI clipping dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r ai-shorts/requirements-local.txt
+
+      - name: Generate AI-selected vertical shorts
+        env:
+          LLM_PROVIDER: ${{ inputs.llm_provider }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          LOCAL_WHISPER_MODEL: base
+          LOCAL_WHISPER_DEVICE: cpu
+          LOCAL_OUTPUT_DIR: output
+          NUM_CLIPS: ${{ inputs.num_clips }}
+        run: |
+          cd ai-shorts
+          python main.py "$SOURCE_VIDEO" \
+            --mode local \
+            --num-clips "$NUM_CLIPS" \
+            --aspect-ratio 9:16 \
+            --format 1080 \
+            --output-json ../output/highlights.json
+
+      - name: Enforce 1080x1920 output and collect clips
+        run: |
+          mkdir -p clips
+          mapfile -t candidates < <(find output -type f -name 'short_*.mp4' -size +0c | sort)
+          if [ "${#candidates[@]}" -eq 0 ]; then
+            echo "The AI clipping pipeline did not produce any short_*.mp4 files."
+            find output -maxdepth 3 -type f -printf '%p (%s bytes)\n' || true
+            exit 1
+          fi
+
+          index=1
+          for source in "${candidates[@]}"; do
+            target="$(printf 'clips/short_%02d.mp4' "$index")"
+            ffmpeg -hide_banner -loglevel error -y -i "$source" \
+              -vf "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920" \
+              -c:v libx264 -preset veryfast -crf 20 \
+              -c:a aac -b:a 192k -movflags +faststart "$target"
+            index=$((index + 1))
+          done
+
+          echo "Rendered clips:"
+          for clip in clips/*.mp4; do
+            ffprobe -v error -select_streams v:0 -show_entries stream=width,height \
+              -of csv=s=x:p=0 "$clip" | awk -v f="$clip" '{print f " — " $0}'
+          done
+
+      - name: Stop MeTube
+        if: always()
+        run: docker rm -f cloud-clipper-metube >/dev/null 2>&1 || true
+
+      - name: Upload all shorts as one downloadable ZIP artifact
         uses: actions/upload-artifact@v4
         with:
-          name: cloud-clipper-source-video
-          path: downloaded/*
+          name: cloud-clipper-shorts
+          path: |
+            clips/*.mp4
+            output/highlights.json
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 3
