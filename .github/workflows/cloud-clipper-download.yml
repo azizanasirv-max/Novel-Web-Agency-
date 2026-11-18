@@ -139,20 +139,32 @@ jobs:
             exit 1
           fi
 
+          test -s "$downloaded"
           echo "Downloaded source: $downloaded"
           echo "SOURCE_VIDEO=$downloaded" >> "$GITHUB_ENV"
-          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$downloaded"
+          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$downloaded")"
+          size="$(stat -c '%s' "$downloaded")"
+          if [ -z "$duration" ] || [ "$size" -le 0 ]; then
+            echo "Downloaded file failed media validation."
+            exit 1
+          fi
+          printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$downloaded" "$duration" "$size" > output/source-info.txt
+          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$downloaded"
 
-      - name: Clone AI YouTube Shorts Generator
+      - name: Clone pinned AI YouTube Shorts Generator
         run: |
-          git clone --depth 1 https://github.com/Anil-matcha/AI-Youtube-Shorts-Generator.git ai-shorts
-          test -f ai-shorts/main.py
-          test -f ai-shorts/requirements-local.txt
+          git init ai-shorts
+          git -C ai-shorts remote add origin https://github.com/Anil-matcha/AI-Youtube-Shorts-Generator.git
+          git -C ai-shorts fetch --depth 1 origin 1142a747b0056da5551970e88ca9f1ec85deafc5
+          git -C ai-shorts checkout --detach FETCH_HEAD
+          test -s ai-shorts/main.py
+          test -s ai-shorts/requirements-local.txt
+          echo "AI Shorts Generator commit: $(git -C ai-shorts rev-parse HEAD)"
 
       - name: Install AI clipping dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -r ai-shorts/requirements.txt
+          # requirements-local.txt already includes requirements.txt.
           python -m pip install -r ai-shorts/requirements-local.txt
 
       - name: Generate AI-selected vertical shorts
@@ -209,5 +221,6 @@ jobs:
           path: |
             clips/*.mp4
             output/highlights.json
+            output/source-info.txt
           if-no-files-found: error
           retention-days: 3
