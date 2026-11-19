@@ -1,41 +1,36 @@
 # Custom WebRTC calling and private Boson copilot
 
-This implementation replaces the retired LiveKit/Daily guidance-room approach with a first-party one-to-one browser call flow.
-
 ## Architecture
+- Native browser WebRTC for one-to-one audio. No LiveKit and no Durable Objects.
+- D1 stores call sessions and WebRTC signaling messages. Authenticated participants poll D1 for offer/answer/ICE messages. Signaling is scoped to the client tenant and the operator assigned to that call.
+- ExpressTURN is the TURN provider. The Worker reads `TURN_SERVER`, `TURN_USERNAME`, and `TURN_PASSWORD` secrets and returns them only to authenticated participants in that call. No Cloudflare TURN API is called and no Cloudflare TURN token/key is required.
+- Boson uses the existing `BOSON_API_KEY` Worker secret. The backend mints a short-lived client secret only for the agency operator. The operator's browser forwards the remote customer audio track to Boson; output is text-only and displayed only in the operator interface.
+- Clients initiate calls from their authenticated client portal. The existing reusable client login link remains the only access link; there are no separate call invitations.
 
-- Browser media: native WebRTC peer connection, Opus negotiated by the browser, echo cancellation/noise suppression/automatic gain control enabled for microphone capture.
-- Signaling: Cloudflare Durable Object `CallSignalingRoom`, one room per call. Only authenticated call participants receive five-minute signed signaling tickets. The Durable Object validates tickets and allows one client and one operator socket.
-- NAT traversal: Cloudflare Realtime TURN managed service. TURN credentials are minted server-side for each authenticated call participant with a one-hour TTL. STUN is available as a direct ICE candidate fallback.
-- Persistence: D1 `call_sessions` records client ownership, inviter, lifecycle and hashed invitation token. Call invitations expire after 24 hours.
-- Copilot: the agency operator alone can mint a short-lived Boson client secret. The operator browser receives only that ephemeral credential. Once the remote customer track is negotiated, it is captured separately, downsampled to 24 kHz PCM16 and streamed to Boson using the documented `realtime` / `bai-client-secret.<ephemeral>` WebSocket subprotocol. Session output is text-only; suggestions render only in the operator UI. The customer peer is never given the Boson token or socket.
+## Worker secrets
+Already configured: `BOSON_API_KEY` (reuse the existing secret).
+Add when ready:
+- `TURN_SERVER`: one or more comma-separated TURN URLs, e.g. `turn:turn.example.com:3478?transport=udp,turns:turn.example.com:5349?transport=tcp`.
+- `TURN_USERNAME`: ExpressTURN username.
+- `TURN_PASSWORD`: ExpressTURN password.
 
-## Required Worker secrets
+The TURN credentials are necessarily delivered to the authenticated browser to establish ICE relay connectivity. Use provider-generated temporary credentials if ExpressTURN supports them; otherwise use a dedicated credential with restricted quota/rotation.
 
-Configure these with `wrangler secret put` (do not commit values):
-
-- `CALL_SIGNING_SECRET`: random high-entropy secret, at least 32 bytes, used to sign short-lived signaling tickets.
-- `CF_TURN_KEY_ID`: Cloudflare Realtime TURN key ID.
-- `CF_TURN_API_TOKEN`: API token allowed to create TURN credentials for that TURN key.
-- `BOSON_API_KEY`: Boson API key. Never expose this long-lived key to browsers.
-
-Cloudflare TURN setup: create a TURN key in the Cloudflare dashboard/API, then configure the key ID and token above. The backend calls `https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}/credentials/generate-ice-servers` with a 3600-second TTL. The browser receives only the short-lived ICE server credentials.
+## Call flow
+1. Client signs in using the existing reusable client portal link.
+2. A persistent Live call card is embedded in the client dashboard. Client selects Call agency.
+3. D1 creates a two-hour pending call record. The agency Live calls panel lists pending calls.
+4. Operator joins. The client and operator exchange SDP and ICE candidates through authenticated D1 polling endpoints.
+5. Native WebRTC carries encrypted audio. The operator receives a separate private Boson copilot stream from the remote customer track.
+6. Either participant can end the call; the session and its signaling messages expire with the call.
 
 ## Deployment
+- Apply migration `0136_custom_webrtc_calls.sql` and deploy the Worker.
+- No Durable Object binding or migration is required.
+- No Cloudflare TURN credentials are required.
+- Add ExpressTURN secrets whenever they are available. Until then, calls can attempt direct connectivity using the public STUN server but relay fallback is unavailable.
+- Keep `BOSON_API_KEY` as the existing Worker secret; do not add it to source control or the frontend.
 
-1. Merge this PR after CI.
-2. GitHub Actions applies migration `0136_custom_webrtc_calls.sql` and deploys the Durable Object binding/migration in `wrangler.json`.
-3. Add the three secrets above before enabling live calls. Without TURN credentials, direct STUN may work, but relay fallback is unavailable. Without Boson, calls can still work but the private copilot is unavailable.
-4. Test with two separate browsers/devices and different networks: admin creates an invitation for a selected active client; client opens it while authenticated; both grant microphone permission; verify two-way audio, end-call cleanup, TURN relay candidate selection and private operator-only Boson text suggestions.
-
-## Current implementation limits / next hardening
-
-- This is an audio-only one-to-one call path; no video, recording, group rooms, PSTN dial-out or call queue.
-- The call invitation is a bearer URL and is intentionally short-lived (24 hours); it must be sent only to the selected client.
-- Current browser PCM conversion uses small block averaging for 24 kHz conversion. For production audio fidelity, replace ScriptProcessor with an AudioWorklet and a tested stateful anti-alias resampler; add a level meter and call stats (RTT, jitter, packet loss, selected ICE candidate pair).
-- Add rate limits for call creation, TURN credential issuance and Boson secret issuance; add scheduled cleanup of expired call rows.
-- Test mobile Safari/Chrome backgrounding and reconnect/ICE restart before declaring production-ready.
-
-## Privacy
-
-The operator's Boson panel is only rendered for admin accounts. Boson credentials are minted only by an admin-protected endpoint. Customer audio is sent to Boson for copilot processing; inform customers and obtain any required consent before using this feature. Do not enable call recording by default.
+## Validation and known limitations
+CI validates types, unit/security tests, deployment configuration and production build. Real two-device audio, provider TURN relay selection and live Boson suggestions still require live browser/device testing and the configured provider secrets.
+The current browser audio capture enables echo cancellation, noise suppression and automatic gain control. A production audio-quality pass should add an AudioWorklet resampler, call stats (RTT, jitter, packet loss, selected candidate pair), ICE restart and Android background/reconnect tests.
