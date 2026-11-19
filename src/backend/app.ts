@@ -1457,6 +1457,28 @@ app.post('/api/portal/client-requests', requireAuth, async (c) => {
   return c.json({ success: true, request }, 201);
 });
 
+// Shared client/agency conversation thread for a specific client request.
+app.get('/api/portal/client-requests/:id/messages', requireAuth, async c => {
+  const user=c.get('user'),db=getDb(c.env?.DB),request=await db.queryFirst<any>('SELECT id,client_id FROM client_requests WHERE id=?',[c.req.param('id')]);
+  if(!request)return c.json({error:'Not Found',message:'Request not found.'},404);
+  if(user.role==='client'&&request.client_id!==user.client_id)return c.json({error:'Forbidden'},403);
+  if(user.role!=='client'&&user.role!=='admin')return c.json({error:'Forbidden'},403);
+  return c.json({messages:await db.query<any>('SELECT id,request_id,author_user_id,author_role,message,created_at FROM client_request_messages WHERE request_id=? AND client_id=? ORDER BY created_at ASC',[request.id,request.client_id])});
+});
+app.post('/api/portal/client-requests/:id/messages', requireAuth, async c => {
+  const user=c.get('user'),db=getDb(c.env?.DB),request=await db.queryFirst<any>('SELECT id,client_id,title FROM client_requests WHERE id=?',[c.req.param('id')]);
+  if(!request)return c.json({error:'Not Found',message:'Request not found.'},404);
+  if(user.role==='client'&&request.client_id!==user.client_id)return c.json({error:'Forbidden'},403);
+  if(user.role!=='client'&&user.role!=='admin')return c.json({error:'Forbidden'},403);
+  const body=await c.req.json().catch(()=>({})),message=typeof body.message==='string'?body.message.trim():'';
+  if(message.length<2||message.length>4000)return c.json({error:'Validation Error',message:'Enter a message between 2 and 4,000 characters.'},400);
+  const id='crm-'+crypto.randomUUID(),now=new Date().toISOString(),role=user.role;
+  await db.execute('INSERT INTO client_request_messages(id,request_id,client_id,author_user_id,author_role,message,created_at) VALUES(?,?,?,?,?,?,?)',[id,request.id,request.client_id,user.id,role,message,now]);
+  await db.execute("UPDATE client_requests SET status=CASE WHEN ?='admin' AND status='submitted' THEN 'in_progress' ELSE status END,updated_at=? WHERE id=?",[role,now,request.id]);
+  await logAuditEvent(db,user.id,request.client_id,role==='admin'?'AGENCY_REPLIED_TO_CLIENT_REQUEST':'CLIENT_QUESTION_ADDED','CLIENT_REQUEST',request.id,{message_id:id},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,message:{id,request_id:request.id,author_user_id:user.id,author_role:role,message,created_at:now}},201);
+});
+
 /**
  * Website Handovers & Code Exports API
  */
