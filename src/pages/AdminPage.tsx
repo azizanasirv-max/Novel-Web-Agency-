@@ -22,6 +22,7 @@ import {
 import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { ProductionWorkspacePage } from './ProductionWorkspacePage';
 import { IntegrationsStoragePage } from './IntegrationsStoragePage';
+import { CallPage } from './CallPage';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -30,7 +31,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings' | 'calls'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -544,6 +545,7 @@ Novel Web Agency`;
         { id: 'orders', label: 'Client orders', icon: FileText, count: orders.length },
         { id: 'services', label: 'Services', icon: Briefcase, count: services.length },
         { id: 'websites', label: 'Websites', icon: Globe, count: websites.length },
+        { id: 'calls', label: 'Live calls', icon: Globe },
         { id: 'production-engine', label: 'Production Engine', icon: Globe, count: websites.length },
         { id: 'integrations-storage', label: 'Integrations & Storage', icon: Database },
         { id: 'projects', label: 'Projects', icon: Briefcase, count: projects.length },
@@ -786,6 +788,7 @@ Novel Web Agency`;
       )}
 
       {activeTab === 'integrations-storage' && <IntegrationsStoragePage />}
+      {activeTab === 'calls' && <CallPage user={user} />}
 
       {activeTab === 'websites' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
