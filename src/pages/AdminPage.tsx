@@ -558,8 +558,6 @@ Novel Web Agency`;
         </div>
       )}
 
-}
-
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-8">
