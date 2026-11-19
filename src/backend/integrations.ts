@@ -180,7 +180,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
     if(user.role!=='admin'&&user.role!=='client')return c.json({error:'Forbidden'},403);
     const websiteId=String(body.website_id||''),label=String(body.label||'').trim().slice(0,80);
-    const scopes=Array.isArray(body.scopes)?Array.from(new Set(body.scopes.filter((s:unknown):s is string=>typeof s==='string'))):[];
+    const scopes: string[]=Array.isArray(body.scopes)?Array.from(new Set<string>((body.scopes as unknown[]).filter((s):s is string=>typeof s==='string'))):[];
     const validScopes=new Set(['sms.send_sms','maps.geocode','maps.route','reviews.lookup_reviews','reviews.list_reviews','reviews.reply_to_review','analytics.track_event','chat.create_contact','chat.create_conversation','chat.send_message','chat.list_conversations']);
     if(!websiteId||label.length<2||!scopes.length||scopes.some((s:string)=>!validScopes.has(s)))return c.json({error:'Validation Error',message:'Provide a website, a descriptive label and supported feature.action scopes.'},400);
     const site=await db.queryFirst('SELECT id,client_id,status FROM websites WHERE id=?',[websiteId]);
