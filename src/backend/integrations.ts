@@ -479,7 +479,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if(mode==='external'&&(EXTERNAL_FEATURES as readonly string[]).includes(feature)){
       const catalogueItem=INTEGRATION_CATALOG.find(item=>item.id===provider&&item.feature===feature);
       if(!catalogueItem)return c.json({error:'Unsupported Provider',message:'Choose a provider listed for this feature.'},400);
-      if(user.role!=='admin'&&catalogueItem.agencySetupOnly)return c.json({error:'Agency Setup Required',message:'This provider requires agency-level deployment or OAuth authorization. Contact the agency to configure it.'},403);
+      if(user.role!=='admin'&&catalogueItem.agencySetupOnly&&owner!=='agency')return c.json({error:'Agency Setup Required',message:'This provider requires agency-managed credentials. Select agency-managed ownership and the agency will connect it.'},403);
       if(user.role!=='admin'){
         const enabled=await db.queryFirst('SELECT enabled FROM integration_provider_catalogue WHERE provider=?',[provider]);
         if(enabled&&Number(enabled.enabled)!==1)return c.json({error:'Provider Unavailable',message:'The agency has disabled this provider. Choose another available provider.'},409);
