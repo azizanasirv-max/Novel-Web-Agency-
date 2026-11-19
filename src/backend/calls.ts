@@ -105,7 +105,7 @@ export function registerCallRoutes(app: Hono<Env>) {
     if(!call)return c.json({error:'Not Found'},404);
     const apiKey=c.env?.BOSON_API_KEY;
     if(!apiKey)return c.json({error:'Boson not configured',message:'Add BOSON_API_KEY as a Worker secret to enable the private copilot.'},503);
-    const upstream=await fetch('https://api.boson.ai/v1/realtime/client_secrets',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({expires_after:{seconds:300}})});
+    const upstream=await fetch('https://api.boson.ai/v1/realtime/client_secrets',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({expires_after:{seconds:600},session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:'You are a private live-call copilot for the agency operator. Listen to the customer conversation and provide concise suggested replies, clarifying questions, objections, and next steps. Never address the customer, never claim to have sent a message, and do not generate audio.'}})});
     const payload:any=await upstream.json().catch(()=>({}));
     const value=payload.value||payload.client_secret?.value;
     if(!upstream.ok||!value)return c.json({error:'Boson unavailable',message:'Boson could not issue an ephemeral copilot credential.'},502);
@@ -116,16 +116,19 @@ export function registerCallRoutes(app: Hono<Env>) {
 
 export class CallSignalingRoom {
   state: DurableObjectState;
-  constructor(state: DurableObjectState) { this.state=state; }
+  env: { CALL_SIGNING_SECRET?: string };
+  constructor(state: DurableObjectState, env: { CALL_SIGNING_SECRET?: string }) { this.state=state; this.env=env; }
   async fetch(request: Request): Promise<Response> {
     const url=new URL(request.url);
     if(url.pathname!=='/connect'||request.headers.get('Upgrade')!=='websocket')return new Response('Expected WebSocket',{status:426});
     const ticket=url.searchParams.get('ticket')||'';
-    const secret=(this.state as any).env?.CALL_SIGNING_SECRET;
+    const secret=this.env.CALL_SIGNING_SECRET;
     if(!secret)return new Response('Not configured',{status:503});
     const payload=await verify(ticket,secret);
     if(!payload||!payload.room)return new Response('Unauthorized',{status:401});
     const pair=new WebSocketPair(),client=pair[0],server=pair[1];
+    const peers=this.state.getWebSockets();
+    if(peers.some(peer=>(peer.deserializeAttachment() as any)?.role===payload.role)) return new Response('This participant is already connected',{status:409});
     this.state.acceptWebSocket(server);
     server.serializeAttachment({role:payload.role,room:payload.room,client_id:payload.client_id});
     server.send(JSON.stringify({type:'ready',role:payload.role}));
