@@ -1,7 +1,6 @@
 import { app } from './backend/app';
 import { getDb } from './backend/db';
 import { cleanupExpiredRateLimits } from './backend/rateLimiter';
-export { CallSignalingRoom } from './backend/calls';
 
 const escapeHtml = (value: unknown): string => String(value ?? '').replace(/[&<>"']/g, (ch) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
