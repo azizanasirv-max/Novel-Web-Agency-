@@ -267,8 +267,16 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if (!PROVIDERS.has(provider) || !label || !secret || secret.length > 24000) return c.json({error:'Validation Error',message:'Provide a supported provider, label, and credential fields under 24 KB.'},400);
     if(providerDefinition){
       if(user.role!=='admin'&&providerDefinition.agencySetupOnly)return c.json({error:'Agency Setup Required',message:'This provider must be configured by the agency.'},403);
+      if(!credentialPayload)return c.json({error:'Provider Credential Schema Required',message:'Submit provider-specific fields in api_credentials.'},400);
       const missing=providerDefinition.credentialFields.filter(field=>field.required!==false&&!String(credentialPayload[field.id]??'').trim());
       if(missing.length)return c.json({error:'Missing Credential Fields',message:'Complete: '+missing.map(field=>field.label).join(', ')},400);
+      if(provider==='google_business_profile'){
+        const access=String(credentialPayload.oauth_access_token||'').trim();
+        const refresh=String(credentialPayload.oauth_refresh_token||'').trim();
+        const oauthClient=String(credentialPayload.oauth_client_id||'').trim();
+        const oauthSecret=String(credentialPayload.oauth_client_secret||'').trim();
+        if(!access&&!(refresh&&oauthClient&&oauthSecret))return c.json({error:'Missing OAuth Credentials',message:'Provide an OAuth access token, or all three refresh-token fields: OAuth Refresh Token, OAuth Client ID and OAuth Client Secret.'},400);
+      }
       const allowed=new Set(providerDefinition.credentialFields.map(field=>field.id));
       if(Object.keys(credentialPayload).some(key=>!allowed.has(key)))return c.json({error:'Unexpected Credential Field',message:'Only the listed provider-specific fields are accepted.'},400);
     }
