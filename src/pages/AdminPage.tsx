@@ -22,8 +22,6 @@ import {
 import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { ProductionWorkspacePage } from './ProductionWorkspacePage';
 import { IntegrationsStoragePage } from './IntegrationsStoragePage';
-import { LiveKitGuidanceCall } from '../components/LiveKitGuidanceCall';
-import { Bot, Activity } from 'lucide-react';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -32,15 +30,10 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'boson-copilot' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
-  const [guidanceClient, setGuidanceClient] = useState<any | null>(null);
-  const [copilotClientId, setCopilotClientId] = useState('');
-  const [liveKitHealth, setLiveKitHealth] = useState<any>(null);
-  const [liveKitHealthLoading, setLiveKitHealthLoading] = useState(false);
-  const [liveKitHealthError, setLiveKitHealthError] = useState('');
   const [websites, setWebsites] = useState<any[]>([]);
   const [websiteBuilds, setWebsiteBuilds] = useState<Record<string, any[]>>({});
   const [prospects, setProspects] = useState<Prospect[]>([]);
@@ -187,26 +180,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
     }
   }, [user]);
 
-
-  const checkLiveKitConnection = async () => {
-    setLiveKitHealthLoading(true);
-    setLiveKitHealthError('');
-    try {
-      const response = await fetch('/api/admin/livekit/health', { cache: 'no-store' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.success) throw new Error(data.message || ('LiveKit check failed: ' + (data.status || response.status)));
-      setLiveKitHealth(data);
-    } catch (error: any) {
-      setLiveKitHealth(null);
-      setLiveKitHealthError(error.message || 'Could not verify the Cloudflare to LiveKit connection.');
-    } finally {
-      setLiveKitHealthLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab === 'boson-copilot') void checkLiveKitConnection();
-  }, [activeTab]);
 
   const fetchClientServices = async (clientId: string) => {
     setServiceClientId(clientId); setClientServices([]);
@@ -559,7 +532,6 @@ Novel Web Agency`;
       onSelect={(id) => setActiveTab(id as typeof activeTab)} onRefresh={fetchAllData} loading={loading}
       items={[
         { id: 'overview', label: 'Overview', icon: Shield },
-        { id: 'boson-copilot', label: 'Boson Copilot', icon: Bot },
         { id: 'prospects', label: 'Prospects', icon: Users, count: prospects.length },
         { id: 'clients', label: 'Clients', icon: Users, count: clients.length },
         { id: 'orders', label: 'Client orders', icon: FileText, count: orders.length },
@@ -586,38 +558,7 @@ Novel Web Agency`;
         </div>
       )}
 
-      {activeTab === 'boson-copilot' && (
-        <div className="space-y-5">
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white"><Bot className="h-5 w-5 text-indigo-600"/> Boson private copilot</div>
-                <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-500">Client microphone audio is processed by Boson. Written suggestions are delivered only to this administrator panel. The agent does not speak to the client and does not receive the administrator microphone.</p>
-              </div>
-              <button type="button" onClick={() => void checkLiveKitConnection()} disabled={liveKitHealthLoading} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"><Activity className="h-4 w-4"/>{liveKitHealthLoading ? 'Checking…' : 'Check LiveKit connection'}</button>
-            </div>
-            <div className="mt-4 rounded-lg border p-3 text-xs dark:border-slate-700">
-              {liveKitHealthLoading && <p className="text-slate-500">Checking Cloudflare Worker credentials and LiveKit API reachability…</p>}
-              {!liveKitHealthLoading && liveKitHealth?.success && <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold text-emerald-700 dark:text-emerald-400">Connected · Cloudflare authenticated with LiveKit</span><span className="text-slate-500">Rooms visible: {liveKitHealth.visibleRoomCount ?? '—'} · {liveKitHealth.checkedAt ? new Date(liveKitHealth.checkedAt).toLocaleTimeString() : ''}</span></div>}
-              {!liveKitHealthLoading && liveKitHealthError && <p role="alert" className="text-red-600 dark:text-red-400">{liveKitHealthError}</p>}
-              {!liveKitHealthLoading && !liveKitHealthError && !liveKitHealth && <p className="text-slate-500">Connection has not been checked yet.</p>}
-            </div>
-            <div className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-              <label className="block space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">Client consultation
-                <select value={copilotClientId} onChange={e => setCopilotClientId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal dark:border-slate-700 dark:bg-slate-950">
-                  <option value="">Select an active client</option>
-                  {clients.filter(client => client.status === 'active').map(client => <option key={client.id} value={client.id}>{client.company || client.name} · {client.name}</option>)}
-                </select>
-              </label>
-              <button type="button" disabled={!copilotClientId} onClick={() => setGuidanceClient(clients.find(client => client.id === copilotClientId) || null)} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Open consultation panel</button>
-            </div>
-            {guidanceClient?.id === copilotClientId && <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800"><div className="mb-2 flex items-center justify-between gap-2"><div><p className="text-sm font-semibold text-slate-900 dark:text-white">{guidanceClient.company || guidanceClient.name}</p><p className="text-[11px] text-slate-500">Join the same room as the client. The client must join first and consent to Boson processing.</p></div><button type="button" onClick={() => setGuidanceClient(null)} className="text-xs text-slate-500 underline">Close panel</button></div><LiveKitGuidanceCall endpoint={"/api/admin/clients/"+encodeURIComponent(guidanceClient.id)+"/guidance-room"} title={"Consultation · "+(guidanceClient.company || guidanceClient.name)} description="Join the client's existing audio room. Keep this page open to receive private Boson suggestions." copilotMode="admin"/></div>}
-          </section>
-          <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
-            <strong className="text-slate-800 dark:text-white">How to start a test:</strong> Select a client and open the consultation panel here. Have that client join their portal call and explicitly enable Boson consent. Then join from this panel. Text suggestions should appear below the call controls. This connection check verifies Cloudflare-to-LiveKit API access; it does not itself test Boson inference or audio routing.
-          </section>
-        </div>
-      )}
+}
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
@@ -747,7 +688,6 @@ Novel Web Agency`;
             <button disabled={creatingClient} type="submit" className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50">{creatingClient ? 'Creating…' : 'Create Client Account'}</button>
           </form>
           {clientActionMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">{clientActionMessage}</div>}
-          {guidanceClient && <div className="mt-3"><div className="mb-2 flex items-center justify-between gap-2"><p className="text-xs font-semibold text-slate-700 dark:text-slate-200">Live guidance · {guidanceClient.company || guidanceClient.name}</p><button type="button" onClick={()=>setGuidanceClient(null)} className="text-xs text-slate-500 underline">Close</button></div><LiveKitGuidanceCall endpoint={"/api/admin/clients/"+encodeURIComponent(guidanceClient.id)+"/guidance-room"} title={"Join "+(guidanceClient.company || guidanceClient.name)} description="Join this client private guidance room from the admin workspace." copilotMode="admin"/></div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
