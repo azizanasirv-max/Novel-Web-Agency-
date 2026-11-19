@@ -1840,6 +1840,8 @@ app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const domain = await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?', [c.req.param('id')]);
   if (!domain) return c.json({ error: 'Not Found', message: 'Domain request not found.' }, 404);
+  const websiteApproval=await db.queryFirst<any>('SELECT approval_status FROM websites WHERE id=? AND client_id=?',[domain.website_id,domain.client_id]);
+  if(websiteApproval?.approval_status!=='approved')return c.json({error:'Preview Approval Required',message:'The client must approve the exact website preview before domain provisioning.'},409);
 
   const token = c.env?.CF_API_TOKEN;
   const zoneId = c.env?.CF_SAAS_ZONE_ID;
@@ -1944,11 +1946,12 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   if (!latestBuild || latestBuild.status !== 'approved' || !latestBuild.client_approved_at || !latestBuild.internal_approved_at) {
     return c.json({ error: 'Build Approval Required', message: 'The latest immutable build must pass internal and client approval before publishing.' }, 409);
   }
+  const activeDomain=await db.queryFirst<any>("SELECT id,domain_name FROM domains WHERE website_id=? AND status='active' ORDER BY is_primary DESC,updated_at DESC LIMIT 1",[website.id]);
+  if(!activeDomain)return c.json({error:'Active Domain Required',message:'Connect and verify the client\'s real domain in Domains & Credentials before production publication.'},409);
   const now = new Date().toISOString();
   await db.execute("UPDATE website_builds SET status = 'published', published_at = ?, updated_at = ? WHERE id = ? AND status = 'approved'", [now, now, latestBuild.id]);
   await db.execute("UPDATE websites SET config_json = ?, status = 'active', updated_at = ? WHERE id = ?", [latestBuild.snapshot_json, now, website.id]);
-  const activeDomain=await db.queryFirst<any>("SELECT domain_name FROM domains WHERE website_id=? AND status='active' ORDER BY is_primary DESC,updated_at DESC LIMIT 1",[website.id]);
-  const publicUrl=activeDomain?.domain_name?'https://'+String(activeDomain.domain_name).toLowerCase():(new URL('/site/'+website.slug,c.req.url)).toString();
+  const publicUrl='https://'+String(activeDomain.domain_name).toLowerCase();
   await db.execute("UPDATE client_orders SET delivery_url=?,project_status='delivered',project_progress=100,delivery_approved_at=COALESCE(delivery_approved_at,?),updated_at=? WHERE client_id=?",[publicUrl,now,now,website.client_id]);
   await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug, public_url: publicUrl }, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]), public_url: publicUrl });
