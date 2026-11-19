@@ -257,10 +257,11 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const provider = typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : '';
     const storedProvider = databaseProvider(provider);
     const label = typeof body.label === 'string' ? body.label.trim().slice(0,80) : '';
-    const secret = typeof body.api_key === 'string' ? body.api_key.trim() : '';
+    const credentialPayload = body.api_credentials && typeof body.api_credentials === 'object' && !Array.isArray(body.api_credentials) ? body.api_credentials : null;
+    const secret = credentialPayload ? JSON.stringify(credentialPayload) : (typeof body.api_key === 'string' ? body.api_key.trim() : '');
     const credentialOwner = user.role === 'admin' && body.credential_owner === 'agency' ? 'agency' : 'client';
     const connectionMethod = ['api_key','oauth','delegated'].includes(body.connection_method) ? body.connection_method : 'api_key';
-    if (!PROVIDERS.has(provider) || !label || !secret || secret.length > 8192) return c.json({error:'Validation Error',message:'Provide a supported provider, label, and credential under 8 KB.'},400);
+    if (!PROVIDERS.has(provider) || !label || !secret || secret.length > 24000) return c.json({error:'Validation Error',message:'Provide a supported provider, label, and credential fields under 24 KB.'},400);
     const db = getDb(c.env?.DB);
     const clientId = user.role === 'admin' ? String(body.client_id || '') : String(user.client_id || '');
     if (!clientId) return c.json({error:'Validation Error',message:'A client must be selected.'},400);
