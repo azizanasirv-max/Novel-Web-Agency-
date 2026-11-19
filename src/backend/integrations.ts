@@ -16,7 +16,8 @@ const databaseProvider = (provider: string) => ({
   google_analytics: 'google_analytics',
   meta: 'meta',
   stripe: 'stripe',
-}[provider] || provider);
+}[provider] || (INTEGRATION_CATALOG.some(item=>item.id===provider) ? 'other' : provider));
+const canonicalCredentialProvider = (row:any) => String(row?.provider_key || row?.provider || '');
 const FEATURES = new Set(['booking','enquiries','estimates','email','sms','notifications','maps','analytics','chat','crm','scheduling','forms','reviews','other']);
 const NATIVE_FEATURES = new Set(['booking','enquiries','estimates','email','crm','scheduling','forms']);
 const encoder = new TextEncoder();
@@ -88,10 +89,10 @@ export async function executeAuthorizedIntegrationAction(db:any,env:any,websiteI
 export async function getClientIntegrationSecret(db: any, env: any, clientId: string, provider: string, websiteId?: string): Promise<string | null> {
   const row = await db.queryFirst(
     `SELECT * FROM client_integration_credentials
-     WHERE client_id = ? AND provider = ? AND revoked_at IS NULL
+     WHERE client_id = ? AND (provider_key = ? OR (provider_key IS NULL AND provider = ?)) AND revoked_at IS NULL
        AND (website_id = ? OR website_id IS NULL)
      ORDER BY CASE WHEN website_id = ? THEN 0 ELSE 1 END, updated_at DESC LIMIT 1`,
-    [clientId, provider, websiteId || null, websiteId || null]
+    [clientId, provider, provider, websiteId || null, websiteId || null]
   );
   if (!row) return null;
   const value = await decryptSecret(row, env);
@@ -245,12 +246,12 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       if (!website || website.client_id !== clientId) return c.json({error:'Not Found',message:'Website not found for this client.'},404);
     }
     const rows = await db.query<any>(
-      `SELECT id,client_id,website_id,provider,label,credential_owner,connection_method,connection_status,created_at,updated_at,last_used_at
+      `SELECT id,client_id,website_id,provider,provider_key,label,credential_owner,connection_method,connection_status,created_at,updated_at,last_used_at
        FROM client_integration_credentials WHERE client_id = ? AND revoked_at IS NULL
        AND (? IS NULL OR website_id = ? OR website_id IS NULL) ORDER BY updated_at DESC`,
       [clientId, websiteId, websiteId]
     );
-    return c.json({credentials:rows});
+    return c.json({credentials:rows.map((row:any)=>({...row,provider:canonicalCredentialProvider(row)}))});
   });
 
   app.post('/api/integrations/credentials', requireAuth, async c => {
@@ -297,8 +298,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const id = 'cred-' + crypto.randomUUID();
     const now = new Date().toISOString();
     await db.execute(
-      'INSERT INTO client_integration_credentials (id,client_id,website_id,provider,label,encrypted_value,iv,created_by,created_at,updated_at,credential_owner,connection_method,connection_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)',
-      [id,clientId,websiteId,storedProvider,label,sealed.encrypted_value,sealed.iv,user.id,now,now,credentialOwner,connectionMethod,'stored']
+      'INSERT INTO client_integration_credentials (id,client_id,website_id,provider,provider_key,label,encrypted_value,iv,created_by,created_at,updated_at,credential_owner,connection_method,connection_status) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
+      [id,clientId,websiteId,storedProvider,provider,label,sealed.encrypted_value,sealed.iv,user.id,now,now,credentialOwner,connectionMethod,'stored']
     );
     await logAuditEvent(db,user.id,clientId,'INTEGRATION_CREDENTIAL_CREATED','INTEGRATION_CREDENTIAL',id,{provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,credential:{id,provider,label,website_id:websiteId,credential_owner:credentialOwner,connection_method:connectionMethod,connection_status:'stored',created_at:now},message:'Credential encrypted and stored. Its value cannot be viewed again.'},201);
@@ -348,9 +349,9 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if(mode==='external'&&!credentialId&&!(user.role==='client'&&owner==='agency'))return c.json({error:'Credential Required',message:'Client-owned external providers require a credential. For agency-managed credentials, select agency ownership and the agency will attach its vault credential.'},400);
     let actualOwner=owner;
     if(credentialId){
-      const credential=await db.queryFirst('SELECT id,client_id,website_id,provider,revoked_at,connection_status,credential_owner FROM client_integration_credentials WHERE id=?',[credentialId]);
+      const credential=await db.queryFirst('SELECT id,client_id,website_id,provider,provider_key,revoked_at,connection_status,credential_owner FROM client_integration_credentials WHERE id=?',[credentialId]);
       if(!credential||credential.client_id!==clientId||credential.revoked_at||(credential.website_id&&credential.website_id!==websiteId))return c.json({error:'Invalid Credential',message:'The selected credential is not available to this client and website.'},400);
-      if(credential.provider!==databaseProvider(provider))return c.json({error:'Credential Provider Mismatch',message:'Select a credential belonging to the configured provider.'},400);
+      if(canonicalCredentialProvider(credential)!==provider)return c.json({error:'Credential Provider Mismatch',message:'Select a credential belonging to the configured provider.'},400);
       actualOwner=credential.credential_owner==='agency'?'agency':'client';
     }
     if(credentialId)await db.execute('UPDATE client_integration_credentials SET integration_kind=? WHERE id=?',[feature,credentialId]);
