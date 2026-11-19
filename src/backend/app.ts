@@ -256,73 +256,34 @@ app.post('/api/auth/admin-login', async (c) => {
  * Verify Client Invitation Token & Establish Session Cookie
  */
 app.post('/api/auth/verify-invitation', async (c) => {
-  const db = getDb(c.env?.DB);
-  const clientIp = c.req.header('cf-connecting-ip') || '127.0.0.1';
-  const isProd = isProductionEnv(c);
-  const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
-  const rateLimitOpts = { secret: rateLimitSecret, isProduction: isProd };
-
-  // Distributed rate limiting on verification attempts (max 20 per minute per IP to prevent brute-force)
-  const verifyLimit = await checkRateLimit(db, 'magic_link_verify_ip', clientIp, 20, 60000, rateLimitOpts);
-  if (!verifyLimit.allowed) {
-    return c.json({ error: 'Too Many Requests', message: 'Too many verification attempts. Please wait before retrying.' }, 429);
+  const db=getDb(c.env?.DB),clientIp=c.req.header('cf-connecting-ip')||'127.0.0.1';
+  const isProd=isProductionEnv(c),rateLimitSecret=c.env?.RATE_LIMIT_SECRET||(typeof process!=='undefined'?process.env?.RATE_LIMIT_SECRET:undefined);
+  const limit=await checkRateLimit(db,'magic_link_verify_ip',clientIp,20,60000,{secret:rateLimitSecret,isProduction:isProd});
+  if(!limit.allowed)return c.json({error:'Too Many Requests',message:'Too many sign-in attempts. Please wait before retrying.'},429);
+  const body=await c.req.json().catch(()=>({})),parse=VerifyMagicLinkSchema.safeParse(body);
+  if(!parse.success)return c.json({error:'Validation Error',details:parse.error.format()},400);
+  const rawToken=parse.data.token,tokenHash=hashToken(rawToken),now=new Date().toISOString();
+  const permanent=await db.queryFirst<any>(
+    'SELECT a.id,a.client_id,a.user_id FROM client_portal_access a JOIN users u ON u.id=a.user_id JOIN clients cl ON cl.id=a.client_id WHERE a.token_hash=? AND a.revoked_at IS NULL AND u.role=? AND u.client_id=a.client_id AND cl.status=?',
+    [tokenHash,'client','active']);
+  let user:any=null,session:any=null,cookieValue='';
+  if(permanent){
+    user=await db.queryFirst<User>('SELECT * FROM users WHERE id=? AND role=? AND client_id=?',[permanent.user_id,'client',permanent.client_id]);
+    if(user){
+      cookieValue=generateToken();const sessionId='sess-'+crypto.randomUUID();
+      const sessionExpiresAt=new Date(Date.now()+SESSION_EXPIRY_DAYS*24*60*60*1000).toISOString();
+      await db.execute('INSERT INTO sessions(id,user_id,token,expires_at,ip_address,user_agent,created_at) VALUES(?,?,?,?,?,?,?)',[sessionId,user.id,hashToken(cookieValue),sessionExpiresAt,clientIp,c.req.header('user-agent')||null,now]);
+      session={id:sessionId,expires_at:sessionExpiresAt};
+      await db.execute('UPDATE client_portal_access SET last_used_at=? WHERE id=?',[now,permanent.id]);
+    }
+  } else {
+    const auth=await verifyMagicLink(db,rawToken,clientIp,c.req.header('user-agent')||null);
+    if(auth&&auth.user.role==='client'){user=auth.user;session=auth.session;cookieValue=auth.cookieValue;}
   }
-
-  const body = await c.req.json().catch(() => ({}));
-  const parse = VerifyMagicLinkSchema.safeParse(body);
-
-  if (!parse.success) {
-    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
-  }
-
-  const ipAddress = clientIp;
-  const userAgent = c.req.header('user-agent') || null;
-
-  // F-03: Atomic claim inside verifyMagicLink
-  const authResult = await verifyMagicLink(db, parse.data.token, ipAddress, userAgent);
-
-  if (!authResult) {
-    return c.json(
-      {
-        error: 'Invalid or Expired Link',
-        message: 'This magic link is invalid, expired, or has already been used. Please request a new link.'
-      },
-      400
-    );
-  }
-
-  // Invitation redemption is exclusively for client accounts. Administrator
-  // authentication must use the separate password-protected admin endpoint.
-  if (authResult.user.role !== 'client') {
-    return c.json({ error: 'Forbidden', message: 'This invitation is not a client access credential.' }, 403);
-  }
-
-  // F-05: Set HTTP-only Cookie with production flag derived from c.env.ENVIRONMENT
-  setCookie(c, CLIENT_SESSION_COOKIE_NAME, authResult.cookieValue, {
-    httpOnly: true,
-    secure: isProd || getPublicOrigin(c).startsWith('https://'),
-    sameSite: 'Lax',
-    path: '/',
-    maxAge: 30 * 24 * 60 * 60 // 30 days; clients stay signed in on trusted devices
-  });
-
-  await logAuditEvent(
-    db,
-    authResult.user.id,
-    authResult.user.client_id,
-    'USER_AUTHENTICATED',
-    'SESSION',
-    authResult.session.id,
-    { role: authResult.user.role },
-    ipAddress
-  );
-
-  // The browser receives the credential only as an HttpOnly cookie.
-  // Never duplicate a session secret in a JavaScript-readable JSON response.
-  return c.json({
-    success: true,
-    user: authResult.user
-  });
+  if(!user||!session||user.role!=='client'||!user.client_id)return c.json({error:'Invalid or Revoked Link',message:'This client access link is invalid or has been revoked. Ask the agency to issue a new link.'},400);
+  setCookie(c,CLIENT_SESSION_COOKIE_NAME,cookieValue,{httpOnly:true,secure:isProd||getPublicOrigin(c).startsWith('https://'),sameSite:'Lax',path:'/',maxAge:SESSION_EXPIRY_DAYS*24*60*60});
+  await logAuditEvent(db,user.id,user.client_id,'USER_AUTHENTICATED','SESSION',session.id,{role:'client',access_method:permanent?'permanent_portal_link':'legacy_invitation'},clientIp);
+  return c.json({success:true,user});
 });
 
 /**
@@ -426,58 +387,19 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   return c.json({ success: true, client, login_link_available: true }, 201);
 });
 
-// Admin-only manual invitation: create a single-use link for the admin to copy and send.
-app.post('/api/admin/clients/:id/manual-login-link', requireAdmin, async (c) => {
-  const db = getDb(c.env?.DB);
-  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [c.req.param('id')]);
-  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
-
-  const user = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [client.contact_email.toLowerCase()]);
-  if (!user || user.role !== 'client' || user.client_id !== client.id) {
-    return c.json({ error: 'Conflict', message: 'No correctly linked client login account exists for this tenant.' }, 409);
-  }
-
-  // Invalidate previous unused links before issuing a fresh invitation.
-  await db.execute(
-    "UPDATE access_tokens SET used = 1 WHERE email = ? AND type = 'magic_link' AND used = 0",
-    [user.email.toLowerCase()]
-  );
-
-  const rawToken = generateToken();
-  const tokenHash = hashToken(rawToken);
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + MAGIC_LINK_EXPIRY_MINUTES * 60 * 1000).toISOString();
-  const tokenId = 'tok-' + crypto.randomUUID();
-
-  await db.execute(
-    'INSERT INTO access_tokens (id, email, token_hash, type, expires_at, used, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
-    [tokenId, user.email.toLowerCase(), tokenHash, 'magic_link', expiresAt, now.toISOString()]
-  );
-
-  // Invitation links must use the same public origin that served the admin
-  // request. APP_URL may be a stale Studio/development URL and can send clients
-  // to a host that is not connected to the production session cookie.
-  const appUrl = getPublicOrigin(c).replace(/\/+$/, '');
-  const loginUrl = `${appUrl}/login#token=${rawToken}`;
-
-  await logAuditEvent(
-    db,
-    c.get('user').id,
-    client.id,
-    'CLIENT_MANUAL_LOGIN_LINK_CREATED',
-    'AUTH',
-    user.id,
-    { recipient: maskEmail(user.email), expires_at: expiresAt },
-    c.req.header('cf-connecting-ip') || null
-  );
-
-  // The raw bearer token is disclosed only to the authenticated admin, once, for manual delivery.
-  return c.json({
-    success: true,
-    login_url: loginUrl,
-    expires_at: expiresAt,
-    message: 'Login link created. Copy it and send it to the client. It expires in 12 hours and works only once.'
-  });
+// Admin creates a reusable client portal link. It has no expiry and can be revoked by rotating it.
+app.post('/api/admin/clients/:id/manual-login-link', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),client=await db.queryFirst<Client>('SELECT * FROM clients WHERE id=?',[c.req.param('id')]);
+  if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
+  const user=await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email)=?',[client.contact_email.toLowerCase()]);
+  if(!user||user.role!=='client'||user.client_id!==client.id)return c.json({error:'Conflict',message:'No correctly linked client login account exists for this tenant.'},409);
+  const now=new Date().toISOString();
+  await db.execute('UPDATE client_portal_access SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL',[now,client.id]);
+  const rawToken=generateToken(),id='cpa-'+crypto.randomUUID();
+  await db.execute('INSERT INTO client_portal_access(id,client_id,user_id,token_hash,created_by,created_at) VALUES(?,?,?,?,?,?)',[id,client.id,user.id,hashToken(rawToken),c.get('user').id,now]);
+  const loginUrl=getPublicOrigin(c).replace(/\/+$/,'')+'/client-login#token='+rawToken;
+  await logAuditEvent(db,c.get('user').id,client.id,'CLIENT_PORTAL_ACCESS_LINK_CREATED','AUTH',id,{recipient:maskEmail(user.email),expires:false,previous_links_revoked:true},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,login_url:loginUrl,expires_at:null,message:'Reusable client portal link created. It has no expiry; creating a replacement revokes the previous link. Client sessions remain time-limited and can be signed out.'});
 });
 
 /**
