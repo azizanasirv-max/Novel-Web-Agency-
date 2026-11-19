@@ -52,6 +52,7 @@ import { registerMediaRoutes } from './media';
 import { registerBookingRoutes } from './booking';
 import { registerBusinessOperationsRoutes } from './businessOperations';
 import { notifyWebsiteOwner, notifyWebsiteOwnerSms, notifyEnquiryCustomer } from './notifications';
+import { registerCallRoutes } from './calls';
 
 async function validPreviewSubmission(db:any,websiteId:string,body:any):Promise<boolean>{
  const buildId=typeof body?.preview_build_id==='string'?body.preview_build_id.slice(0,120):'';
@@ -131,6 +132,7 @@ registerIntegrationRoutes(app);
 registerMediaRoutes(app);
 registerBookingRoutes(app);
 registerBusinessOperationsRoutes(app);
+registerCallRoutes(app);
 
 
 
