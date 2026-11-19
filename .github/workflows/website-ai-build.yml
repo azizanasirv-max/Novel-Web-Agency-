@@ -1,0 +1,51 @@
+name: AI Website Build and Isolated Preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      job_id:
+        description: Durable Novel website build job ID
+        required: true
+        type: string
+      request_id:
+        description: Frozen Novel production request ID
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: website-build-${{ inputs.job_id }}
+  cancel-in-progress: false
+
+jobs:
+  generate-and-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      BUILD_JOB_ID: ${{ inputs.job_id }}
+      BUILD_REQUEST_ID: ${{ inputs.request_id }}
+      GITHUB_RUN_ID: ${{ github.run_id }}
+      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+      OPENAI_MODEL: ${{ vars.OPENAI_WEBSITE_MODEL || 'gpt-4.1-mini' }}
+      NOVEL_BUILD_API_URL: ${{ secrets.NOVEL_BUILD_API_URL }}
+      NOVEL_BUILD_CALLBACK_TOKEN: ${{ secrets.NOVEL_BUILD_CALLBACK_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    steps:
+      - name: Checkout trusted build orchestrator
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify required secrets
+        run: |
+          test -n "$OPENAI_API_KEY" || (echo "Missing OPENAI_API_KEY repository secret" && exit 1)
+          test -n "$NOVEL_BUILD_API_URL" || (echo "Missing NOVEL_BUILD_API_URL repository secret" && exit 1)
+          test -n "$NOVEL_BUILD_CALLBACK_TOKEN" || (echo "Missing NOVEL_BUILD_CALLBACK_TOKEN repository secret" && exit 1)
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing CLOUDFLARE_API_TOKEN repository secret" && exit 1)
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || (echo "Missing CLOUDFLARE_ACCOUNT_ID repository secret" && exit 1)
+      - name: Generate website with AI, validate and deploy isolated preview
+        run: node .github/scripts/website-ai-build.mjs
