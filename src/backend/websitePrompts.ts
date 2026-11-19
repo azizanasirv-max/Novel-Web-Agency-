@@ -98,21 +98,36 @@ export function registerWebsitePromptRoutes(app: Hono<Env>) {
     const db = getDb(c.env?.DB);
     const body = await c.req.json().catch(() => ({}));
     const versionId = typeof body.prompt_version_id === 'string' ? body.prompt_version_id : '';
-    const source = await db.queryFirst<any>(
-      `SELECT p.id AS prompt_id, p.title, p.website_id, p.client_id, w.name AS website_name,
-              cl.company AS client_company, v.id AS version_id, v.version_number, v.prompt_text, v.content_hash
-       FROM website_prompt_versions v
-       JOIN website_prompts p ON p.id = v.prompt_id
-       JOIN websites w ON w.id = p.website_id
-       JOIN clients cl ON cl.id = p.client_id
-       WHERE v.id = ? AND p.archived_at IS NULL`, [versionId]);
-    if (!source) return c.json({ error: 'Not Found', message: 'Saved prompt version not found.' }, 404);
-    const id = 'wreq-' + crypto.randomUUID();
     const now = new Date().toISOString();
-    const snapshot = { client_company: source.client_company, website_name: source.website_name, prompt_title: source.title, prompt_version: source.version_number, prompt_text: source.prompt_text, content_hash: source.content_hash };
-    await db.execute('INSERT INTO website_production_requests(id,website_id,client_id,prompt_id,prompt_version_id,prompt_snapshot_json,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,? ,\'queued\',?,?,?)', [id, source.website_id, source.client_id, source.prompt_id, source.version_id, JSON.stringify(snapshot), c.get('user').id, now, now]);
-    await logAuditEvent(db, c.get('user').id, source.client_id, 'WEBSITE_PRODUCTION_REQUEST_CREATED', 'WEBSITE_PRODUCTION_REQUEST', id, { website_id: source.website_id, prompt_id: source.prompt_id, prompt_version: source.version_number, content_hash: source.content_hash }, c.req.header('cf-connecting-ip') || null);
-    return c.json({ success: true, request: { id, website_id: source.website_id, client_id: source.client_id, prompt_title: source.title, prompt_version: source.version_number, status: 'queued', created_at: now } }, 201);
+    let source:any;
+    if (versionId) {
+      source = await db.queryFirst<any>(
+        `SELECT p.id AS prompt_id, p.title, p.website_id, p.client_id, w.name AS website_name,
+                cl.company AS client_company, v.id AS version_id, v.version_number, v.prompt_text, v.content_hash
+         FROM website_prompt_versions v JOIN website_prompts p ON p.id = v.prompt_id
+         JOIN websites w ON w.id = p.website_id JOIN clients cl ON cl.id = p.client_id
+         WHERE v.id = ? AND p.archived_at IS NULL`, [versionId]);
+      if (!source) return c.json({ error: 'Not Found', message: 'Saved prompt version not found.' }, 404);
+    } else {
+      const websiteId = typeof body.website_id === 'string' ? body.website_id : '';
+      source = await db.queryFirst<any>(
+        'SELECT w.id AS website_id,w.name AS website_name,w.client_id,cl.company AS client_company FROM websites w JOIN clients cl ON cl.id=w.client_id WHERE w.id=?',
+        [websiteId]);
+      if (!source) return c.json({ error: 'Not Found', message: 'Select a valid client website.' }, 404);
+      const promptId = 'wpr-' + crypto.randomUUID(), syntheticText = 'Website source is authored in the ChatGPT conversation and committed to the connected GitHub repository. This production request tracks the exact committed source revision, isolated preview deployment, approvals, domain connection, and production release.';
+      const contentHash = await sha256(syntheticText), versionIdGenerated = 'wpv-' + crypto.randomUUID();
+      await db.execute('INSERT INTO website_prompts(id,website_id,client_id,title,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?)',
+        [promptId,source.website_id,source.client_id,'ChatGPT-authored website source',c.get('user').id,now,now]);
+      await db.execute('INSERT INTO website_prompt_versions(id,prompt_id,version_number,prompt_text,content_hash,created_by,created_at) VALUES(?,?,?,?,?,?,?)',
+        [versionIdGenerated,promptId,1,syntheticText,contentHash,c.get('user').id,now]);
+      Object.assign(source,{prompt_id:promptId,title:'ChatGPT-authored website source',version_id:versionIdGenerated,version_number:1,prompt_text:syntheticText,content_hash:contentHash});
+    }
+    const id = 'wreq-' + crypto.randomUUID();
+    const snapshot = { client_company: source.client_company, website_name: source.website_name, prompt_title: source.title, prompt_version: source.version_number, prompt_text: source.prompt_text, content_hash: source.content_hash, authored_in: 'ChatGPT conversation' };
+    await db.execute('INSERT INTO website_production_requests(id,website_id,client_id,prompt_id,prompt_version_id,prompt_snapshot_json,status,created_by,created_at,updated_at) VALUES(?,?,?,?,?,? ,\'queued\',?,?,?)',
+      [id,source.website_id,source.client_id,source.prompt_id,source.version_id,JSON.stringify(snapshot),c.get('user').id,now,now]);
+    await logAuditEvent(db,c.get('user').id,source.client_id,'WEBSITE_PRODUCTION_REQUEST_CREATED','WEBSITE_PRODUCTION_REQUEST',id,{website_id:source.website_id,prompt_id:source.prompt_id,prompt_version:source.version_number,content_hash:source.content_hash,source_authored_in_chatgpt:true},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,request:{id,website_id:source.website_id,client_id:source.client_id,prompt_title:source.title,prompt_version:source.version_number,status:'queued',created_at:now}},201);
   });
 
   app.get('/api/admin/production-requests', requireAdmin, async c => {
