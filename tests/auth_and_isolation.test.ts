@@ -90,31 +90,28 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       expect(MAGIC_LINK_EXPIRY_MINUTES).toBe(12 * 60);
     });
 
-    it('allows an admin to create a one-time manual client link without email delivery', async () => {
+    it('allows an admin to create a reusable client portal link without email delivery', async () => {
       const loginVerify = await signInAdmin();
       expect(loginVerify.status).toBe(200);
       const adminCookie = loginVerify.headers.get('set-cookie')!.split(';')[0];
-
-      const response = await app.request('/api/admin/clients/client-acme-101/manual-login-link', {
-        method: 'POST',
-        headers: { Cookie: adminCookie }
-      });
+      const response = await app.request('/api/admin/clients/client-acme-101/manual-login-link', { method:'POST', headers:{Cookie:adminCookie} });
       expect(response.status).toBe(200);
       const payload = await response.json() as any;
       expect(payload.success).toBe(true);
       expect(payload.login_url).toContain('/login#token=');
-      expect(payload.message).toContain('12 hours');
-
+      expect(payload.expires_at).toBeNull();
+      expect(payload.message).toContain('no expiry');
       const rawClientToken = new URL(payload.login_url).hash.slice('#token='.length);
       expect(rawClientToken).toBeTruthy();
       const stored = getLocalSqliteDb().prepare(
-        "SELECT token_hash, expires_at, used FROM access_tokens WHERE email = ? AND type = 'magic_link' ORDER BY created_at DESC LIMIT 1"
-      ).get('sarah@acme.com') as any;
+        'SELECT token_hash, revoked_at FROM client_portal_access WHERE client_id = ? ORDER BY created_at DESC LIMIT 1'
+      ).get('client-acme-101') as any;
       expect(stored.token_hash).toBe(hashToken(rawClientToken));
-      expect(stored.used).toBe(0);
-      const remainingMs = new Date(stored.expires_at).getTime() - Date.now();
-      expect(remainingMs).toBeGreaterThan(12 * 60 * 60 * 1000 - 5000);
-      expect(remainingMs).toBeLessThanOrEqual(12 * 60 * 60 * 1000);
+      expect(stored.revoked_at).toBeNull();
+      const first = await app.request('/api/auth/verify-invitation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:rawClientToken})});
+      const second = await app.request('/api/auth/verify-invitation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:rawClientToken})});
+      expect(first.status).toBe(200);
+      expect(second.status).toBe(200);
     });
 
     it('authenticates administrators with password and creates a secure session', async () => {
