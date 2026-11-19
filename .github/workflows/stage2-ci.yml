@@ -36,6 +36,9 @@ jobs:
       - name: Unit and security tests
         run: bun run test
 
+      - name: Validate AI website build orchestrator syntax
+        run: node --check .github/scripts/website-ai-build.mjs
+
       - name: Production build
         run: bun run build
 
