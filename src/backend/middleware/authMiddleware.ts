@@ -25,6 +25,8 @@ export interface Env {
     CF_SAAS_TARGET?: string;
     GITHUB_TOKEN?: string;
     GITHUB_REPOSITORY?: string;
+    GITHUB_BUILD_REF?: string;
+    BUILD_CALLBACK_TOKEN?: string;
     IMAGEKIT_PUBLIC_KEY?: string;
     IMAGEKIT_PRIVATE_KEY?: string;
     IMAGEKIT_URL_ENDPOINT?: string;
