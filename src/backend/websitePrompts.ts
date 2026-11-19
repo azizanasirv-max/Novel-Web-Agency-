@@ -257,7 +257,7 @@ export function registerWebsitePromptRoutes(app: Hono<Env>) {
     await db.execute("UPDATE websites SET approval_status='not_ready',approved_at=NULL,preview_url=?,updated_at=? WHERE id=?",[body.preview_url,iso,job.website_id]);
     await db.execute("UPDATE website_build_jobs SET status='preview_ready',preview_url=?,source_hash=?,github_run_id=?,updated_at=?,completed_at=? WHERE id=?",[body.preview_url,sourceHash,String(body.github_run_id||''),iso,iso,jobId]);
     await db.execute("UPDATE website_production_requests SET status='preview_ready',deployment_url=?,cloudflare_deployment_id=?,updated_at=? WHERE id=?",[body.preview_url,String(body.worker_name||''),iso,job.request_id]);
-    await logAuditEvent(db,'github-actions-ai-build',job.client_id,'WEBSITE_AI_PREVIEW_READY','WEBSITE_BUILD_JOB',jobId,{website_id:job.website_id,build_id:buildId,source_hash:sourceHash,preview_url:body.preview_url},c.req.header('cf-connecting-ip')||null);
+    await logAuditEvent(db,null,job.client_id,'WEBSITE_AI_PREVIEW_READY','WEBSITE_BUILD_JOB',jobId,{website_id:job.website_id,build_id:buildId,source_hash:sourceHash,preview_url:body.preview_url},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true,status:'preview_ready',build:{id:buildId,build_number:buildNumber,source_hash:sourceHash,preview_url:body.preview_url},next_step:'Agency review and internal approval are required before client review.'});
   });
 
