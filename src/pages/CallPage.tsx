@@ -44,7 +44,12 @@ export const CallPage:React.FC<Props>=({user})=>{
     };
     mediaSource.connect(node);node.connect(silent);silent.connect(context.destination);setBosonStatus('Listening to customer audio · private');
    };
-   socket.onmessage=event=>{let message:any;try{message=JSON.parse(event.data);}catch{return;}\n    if(message.type==='response.created'){bosonText.current='';}\n    else if((message.type==='response.output_text.delta'||message.type==='response.text.delta')&&typeof message.delta==='string'){bosonText.current+=message.delta;const live='Boson: '+bosonText.current;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),live]);}\n    else if((message.type==='response.output_text.done'||message.type==='response.text.done')&&typeof message.text==='string'){bosonText.current=message.text;const finalText='Boson: '+message.text;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),finalText]);}\n    else if(message.type==='conversation.item.input_audio_transcription.completed'&&message.transcript)setSuggestions(v=>[...v.slice(-5),'Customer: '+message.transcript]);\n    else if(message.type==='error')setBosonStatus('Boson error: '+(message.error?.message||'protocol error'));};
+   socket.onmessage=event=>{let message:any;try{message=JSON.parse(event.data);}catch{return;}
+    if(message.type==='response.created'){bosonText.current='';}
+    else if((message.type==='response.output_text.delta'||message.type==='response.text.delta')&&typeof message.delta==='string'){bosonText.current+=message.delta;const live='Boson: '+bosonText.current;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),live]);}
+    else if((message.type==='response.output_text.done'||message.type==='response.text.done')&&typeof message.text==='string'){bosonText.current=message.text;const finalText='Boson: '+message.text;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),finalText]);}
+    else if(message.type==='conversation.item.input_audio_transcription.completed'&&message.transcript)setSuggestions(v=>[...v.slice(-5),'Customer: '+message.transcript]);
+    else if(message.type==='error')setBosonStatus('Boson error: '+(message.error?.message||'protocol error'));};
    socket.onerror=()=>setBosonStatus('Boson connection error');socket.onclose=()=>setBosonStatus('Copilot disconnected');
   }catch(e:any){setBosonStatus(e.message||'Boson unavailable');}
  };
