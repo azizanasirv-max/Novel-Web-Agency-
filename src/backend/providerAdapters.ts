@@ -130,6 +130,30 @@ async function geocode(provider:string,s:JsonObject,p:JsonObject):Promise<Provid
   const x=await request(u.toString());return result(provider,x.response.ok,x.response.ok?'Geocoding completed.':cleanError(x.data,'LocationIQ geocoding failed.'),x.response.status,x.response.ok?{results:(Array.isArray(x.data)?x.data:[]).map((v:any)=>({formatted:v.display_name,lat:Number(v.lat),lon:Number(v.lon),place_id:v.place_id,type:v.type}))}:undefined);
  }catch{return result(provider,false,'Geocoding request failed or timed out.');}
 }
+async function routeMap(provider:string,s:JsonObject,p:JsonObject):Promise<ProviderResult>{
+ const points=Array.isArray(p.waypoints)?p.waypoints.slice(0,10):[];
+ if(points.length<2)return result(provider,false,'route requires at least two waypoints, each with numeric lat and lon.');
+ const normalized=points.map((v:any)=>({lat:Number(v?.lat),lon:Number(v?.lon)}));
+ if(normalized.some(v=>!Number.isFinite(v.lat)||!Number.isFinite(v.lon)||v.lat < -90||v.lat > 90||v.lon < -180||v.lon > 180))return result(provider,false,'Every route waypoint must contain valid latitude and longitude values.');
+ const mode=text(p.mode||'drive',30),allowed=['drive','walk','bicycle','truck','scooter','motorcycle'];
+ if(!allowed.includes(mode))return result(provider,false,'Supported route modes: drive, walk, bicycle, truck, scooter, motorcycle.');
+ try{
+  if(provider==='geoapify'){
+   const key=apiKey(s);if(!key)return result(provider,false,'Geoapify API Key is missing.');
+   const u=new URL('https://api.geoapify.com/v1/routing');
+   u.searchParams.set('waypoints',normalized.map(v=>v.lat+','+v.lon).join('|'));
+   u.searchParams.set('mode',mode==='walk'?'walk':mode==='truck'?'truck':mode==='bicycle'?'bicycle':mode==='scooter'?'scooter':mode==='motorcycle'?'motorcycle':'drive');
+   u.searchParams.set('format','geojson');u.searchParams.set('apiKey',key);
+   const x=await request(u.toString());return result(provider,x.response.ok,x.response.ok?'Route calculated.':cleanError(x.data,'Geoapify routing failed.'),x.response.status,x.response.ok?x.data:undefined);
+  }
+  const key=apiKey(s);if(!key)return result(provider,false,'LocationIQ API Token is missing.');
+  const profile=mode==='walk'?'walking':mode==='bicycle'?'cycling':'driving';
+  const coords=normalized.map(v=>v.lon+','+v.lat).join(';');
+  const u=new URL('https://us1.locationiq.com/v1/directions/'+profile+'/'+coords);
+  u.searchParams.set('key',key);u.searchParams.set('overview','full');u.searchParams.set('geometries','geojson');u.searchParams.set('steps',String(p.steps===true));
+  const x=await request(u.toString());return result(provider,x.response.ok,x.response.ok?'Route calculated.':cleanError(x.data,'LocationIQ routing failed.'),x.response.status,x.response.ok?x.data:undefined);
+ }catch{return result(provider,false,'Routing request failed or timed out.');}
+}
 async function lookupGoogleReviews(s:JsonObject,p:JsonObject):Promise<ProviderResult>{
  const key=apiKey(s),business=text(p.business_name||p.query,240),address=text(p.address,300);
  if(!key||!business)return result('google_places',false,'lookup_reviews requires the Google API Key and business_name. Include address to improve matching.');
@@ -195,6 +219,7 @@ export async function executeProviderAction(input:{feature:string;provider:strin
   if(provider==='sinch')return sendSinchSms(s,p);
  }
  if(feature==='maps'&&action==='geocode'&&['geoapify','locationiq'].includes(provider))return geocode(provider,s,p);
+ if(feature==='maps'&&action==='route'&&['geoapify','locationiq'].includes(provider))return routeMap(provider,s,p);
  if(feature==='reviews'&&provider==='google_places'&&action==='lookup_reviews')return lookupGoogleReviews(s,p);
  if(feature==='analytics'&&provider==='posthog'&&action==='track_event')return trackPosthog(s,p);
  if(feature==='chat'&&provider==='chatwoot')return chatwootAction(s,cfg,action,p);
