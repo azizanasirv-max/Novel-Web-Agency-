@@ -64,8 +64,10 @@ async function verifyGooglePlaces(s:JsonObject):Promise<ProviderResult>{
  catch{return result('google_places',false,'Google Places API request failed or timed out.');}
 }
 async function verifyPosthog(s:JsonObject):Promise<ProviderResult>{
- const key=text(s.project_api_key||s.api_key,4000);if(!key)return result('posthog',false,'Enter a PostHog Project API Key.');
- try{const x=await request('https://us.i.posthog.com/capture/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:key,event:'novel_integration_connection_test',distinct_id:'novel-integration-test',properties:{source:'Novel Web Agency connection test'}})});
+ const key=text(s.project_api_key||s.api_key,4000),host=safeEndpoint(text(s.api_host||'https://us.i.posthog.com',300));
+ if(!key)return result('posthog',false,'Enter a PostHog Project API Key.');
+ if(!host)return result('posthog',false,'PostHog API Host must be a public HTTPS origin.');
+ try{const x=await request(new URL('/capture/',host).toString(),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({api_key:key,event:'novel_integration_connection_test',distinct_id:'novel-integration-test',properties:{source:'Novel Web Agency connection test'}})});
  return result('posthog',x.response.ok,x.response.ok?'PostHog accepted a test event. A test event was sent to the project.':cleanError(x.data,'PostHog rejected the project key.'),x.response.status);}
  catch{return result('posthog',false,'PostHog API request failed or timed out.');}
 }
