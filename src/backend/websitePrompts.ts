@@ -230,7 +230,7 @@ export function registerWebsitePromptRoutes(app: Hono<Env>) {
   });
 
   app.post('/api/internal/website-build-jobs/:jobId/progress', async c => {
-    const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\\s+/i,'');
+    const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\s+/i,'');
     if(!expected||!provided||await sha256(provided)!==await sha256(expected))return c.json({error:'Unauthorized'},401);
     const body=await c.req.json().catch(()=>({})),status=body.status;
     if(!['generating','deploying'].includes(status))return c.json({error:'Validation Error'},400);
