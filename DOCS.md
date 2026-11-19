@@ -105,6 +105,34 @@ Current catalogue: Twilio and Telnyx (SMS); Geoapify and LocationIQ (maps); Goog
 Daily and LiveKit room storage is retired by migration `0129_remove_guidance_and_provider_catalogue.sql`; the migration drops both legacy room tables after the calling feature has been removed from the application.
 
 
+### Unified Novel website API and credential ownership
+
+Client and agency credentials use the same encrypted credential vault and the same provider REST adapters. Each website feature has one configured provider in `website_integrations`. At execution time Novel resolves a connected credential for that website and provider, preferring a client-owned credential and falling back to an agency-owned credential. A credential is eligible only when it belongs to the same client tenant, is not revoked, is marked connected, and is scoped to that website or shared at the client level. The browser never receives decrypted credentials.
+
+Trusted website backends use the versioned endpoint:
+
+```http
+POST /api/v1/websites/{websiteId}/integrations/{feature}/{action}
+Authorization: Bearer nvl_live_...
+Content-Type: application/json
+```
+
+Example SMS request (only from a trusted server, with explicit recipient consent):
+
+```json
+{
+  "to": "+15557654321",
+  "message": "Your appointment is confirmed.",
+  "consent": true
+}
+```
+
+The API key is website-scoped and action-scoped. An authenticated client or agency administrator creates it through `POST /api/integrations/api-keys` with `website_id`, `label` and a list of scopes such as `sms.send_sms`, `maps.geocode`, or `analytics.track_event`. The raw key is returned once; only its SHA-256 hash and a short prefix are stored. Keys can be listed without their secret using `GET /api/integrations/api-keys?website_id=...` and revoked using `DELETE /api/integrations/api-keys/{id}`. The API applies per-key/IP rate limiting and records provider usage. Never put a website API key in browser JavaScript, public HTML, mobile apps, or source control. Browser code should call the website's own backend, which holds the Novel key as a server environment secret.
+
+The versioned API authenticates the website by bearer key, checks the key's feature/action scope, verifies the website is active and the provider remains agency-enabled, resolves the configured provider and encrypted credential, executes only allowlisted adapter actions, and returns a normalized response with a request ID. Vendor API keys are never accepted in the request payload. For SMS, the endpoint additionally requires `consent: true`, an E.164 destination, and a bounded message length. Production deployments should additionally enforce opt-out/suppression lists and destination/cost controls before enabling bulk use.
+
+The existing authenticated portal endpoints remain for credential setup, provider verification, configuration, usage reporting and agent permissions. The versioned website API is the stable integration contract for generated websites and their trusted backend services; it is not a public browser-side credential.
+
 ### Backend provider action contract
 
 All provider requests run server-side. The browser and generated client websites must call Novel's authenticated integration action route; they must never receive provider secrets or call vendor APIs with those secrets directly. The agent action route is `POST /api/integrations/agent/execute` with `website_id`, `feature`, `action`, and `payload`. It requires a connected website integration and an explicit `can_execute_actions` grant.
