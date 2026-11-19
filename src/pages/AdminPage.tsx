@@ -22,8 +22,6 @@ import {
 import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { ProductionWorkspacePage } from './ProductionWorkspacePage';
 import { IntegrationsStoragePage } from './IntegrationsStoragePage';
-import { LiveKitGuidanceCall } from '../components/LiveKitGuidanceCall';
-import { Bot, Activity } from 'lucide-react';
 
 interface AdminPageProps {
   navigate: (path: string) => void;
@@ -32,17 +30,13 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'boson-copilot' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
-  const [guidanceClient, setGuidanceClient] = useState<any | null>(null);
-  const [copilotClientId, setCopilotClientId] = useState('');
-  const [liveKitHealth, setLiveKitHealth] = useState<any>(null);
-  const [liveKitHealthLoading, setLiveKitHealthLoading] = useState(false);
-  const [liveKitHealthError, setLiveKitHealthError] = useState('');
   const [websites, setWebsites] = useState<any[]>([]);
   const [websiteBuilds, setWebsiteBuilds] = useState<Record<string, any[]>>({});
+  const [websiteApprovalTargets,setWebsiteApprovalTargets]=useState<Record<string,string>>({});
   const [prospects, setProspects] = useState<Prospect[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [selectedProjectId, setSelectedProjectId] = useState('');
@@ -55,6 +49,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [projectOperationsMessage, setProjectOperationsMessage] = useState<string | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<ClientRequest[]>([]);
+  const [requestThreads,setRequestThreads]=useState<Record<string,any[]>>({});
+  const [requestDrafts,setRequestDrafts]=useState<Record<string,string>>({});
+  const [requestThreadBusy,setRequestThreadBusy]=useState<string>('');
   const [services, setServices] = useState<Service[]>([]);
   const [clientServices, setClientServices] = useState<ClientService[]>([]);
   const [serviceClientId, setServiceClientId] = useState('');
@@ -187,26 +184,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
     }
   }, [user]);
 
-
-  const checkLiveKitConnection = async () => {
-    setLiveKitHealthLoading(true);
-    setLiveKitHealthError('');
-    try {
-      const response = await fetch('/api/admin/livekit/health', { cache: 'no-store' });
-      const data = await response.json().catch(() => ({}));
-      if (!response.ok || !data.success) throw new Error(data.message || ('LiveKit check failed: ' + (data.status || response.status)));
-      setLiveKitHealth(data);
-    } catch (error: any) {
-      setLiveKitHealth(null);
-      setLiveKitHealthError(error.message || 'Could not verify the Cloudflare to LiveKit connection.');
-    } finally {
-      setLiveKitHealthLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    if (activeTab === 'boson-copilot') void checkLiveKitConnection();
-  }, [activeTab]);
 
   const fetchClientServices = async (clientId: string) => {
     setServiceClientId(clientId); setClientServices([]);
@@ -341,7 +318,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Could not create the manual login link.');
       setInvitation({ name: client.name, email: client.contact_email, url: data.login_url, expiresAt: data.expires_at || '' });
-      setClientActionMessage(`Manual login link created for ${client.contact_email}. Copy it from the link dialog and send it yourself.`);
+      setClientActionMessage(`Reusable client portal link created for ${client.contact_email}. Copy it from the link dialog and send it yourself.`);
       await fetchAllData();
     } catch (err: any) {
       setClientActionMessage(err.message || 'Login link could not be created.');
@@ -358,10 +335,10 @@ Use the secure button below to sign in:
 OPEN YOUR CLIENT PORTAL
 ${invitation.url}
 
-This invitation link:
-• Expires in 12 hours
-• Can only be used once
-• Opens your private client workspace
+This reusable client portal link has no expiry date.
+• No expiry date
+• Can be used again whenever you need to sign in
+You can use it again whenever you need to sign in. The agency can revoke it by issuing a replacement.
 
 If you were not expecting this invitation, you can ignore this email.
 
@@ -373,7 +350,7 @@ Novel Web Agency`;
     if (!invitation) return;
     const safeUrl = invitation.url.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const safeName = invitation.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;line-height:1.6"><div style="background:#0f172a;padding:28px;border-radius:16px 16px 0 0;color:#fff"><div style="font-size:12px;letter-spacing:2px;color:#a5b4fc;font-weight:700">NOVEL WEB AGENCY</div><h1 style="font-size:24px;margin:12px 0 0">Your client portal is ready</h1></div><div style="padding:28px;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 16px 16px"><p>Hello ${safeName},</p><p>Your private client workspace at Novel Web Agency is ready. Use the secure button below to sign in and view your website and project updates.</p><p style="margin:28px 0"><a href="${safeUrl}" style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;font-weight:700;padding:14px 22px;border-radius:9px">OPEN YOUR CLIENT PORTAL</a></p><p style="font-size:13px;color:#475569">This invitation expires in <strong>12 hours</strong> and can only be used once.</p><p style="font-size:12px;color:#64748b">If you were not expecting this invitation, you can ignore this email.</p><p style="margin-top:28px">Regards,<br><strong>Novel Web Agency</strong></p></div></div>`;
+    const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;line-height:1.6"><div style="background:#0f172a;padding:28px;border-radius:16px 16px 0 0;color:#fff"><div style="font-size:12px;letter-spacing:2px;color:#a5b4fc;font-weight:700">NOVEL WEB AGENCY</div><h1 style="font-size:24px;margin:12px 0 0">Your client portal is ready</h1></div><div style="padding:28px;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 16px 16px"><p>Hello ${safeName},</p><p>Your private client workspace at Novel Web Agency is ready. Use the secure button below to sign in and view your website and project updates.</p><p style="margin:28px 0"><a href="${safeUrl}" style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;font-weight:700;padding:14px 22px;border-radius:9px">OPEN YOUR CLIENT PORTAL</a></p><p style="font-size:13px;color:#475569">This invitation expires in <strong>12 hours</strong> and can be used again whenever you need to sign in.</p><p style="font-size:12px;color:#64748b">If you were not expecting this invitation, you can ignore this email.</p><p style="margin-top:28px">Regards,<br><strong>Novel Web Agency</strong></p></div></div>`;
     try {
       if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
         await navigator.clipboard.write([new ClipboardItem({
@@ -518,6 +495,9 @@ Novel Web Agency`;
     } catch (err: any) { setProjectOperationsMessage(err.message || 'Unable to publish update.'); }
   };
 
+  const loadRequestThread=async(id:string)=>{setRequestThreadBusy(id);try{const r=await fetch('/api/portal/client-requests/'+encodeURIComponent(id)+'/messages');const d=await r.json();if(!r.ok)throw new Error(d.message||'Unable to load conversation.');setRequestThreads(v=>({...v,[id]:d.messages||[]}));}catch(e:any){setError(e.message||'Unable to load conversation.');}finally{setRequestThreadBusy('');}};
+  const sendRequestMessage=async(id:string)=>{const message=(requestDrafts[id]||'').trim();if(message.length<2)return;setRequestThreadBusy(id);try{const r=await fetch('/api/portal/client-requests/'+encodeURIComponent(id)+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});const d=await r.json();if(!r.ok)throw new Error(d.message||'Unable to send agency reply.');setRequestDrafts(v=>({...v,[id]:''}));setRequestThreads(v=>({...v,[id]:[...(v[id]||[]),d.message]}));}catch(e:any){setError(e.message||'Unable to send agency reply.');}finally{setRequestThreadBusy('');}};
+
   const handleUpdateRequestStatus = async (id: string, status: string, responseText?: string) => {
     try {
       const res = await fetch(`/api/admin/client-requests/${id}`, {
@@ -559,7 +539,6 @@ Novel Web Agency`;
       onSelect={(id) => setActiveTab(id as typeof activeTab)} onRefresh={fetchAllData} loading={loading}
       items={[
         { id: 'overview', label: 'Overview', icon: Shield },
-        { id: 'boson-copilot', label: 'Boson Copilot', icon: Bot },
         { id: 'prospects', label: 'Prospects', icon: Users, count: prospects.length },
         { id: 'clients', label: 'Clients', icon: Users, count: clients.length },
         { id: 'orders', label: 'Client orders', icon: FileText, count: orders.length },
@@ -583,39 +562,6 @@ Novel Web Agency`;
         <div className="p-4 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-900/60 text-xs text-red-700 dark:text-red-300 flex items-center gap-3">
           <AlertTriangle className="w-5 h-5 text-red-500 shrink-0" />
           <span>{error}</span>
-        </div>
-      )}
-
-      {activeTab === 'boson-copilot' && (
-        <div className="space-y-5">
-          <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <div className="flex items-center gap-2 text-sm font-bold text-slate-900 dark:text-white"><Bot className="h-5 w-5 text-indigo-600"/> Boson private copilot</div>
-                <p className="mt-1 max-w-2xl text-xs leading-5 text-slate-500">Client microphone audio is processed by Boson. Written suggestions are delivered only to this administrator panel. The agent does not speak to the client and does not receive the administrator microphone.</p>
-              </div>
-              <button type="button" onClick={() => void checkLiveKitConnection()} disabled={liveKitHealthLoading} className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200"><Activity className="h-4 w-4"/>{liveKitHealthLoading ? 'Checking…' : 'Check LiveKit connection'}</button>
-            </div>
-            <div className="mt-4 rounded-lg border p-3 text-xs dark:border-slate-700">
-              {liveKitHealthLoading && <p className="text-slate-500">Checking Cloudflare Worker credentials and LiveKit API reachability…</p>}
-              {!liveKitHealthLoading && liveKitHealth?.success && <div className="flex flex-wrap items-center justify-between gap-2"><span className="font-semibold text-emerald-700 dark:text-emerald-400">Connected · Cloudflare authenticated with LiveKit</span><span className="text-slate-500">Rooms visible: {liveKitHealth.visibleRoomCount ?? '—'} · {liveKitHealth.checkedAt ? new Date(liveKitHealth.checkedAt).toLocaleTimeString() : ''}</span></div>}
-              {!liveKitHealthLoading && liveKitHealthError && <p role="alert" className="text-red-600 dark:text-red-400">{liveKitHealthError}</p>}
-              {!liveKitHealthLoading && !liveKitHealthError && !liveKitHealth && <p className="text-slate-500">Connection has not been checked yet.</p>}
-            </div>
-            <div className="mt-5 grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-end">
-              <label className="block space-y-1 text-xs font-semibold text-slate-700 dark:text-slate-200">Client consultation
-                <select value={copilotClientId} onChange={e => setCopilotClientId(e.target.value)} className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm font-normal dark:border-slate-700 dark:bg-slate-950">
-                  <option value="">Select an active client</option>
-                  {clients.filter(client => client.status === 'active').map(client => <option key={client.id} value={client.id}>{client.company || client.name} · {client.name}</option>)}
-                </select>
-              </label>
-              <button type="button" disabled={!copilotClientId} onClick={() => setGuidanceClient(clients.find(client => client.id === copilotClientId) || null)} className="rounded-lg bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white disabled:cursor-not-allowed disabled:opacity-50">Open consultation panel</button>
-            </div>
-            {guidanceClient?.id === copilotClientId && <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800"><div className="mb-2 flex items-center justify-between gap-2"><div><p className="text-sm font-semibold text-slate-900 dark:text-white">{guidanceClient.company || guidanceClient.name}</p><p className="text-[11px] text-slate-500">Join the same room as the client. The client must join first and consent to Boson processing.</p></div><button type="button" onClick={() => setGuidanceClient(null)} className="text-xs text-slate-500 underline">Close panel</button></div><LiveKitGuidanceCall endpoint={"/api/admin/clients/"+encodeURIComponent(guidanceClient.id)+"/guidance-room"} title={"Consultation · "+(guidanceClient.company || guidanceClient.name)} description="Join the client's existing audio room. Keep this page open to receive private Boson suggestions." copilotMode="admin"/></div>}
-          </section>
-          <section className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-xs leading-5 text-slate-600 dark:border-slate-800 dark:bg-slate-900/50 dark:text-slate-300">
-            <strong className="text-slate-800 dark:text-white">How to start a test:</strong> Select a client and open the consultation panel here. Have that client join their portal call and explicitly enable Boson consent. Then join from this panel. Text suggestions should appear below the call controls. This connection check verifies Cloudflare-to-LiveKit API access; it does not itself test Boson inference or audio routing.
-          </section>
         </div>
       )}
 
@@ -661,7 +607,12 @@ Novel Web Agency`;
               <div className="text-[10px] text-slate-500">Based on each client's latest successful maintenance payment; cancellations are not yet synchronized from a payment provider.</div>
             </div>
           </div>
-
+          <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Workflow queue</h3><p className="mt-1 text-xs text-slate-500">Items that need the next agency action.</p></div><button onClick={()=>void fetchAllData()} className="rounded-lg border px-3 py-2 text-xs font-semibold">Refresh dashboard</button></div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {[{label:'Builds awaiting agency review',value:overview?.workflow_queue?.builds_awaiting_agency_review??0,tab:'websites',hint:'Review, then approve and send to the client'},{label:'Previews with clients',value:overview?.workflow_queue?.previews_awaiting_client_review??0,tab:'websites',hint:'Awaiting client approval or requested changes'},{label:'Open client conversations',value:overview?.workflow_queue?.open_client_requests??0,tab:'requests',hint:'Reply to questions and update request status'},{label:'Orders awaiting payment',value:overview?.workflow_queue?.orders_awaiting_payment??0,tab:'orders',hint:'Payment status is updated by Whop verification'}].map(item=><button key={item.label} onClick={()=>setActiveTab(item.tab as any)} className="rounded-xl border p-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800"><p className="text-xs font-semibold text-slate-600 dark:text-slate-300">{item.label}</p><p className="mt-2 text-2xl font-bold tabular-nums">{item.value}</p><p className="mt-1 text-[10px] leading-4 text-slate-500">{item.hint}</p><span className="mt-3 block text-xs font-semibold text-indigo-700">Open queue →</span></button>)}
+            </div>
+          </section>
         </div>
       )}
 
@@ -747,7 +698,6 @@ Novel Web Agency`;
             <button disabled={creatingClient} type="submit" className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50">{creatingClient ? 'Creating…' : 'Create Client Account'}</button>
           </form>
           {clientActionMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">{clientActionMessage}</div>}
-          {guidanceClient && <div className="mt-3"><div className="mb-2 flex items-center justify-between gap-2"><p className="text-xs font-semibold text-slate-700 dark:text-slate-200">Live guidance · {guidanceClient.company || guidanceClient.name}</p><button type="button" onClick={()=>setGuidanceClient(null)} className="text-xs text-slate-500 underline">Close</button></div><LiveKitGuidanceCall endpoint={"/api/admin/clients/"+encodeURIComponent(guidanceClient.id)+"/guidance-room"} title={"Join "+(guidanceClient.company || guidanceClient.name)} description="Join this client private guidance room from the admin workspace." copilotMode="admin"/></div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
@@ -775,8 +725,7 @@ Novel Web Agency`;
                       </select>
                     </td>
                     <td className="py-3 px-3 text-[11px] font-semibold"><span className={c.onboarding_stage === 'existing' || c.onboarding_stage === 'complete' ? 'text-emerald-700' : 'text-amber-700'}>{({invited:'Invitation sent',portfolio:'Portfolio',business_info:'Business information',contract:'Contract',contract_hold:'Contract on hold',payment:'Payment step',onboarding:'Onboarding',complete:'Onboarded',existing:'Existing client'} as Record<string,string>)[c.onboarding_stage || 'existing'] || 'Existing client'}</span></td>
-                    <td className="py-3 px-3"><button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create manual login link</button></td>
-                    <td className="py-3 px-3"><button type="button" disabled={c.status !== "active"} onClick={()=>setGuidanceClient(c)} className="rounded bg-emerald-700 px-2.5 py-1 text-[11px] font-semibold text-white whitespace-nowrap disabled:opacity-40">Join guidance</button></td>
+                    <td className="py-3 px-3"><button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create reusable portal link</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -855,7 +804,7 @@ Novel Web Agency`;
             <table className="w-full text-left text-xs">
               <thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-3">Website</th><th className="py-3 px-3">Client</th><th className="py-3 px-3">Slug</th><th className="py-3 px-3">Status</th><th className="py-3 px-3">Deployment / client preview</th></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {websites.map(site => <tr key={site.id}><td className="py-3 px-3 font-semibold">{site.name}</td><td className="py-3 px-3">{clients.find(client => client.id === site.client_id)?.company || site.client_id}</td><td className="py-3 px-3 font-mono">/{site.slug}</td><td className="py-3 px-3 uppercase">{site.status}<button onClick={()=>{window.location.href='/website-editor?website_id='+encodeURIComponent(site.id);}} className="block mt-2 text-xs text-indigo-600 underline">Open production engine</button></td><td className="py-3 px-3 min-w-64 space-y-2"><div className="text-[10px] text-slate-500">Approval: {site.approval_status||"not_ready"}</div>{site.preview_url&&<a href={site.preview_url} target="_blank" rel="noreferrer" className="block text-emerald-700 dark:text-emerald-400 text-xs font-semibold underline" >Open approved preview</a>}<button onClick={async()=>{try{const response=await fetch('/api/admin/websites/'+encodeURIComponent(site.id)+'/builds',{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.message||'Build failed');setWebsiteBuilds(v=>({...v,[site.id]:[{...data.build,preview_url:data.preview_url},...(v[site.id]||[])]}));setWebsiteMessage('Legacy client-review preview created. It is a temporary one-time link, separate from the deployed website URL.');await navigator.clipboard.writeText(data.preview_url).catch(()=>{});}catch(error:any){setWebsiteMessage(error.message);}}} className="rounded bg-indigo-600 text-white px-3 py-2 text-xs">Create temporary client-review preview</button>{(websiteBuilds[site.id]||[]).slice(0,1).map((build:any)=><div key={build.id} className="rounded border p-2 space-y-2"><div className="text-[10px]">Build #{build.build_number} · {build.status}</div><button onClick={async()=>{try{const response=await fetch('/api/admin/websites/'+site.id+'/builds/'+build.id+'/preview-link',{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.message||'Could not create preview link');await navigator.clipboard.writeText(data.preview_url);setWebsiteBuilds(v=>({...v,[site.id]:(v[site.id]||[]).map(item=>item.id===build.id?{...item,preview_url:data.preview_url}:item)}));setWebsiteMessage('Preview link copied. Share it securely with the client.');}catch(error:any){setWebsiteMessage(error.message);}}} className="text-indigo-600 text-xs underline">Copy preview link</button>{build.preview_url&&<a href={build.preview_url} target="_blank" rel="noreferrer" className="ml-3 text-xs text-indigo-600 underline">Open preview</a>}{build.status==='ready'&&<button onClick={async()=>{const response=await fetch('/api/admin/websites/'+site.id+'/builds/'+build.id+'/internal-approve',{method:'POST'});const data=await response.json();if(!response.ok){setWebsiteMessage(data.message||'Internal approval failed');return;}setWebsiteMessage('Internal approval recorded. Send the preview link to the client for review.');await fetchAllData();}} className="ml-3 text-xs font-semibold text-emerald-700">Approve internally</button>}</div>)}</td></tr>)}
+                {websites.map(site => <tr key={site.id}><td className="py-3 px-3 font-semibold">{site.name}</td><td className="py-3 px-3">{clients.find(client => client.id === site.client_id)?.company || site.client_id}</td><td className="py-3 px-3 font-mono">/{site.slug}</td><td className="py-3 px-3 uppercase">{site.status}<button onClick={()=>{window.location.href='/website-editor?website_id='+encodeURIComponent(site.id);}} className="block mt-2 text-xs text-indigo-600 underline">Open production engine</button></td><td className="py-3 px-3 min-w-64 space-y-2"><div className="text-[10px] text-slate-500">Approval: {site.approval_status||"not_ready"}</div>{site.preview_url&&<a href={site.preview_url} target="_blank" rel="noreferrer" className="block text-emerald-700 dark:text-emerald-400 text-xs font-semibold underline" >Open approved preview</a>}<button onClick={async()=>{try{const response=await fetch('/api/admin/websites/'+encodeURIComponent(site.id)+'/builds',{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.message||'Build failed');setWebsiteBuilds(v=>({...v,[site.id]:[{...data.build,preview_url:data.preview_url},...(v[site.id]||[])]}));setWebsiteMessage('Legacy client-review preview created. It is a temporary one-time link, separate from the deployed website URL.');await navigator.clipboard.writeText(data.preview_url).catch(()=>{});}catch(error:any){setWebsiteMessage(error.message);}}} className="rounded bg-indigo-600 text-white px-3 py-2 text-xs">Create temporary client-review preview</button>{(websiteBuilds[site.id]||[]).slice(0,1).map((build:any)=><div key={build.id} className="rounded border p-2 space-y-2"><div className="text-[10px]">Build #{build.build_number} · {build.status}</div><button onClick={async()=>{try{const response=await fetch('/api/admin/websites/'+site.id+'/builds/'+build.id+'/preview-link',{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.message||'Could not create preview link');await navigator.clipboard.writeText(data.preview_url);setWebsiteBuilds(v=>({...v,[site.id]:(v[site.id]||[]).map(item=>item.id===build.id?{...item,preview_url:data.preview_url}:item)}));setWebsiteMessage('Preview link copied. Share it securely with the client.');}catch(error:any){setWebsiteMessage(error.message);}}} className="text-indigo-600 text-xs underline">Copy preview link</button>{build.preview_url&&<a href={build.preview_url} target="_blank" rel="noreferrer" className="ml-3 text-xs text-indigo-600 underline">Open preview</a>}{build.status==='ready'&&<div className="mt-2 flex flex-wrap items-center gap-2"><label className="text-[10px] text-slate-500">Send preview to<select aria-label={'Client to receive '+site.name+' preview'} value={websiteApprovalTargets[site.id]??site.client_id} onChange={e=>setWebsiteApprovalTargets(v=>({...v,[site.id]:e.target.value}))} className="ml-2 rounded border bg-transparent p-2 text-xs">{clients.map(client=><option key={client.id} value={client.id}>{client.company} · {client.contact_email}</option>)}</select></label><button onClick={async()=>{const clientId=websiteApprovalTargets[site.id]??site.client_id;if(clientId!==site.client_id){setWebsiteMessage('This website belongs to a different client. Select its owning client before sending the preview.');return;}if(!window.confirm('Approve this exact build and make its preview available in '+(clients.find(c=>c.id===clientId)?.company||'the selected client')+' private workspace?'))return;const response=await fetch('/api/admin/websites/'+site.id+'/builds/'+build.id+'/internal-approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:clientId})});const data=await response.json();if(!response.ok){setWebsiteMessage(data.message||'Internal approval failed');return;}setWebsiteMessage('Approved and sent to '+(clients.find(c=>c.id===clientId)?.company||'the selected client')+'. The preview is now visible in that client’s private workspace.');await fetchAllData();}} className="rounded bg-emerald-700 px-3 py-2 text-xs font-semibold text-white">Approve & send to client</button></div>}</div>)}</td></tr>)}
               </tbody>
             </table>
           </div>
@@ -987,40 +936,15 @@ Novel Web Agency`;
       {/* TAB 6: REQUESTS */}
       {activeTab === 'requests' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Change Requests</h3>
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client requests & conversations</h3>
           <div className="space-y-4">
-            {requests.map(req => {
-              const client = clients.find(c => c.id === req.client_id);
-              return (
-                <div key={req.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="font-semibold text-slate-900 dark:text-white text-sm">{req.title}</span>
-                      <div className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">Client: {client?.company || req.client_id}</div>
-                    </div>
-                    <span className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 uppercase">
-                      {req.status}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">{req.description}</p>
-                  
-                  <div className="flex items-center gap-3 pt-2">
-                    <button
-                      onClick={() => handleUpdateRequestStatus(req.id, 'in_progress', 'Engineering team is reviewing your request.')}
-                      className="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-medium hover:bg-indigo-700"
-                    >
-                      Set In Progress
-                    </button>
-                    <button
-                      onClick={() => handleUpdateRequestStatus(req.id, 'completed', 'Completed and deployed to production.')}
-                      className="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-medium hover:bg-emerald-700"
-                    >
-                      Mark Completed
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            {requests.map(req => { const client=clients.find(c=>c.id===req.client_id); return (
+              <div key={req.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-3">
+                <div className="flex items-center justify-between"><div><span className="font-semibold text-sm">{req.title}</span><div className="text-xs text-indigo-600 font-medium">Client: {client?.company||req.client_id}</div></div><span className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-100 text-amber-800 uppercase">{req.status}</span></div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-wrap">{req.description}</p>
+                <div className="flex flex-wrap gap-2"><button onClick={()=>handleUpdateRequestStatus(req.id,'in_progress','Engineering team is reviewing your request.')} className="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-medium">Set In Progress</button><button onClick={()=>handleUpdateRequestStatus(req.id,'completed','Completed and deployed to production.')} className="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-medium">Mark Completed</button><button onClick={()=>requestThreads[req.id]?setRequestThreads(v=>({...v,[req.id]:undefined as any})):void loadRequestThread(req.id)} className="px-3 py-1 border rounded text-xs font-medium">{requestThreads[req.id]?'Hide conversation':'Open client conversation'}</button></div>
+                {requestThreads[req.id]&&<div className="rounded-xl border bg-white dark:bg-slate-900 p-3"><div className="max-h-72 space-y-2 overflow-y-auto">{requestThreads[req.id].map((m:any)=><div key={m.id} className={'max-w-[90%] rounded-lg p-3 text-xs '+(m.author_role==='admin'?'ml-auto bg-indigo-100 text-indigo-950':'bg-slate-100 dark:bg-slate-800')}><p className="mb-1 text-[10px] font-semibold uppercase opacity-60">{m.author_role==='admin'?'Agency':'Client'}</p><p className="whitespace-pre-wrap">{m.message}</p><p className="mt-1 text-[10px] opacity-60">{new Date(m.created_at).toLocaleString()}</p></div>)}</div><div className="mt-3 flex gap-2"><input value={requestDrafts[req.id]||''} onChange={e=>setRequestDrafts(v=>({...v,[req.id]:e.target.value}))} maxLength={4000} placeholder="Reply to the client…" className="min-w-0 flex-1 rounded-lg border bg-transparent p-2 text-xs"/><button disabled={requestThreadBusy===req.id||(requestDrafts[req.id]||'').trim().length<2} onClick={()=>void sendRequestMessage(req.id)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{requestThreadBusy===req.id?'Sending…':'Send reply'}</button></div></div>}
+              </div>);})}
           </div>
         </div>
       )}
@@ -1158,16 +1082,16 @@ Novel Web Agency`;
           <div className="w-full max-w-xl overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-700 dark:bg-slate-900">
             <div className="bg-slate-950 px-6 py-6 text-white">
               <div className="flex items-start justify-between gap-4">
-                <div><div className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-300">Client onboarding</div><h3 id="invitation-title" className="mt-2 text-2xl font-semibold">Your invitation is ready</h3><p className="mt-2 text-sm text-slate-300">A secure sign-in link has been created for {invitation.name}.</p></div>
+                <div><div className="text-xs font-semibold uppercase tracking-[0.18em] text-indigo-300">Client onboarding</div><h3 id="invitation-title" className="mt-2 text-2xl font-semibold">Your client portal link is ready</h3><p className="mt-2 text-sm text-slate-300">A reusable secure sign-in link has been created for {invitation.name}.</p></div>
                 <button type="button" onClick={() => setInvitation(null)} aria-label="Close invitation" className="rounded-lg px-3 py-1 text-slate-300 hover:bg-white/10">✕</button>
               </div>
             </div>
             <div className="space-y-5 p-6">
               <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-700 dark:bg-slate-800/60">
                 <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Recipient</div><div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white">{invitation.name}</div><div className="text-xs text-slate-500">{invitation.email}</div>
-                <div className="mt-4 flex flex-wrap gap-2 text-[11px]"><span className="rounded-full bg-emerald-100 px-3 py-1 font-semibold text-emerald-800">12-hour expiry</span><span className="rounded-full bg-indigo-100 px-3 py-1 font-semibold text-indigo-800">Single use</span></div>
+                <div className="mt-4 flex flex-wrap gap-2 text-[11px]"><span className="rounded-full bg-emerald-100 px-3 py-1 font-semibold text-emerald-800">No expiry</span><span className="rounded-full bg-indigo-100 px-3 py-1 font-semibold text-indigo-800">Reusable</span></div>
               </div>
-              <div className="space-y-2"><div className="text-xs font-semibold text-slate-700 dark:text-slate-300">Email preview</div><div className="rounded-2xl border border-slate-200 p-5 dark:border-slate-700"><div className="text-sm font-semibold text-slate-900 dark:text-white">Your Novel Web Agency client portal is ready</div><p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Hello {invitation.name}, your private client workspace is ready. Use the secure link below to sign in.</p><div className="my-4"><span className="inline-flex rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">OPEN YOUR CLIENT PORTAL</span></div><p className="break-all text-xs text-indigo-600">{invitation.url}</p><p className="mt-3 text-xs text-slate-500">This link expires in 12 hours and can only be used once.</p></div></div>
+              <div className="space-y-2"><div className="text-xs font-semibold text-slate-700 dark:text-slate-300">Email preview</div><div className="rounded-2xl border border-slate-200 p-5 dark:border-slate-700"><div className="text-sm font-semibold text-slate-900 dark:text-white">Your Novel Web Agency client portal is ready</div><p className="mt-3 text-sm text-slate-600 dark:text-slate-300">Hello {invitation.name}, your private client workspace is ready. Use the secure link below to sign in.</p><div className="my-4"><span className="inline-flex rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white">OPEN YOUR CLIENT PORTAL</span></div><p className="break-all text-xs text-indigo-600">{invitation.url}</p><p className="mt-3 text-xs text-slate-500">This reusable link has no expiry date. The agency can revoke it by creating a replacement.</p></div></div>
               <div className="grid gap-3 sm:grid-cols-2">
                 <button type="button" onClick={copyInvitationEmail} className="rounded-xl border border-slate-300 px-4 py-3 text-sm font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">{invitationCopied ? 'Email message copied' : 'Copy email message'}</button>
                 <a href={`https://mail.google.com/mail/?view=cm&fs=1&to=${encodeURIComponent(invitation.email)}&su=${encodeURIComponent('Your Novel Web Agency client portal is ready')}&body=${encodeURIComponent(getInvitationEmail())}`} target="_blank" rel="noopener noreferrer" className="rounded-xl bg-indigo-600 px-4 py-3 text-center text-sm font-semibold text-white hover:bg-indigo-700">Open Gmail draft</a>

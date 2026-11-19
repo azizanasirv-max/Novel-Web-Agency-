@@ -3,6 +3,7 @@ import { getDb } from './db';
 import { Env, requireAdmin, requireAuth } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 import { registerSourceEngineRoutes } from './sourceEngine';
+import { notifyWebsiteOwner } from './notifications';
 
 const MAX_SNAPSHOT_BYTES = 64 * 1024;
 const PREVIEW_TTL_MS = 5 * 24 * 60 * 60 * 1000;
@@ -48,6 +49,7 @@ function validateSnapshot(raw: string): { snapshot: Record<string, any> | null; 
 }
 
 export function registerProductionEngineRoutes(app: Hono<Env>) {
+  // Keep the isolated build/provisioning backend; the production UI no longer exposes source editing.
   registerSourceEngineRoutes(app);
   app.get('/api/admin/websites/:id/builds', requireAdmin, async c => {
     const db = getDb(c.env?.DB);
@@ -153,6 +155,10 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const build = await db.queryFirst<any>('SELECT * FROM website_builds WHERE id = ? AND website_id = ?', [c.req.param('buildId'), c.req.param('id')]);
     if (!build) return c.json({ error: 'Not Found', message: 'Build not found.' }, 404);
     if (build.status !== 'ready') return c.json({ error: 'Conflict', message: 'Only a ready build can receive internal approval.' }, 409);
+    const body=await c.req.json().catch(()=>({}));
+    const selectedClientId=typeof body.client_id==='string'?body.client_id:'';
+    if(!selectedClientId)return c.json({error:'Client Selection Required',message:'Choose the client account that should receive this preview.'},400);
+    if(selectedClientId!==build.client_id)return c.json({error:'Client Mismatch',message:'This website build can only be sent to the client tenant that owns the website.'},403);
     const latest = await db.queryFirst<any>('SELECT id FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1', [build.website_id]);
     if (latest?.id !== build.id) return c.json({ error: 'Conflict', message: 'A newer build exists. Review the latest build instead.' }, 409);
     const now = new Date().toISOString();
@@ -167,7 +173,8 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, now, build.id]);
     await db.execute("UPDATE websites SET approval_status = 'review', approved_at = NULL, updated_at = ? WHERE id = ?", [now, build.website_id]);
     await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash, preview_expires_at: previewExpiresAt }, c.req.header('cf-connecting-ip') || null);
-    return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: previewExpiresAt, message: 'Agency approval recorded. The approved preview is now attached to the client onboarding flow.' });
+    await notifyWebsiteOwner(db,c.env,build.client_id,build.website_id,'Your website preview is ready to review','Your website preview has passed Novel Web Agency internal review and is now available in your private client workspace. Sign in to review it and either approve the preview or request changes. Production publishing and domain connection remain separate steps.');
+    return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: previewExpiresAt, message: "Agency approval recorded and this exact preview has been sent to the selected client's private onboarding workspace." });
   });
 
   app.post('/api/portal/websites/:id/builds/:buildId/client-approve', requireAuth, async c => {
@@ -190,6 +197,8 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const db = getDb(c.env?.DB);
     const domain = await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?', [c.req.param('id')]);
     if (!domain) return c.json({ error: 'Not Found', message: 'Domain request not found.' }, 404);
+    const websiteApproval=await db.queryFirst<any>('SELECT approval_status FROM websites WHERE id=? AND client_id=?',[domain.website_id,domain.client_id]);
+    if(websiteApproval?.approval_status!=='approved')return c.json({error:'Preview Approval Required',message:'The client must approve the exact website preview before domain verification.'},409);
     const token = c.env?.CF_API_TOKEN;
     const zoneId = c.env?.CF_SAAS_ZONE_ID;
     const target = (c.env?.CF_SAAS_TARGET || c.env?.CF_SAAS_ORIGIN || '').trim().toLowerCase().replace(/\.$/, '');

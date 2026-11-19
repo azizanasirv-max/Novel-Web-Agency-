@@ -132,212 +132,6 @@ registerMediaRoutes(app);
 registerBookingRoutes(app);
 registerBusinessOperationsRoutes(app);
 
-function base64UrlEncode(value: string | Uint8Array): string {
-  const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 0x8000) {
-    binary += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-  }
-  return btoa(binary).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-}
-
-async function createLiveKitParticipantToken(apiKey: string, apiSecret: string, roomName: string, identity: string, displayName: string, roomConfig?: any): Promise<string> {
-  const now = Math.floor(Date.now() / 1000);
-  const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-  const claims: Record<string, any> = {
-    iss: apiKey,
-    sub: identity,
-    name: displayName.slice(0, 120),
-    nbf: now - 10,
-    exp: now + 60 * 60,
-    video: {
-      room: roomName,
-      roomJoin: true,
-      canPublish: true,
-      canSubscribe: true,
-      canPublishData: false,
-      canPublishSources: ['microphone']
-    }
-  };
-  if (roomConfig) claims.roomConfig = roomConfig;
-  const payload = base64UrlEncode(JSON.stringify(claims));
-  const signingInput = header + '.' + payload;
-  const key = await globalThis.crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(apiSecret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-  const signature = await globalThis.crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signingInput));
-  return signingInput + '.' + base64UrlEncode(new Uint8Array(signature));
-}
-
-async function createGuidanceCredentials(c: any, clientId: string, actor: any, admin: boolean, copilotConsent = false) {
-  const serverUrl = c.env?.LIVEKIT_URL || (typeof process !== 'undefined' ? process.env?.LIVEKIT_URL : undefined);
-  const apiKey = c.env?.LIVEKIT_API_KEY || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_KEY : undefined);
-  const apiSecret = c.env?.LIVEKIT_API_SECRET || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_SECRET : undefined);
-  if (!serverUrl || !apiKey || !apiSecret) {
-    return c.json({ error: 'Configuration Required', message: 'Live audio is not configured. Please contact the agency.' }, 503);
-  }
-  if (!/^wss:\/\//i.test(serverUrl)) {
-    return c.json({ error: 'Configuration Required', message: 'The LiveKit server URL must start with wss://.' }, 503);
-  }
-
-  const db = getDb(c.env?.DB);
-  const client = await db.queryFirst<any>('SELECT id, name, company, status FROM clients WHERE id = ?', [clientId]);
-  if (!client || client.status !== 'active') return c.json({ error: 'Not Found', message: 'This active client account could not be found.' }, 404);
-
-  const now = new Date();
-  const roomExpiry = new Date(now.getTime() + 24 * 60 * 60 * 1000);
-  const tokenExpiry = new Date(now.getTime() + 60 * 60 * 1000);
-  let room = await db.queryFirst<any>(
-    "SELECT room_name, expires_at FROM client_livekit_rooms WHERE client_id = ? AND expires_at > ?",
-    [clientId, now.toISOString()]
-  );
-  if (!room) {
-    const roomName = 'lk-' + crypto.randomUUID().replaceAll('-', '');
-    await db.execute(
-      'INSERT INTO client_livekit_rooms (client_id, room_name, server_url, expires_at, updated_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(client_id) DO UPDATE SET room_name=excluded.room_name, server_url=excluded.server_url, expires_at=excluded.expires_at, updated_at=excluded.updated_at',
-      [clientId, roomName, serverUrl, roomExpiry.toISOString(), now.toISOString()]
-    );
-    room = { room_name: roomName, expires_at: roomExpiry.toISOString() };
-  }
-
-  // Identities and room names are opaque; display names are carried separately.
-  const identity = (admin ? 'admin-' : 'client-') + crypto.randomUUID().replaceAll('-', '');
-  const displayName = admin ? 'Novel Web Agency' : (actor?.name || client.name || 'Client');
-  const token = await createLiveKitParticipantToken(apiKey, apiSecret, room.room_name, identity, displayName);
-  let copilotStatus: 'not_enabled' | 'dispatched' | 'unavailable' = copilotConsent && !admin ? 'unavailable' : 'not_enabled';
-
-  // Explicit dispatch is triggered only after the client has acknowledged the AI copilot notice.
-  // It is a separate participant and does not publish audio to the consultation.
-  if (!admin && copilotConsent) {
-    // Replace the join grant with a room-admin service grant for the dispatch RPC.
-    const dispatchClaims = {
-      iss: apiKey,
-      sub: 'nexus-dispatch-' + crypto.randomUUID().replaceAll('-', ''),
-      nbf: Math.floor(Date.now() / 1000) - 10,
-      exp: Math.floor(Date.now() / 1000) + 60,
-      video: { room: room.room_name, roomAdmin: true }
-    };
-    const dispatchHeader = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-    const dispatchPayload = base64UrlEncode(JSON.stringify(dispatchClaims));
-    const dispatchInput = dispatchHeader + '.' + dispatchPayload;
-    const dispatchKey = await globalThis.crypto.subtle.importKey('raw', new TextEncoder().encode(apiSecret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-    const dispatchSignature = await globalThis.crypto.subtle.sign('HMAC', dispatchKey, new TextEncoder().encode(dispatchInput));
-    const roomAdminToken = dispatchInput + '.' + base64UrlEncode(new Uint8Array(dispatchSignature));
-    const dispatchUrl = serverUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\/$/, '') + '/twirp/livekit.AgentDispatch/CreateDispatch';
-    const dispatchResponse = await fetch(dispatchUrl, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + roomAdminToken, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        room: room.room_name,
-        agent_name: 'nexus-boson-copilot',
-        metadata: JSON.stringify({ client_identity: identity })
-      })
-    });
-    if (!dispatchResponse.ok) {
-      const detail = await dispatchResponse.text().catch(() => '');
-      console.error('[BOSON_AGENT_DISPATCH_FAILED]', { status: dispatchResponse.status, detail: detail.slice(0, 500) });
-      copilotStatus = 'unavailable';
-    } else {
-      copilotStatus = 'dispatched';
-    }
-    if (copilotStatus === 'dispatched') await logAuditEvent(db, actor.id, clientId, 'BOSON_COPILOT_DISPATCHED', 'LIVEKIT_ROOM', room.room_name, { agent_name: 'nexus-boson-copilot', consent: true }, c.req.header('cf-connecting-ip') || null);
-  }
-
-  await logAuditEvent(
-    db,
-    actor.id,
-    clientId,
-    admin ? 'LIVEKIT_GUIDANCE_ADMIN_TOKEN_ISSUED' : 'LIVEKIT_GUIDANCE_CLIENT_TOKEN_ISSUED',
-    'LIVEKIT_ROOM',
-    room.room_name,
-    { token_expires_at: tokenExpiry.toISOString(), media_mode: 'audio_only' },
-    c.req.header('cf-connecting-ip') || null
-  );
-
-  return c.json({
-    success: true,
-    serverUrl,
-    token,
-    roomName: room.room_name,
-    expiresAt: tokenExpiry.toISOString(),
-    roomExpiresAt: room.expires_at,
-    mediaMode: 'audio_only',
-    copilotStatus
-  });
-}
-
-// Admin-only connectivity probe: proves the Cloudflare Worker can authenticate
-// against the configured LiveKit project without exposing credentials to the browser.
-app.get('/api/admin/livekit/health', requireAdmin, async (c) => {
-  const serverUrl = c.env?.LIVEKIT_URL || (typeof process !== 'undefined' ? process.env?.LIVEKIT_URL : undefined);
-  const apiKey = c.env?.LIVEKIT_API_KEY || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_KEY : undefined);
-  const apiSecret = c.env?.LIVEKIT_API_SECRET || (typeof process !== 'undefined' ? process.env?.LIVEKIT_API_SECRET : undefined);
-  const configured = { serverUrl: Boolean(serverUrl), apiKey: Boolean(apiKey), apiSecret: Boolean(apiSecret) };
-  if (!serverUrl || !apiKey || !apiSecret) {
-    return c.json({ success: false, status: 'missing_configuration', configured }, 503);
-  }
-  if (!/^wss:\/\//i.test(serverUrl)) {
-    return c.json({ success: false, status: 'invalid_server_url', configured }, 503);
-  }
-
-  try {
-    const now = Math.floor(Date.now() / 1000);
-    const header = base64UrlEncode(JSON.stringify({ alg: 'HS256', typ: 'JWT' }));
-    const claims = {
-      iss: apiKey,
-      sub: 'nexus-health-' + crypto.randomUUID().replaceAll('-', ''),
-      nbf: now - 10,
-      exp: now + 60,
-      video: { roomList: true }
-    };
-    const payload = base64UrlEncode(JSON.stringify(claims));
-    const signingInput = header + '.' + payload;
-    const key = await globalThis.crypto.subtle.importKey(
-      'raw',
-      new TextEncoder().encode(apiSecret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
-    );
-    const signature = await globalThis.crypto.subtle.sign('HMAC', key, new TextEncoder().encode(signingInput));
-    const token = signingInput + '.' + base64UrlEncode(new Uint8Array(signature));
-    const apiUrl = serverUrl.replace(/^wss:/i, 'https:').replace(/^ws:/i, 'http:').replace(/\/$/, '') + '/twirp/livekit.RoomService/ListRooms';
-    const response = await fetch(apiUrl, {
-      method: 'POST',
-      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
-      body: JSON.stringify({}),
-      signal: AbortSignal.timeout(8000)
-    });
-    if (!response.ok) {
-      const detail = await response.text().catch(() => '');
-      console.error('[LIVEKIT_HEALTH_CHECK_FAILED]', { status: response.status, detail: detail.slice(0, 300) });
-      return c.json({ success: false, status: 'authentication_failed', configured, upstreamStatus: response.status }, 502);
-    }
-    const result = await response.json().catch(() => ({})) as any;
-    return c.json({
-      success: true,
-      status: 'connected',
-      configured,
-      serverUrl,
-      visibleRoomCount: Array.isArray(result.rooms) ? result.rooms.length : null,
-      checkedAt: new Date().toISOString()
-    });
-  } catch (error: any) {
-    console.error('[LIVEKIT_HEALTH_CHECK_ERROR]', error);
-    return c.json({ success: false, status: 'connection_error', configured, message: 'Cloudflare could not complete the LiveKit connection check.' }, 502);
-  }
-});
-
-app.post('/api/portal/guidance-room', requireAuth, async (c) => {
-  const actor = c.get('user');
-  if (actor.role !== 'client' || !actor.client_id) return c.json({ error: 'Forbidden', message: 'Client access is required.' }, 403);
-  return createGuidanceCredentials(c, actor.client_id, actor, false);
-});
-app.post('/api/admin/clients/:id/guidance-room', requireAdmin, async (c) => createGuidanceCredentials(c, c.req.param('id') || '', c.get('user'), true));
 
 
 /**
@@ -462,73 +256,34 @@ app.post('/api/auth/admin-login', async (c) => {
  * Verify Client Invitation Token & Establish Session Cookie
  */
 app.post('/api/auth/verify-invitation', async (c) => {
-  const db = getDb(c.env?.DB);
-  const clientIp = c.req.header('cf-connecting-ip') || '127.0.0.1';
-  const isProd = isProductionEnv(c);
-  const rateLimitSecret = c.env?.RATE_LIMIT_SECRET || (typeof process !== 'undefined' ? process.env?.RATE_LIMIT_SECRET : undefined);
-  const rateLimitOpts = { secret: rateLimitSecret, isProduction: isProd };
-
-  // Distributed rate limiting on verification attempts (max 20 per minute per IP to prevent brute-force)
-  const verifyLimit = await checkRateLimit(db, 'magic_link_verify_ip', clientIp, 20, 60000, rateLimitOpts);
-  if (!verifyLimit.allowed) {
-    return c.json({ error: 'Too Many Requests', message: 'Too many verification attempts. Please wait before retrying.' }, 429);
+  const db=getDb(c.env?.DB),clientIp=c.req.header('cf-connecting-ip')||'127.0.0.1';
+  const isProd=isProductionEnv(c),rateLimitSecret=c.env?.RATE_LIMIT_SECRET||(typeof process!=='undefined'?process.env?.RATE_LIMIT_SECRET:undefined);
+  const limit=await checkRateLimit(db,'magic_link_verify_ip',clientIp,20,60000,{secret:rateLimitSecret,isProduction:isProd});
+  if(!limit.allowed)return c.json({error:'Too Many Requests',message:'Too many sign-in attempts. Please wait before retrying.'},429);
+  const body=await c.req.json().catch(()=>({})),parse=VerifyMagicLinkSchema.safeParse(body);
+  if(!parse.success)return c.json({error:'Validation Error',details:parse.error.format()},400);
+  const rawToken=parse.data.token,tokenHash=hashToken(rawToken),now=new Date().toISOString();
+  const permanent=await db.queryFirst<any>(
+    'SELECT a.id,a.client_id,a.user_id FROM client_portal_access a JOIN users u ON u.id=a.user_id JOIN clients cl ON cl.id=a.client_id WHERE a.token_hash=? AND a.revoked_at IS NULL AND u.role=? AND u.client_id=a.client_id AND cl.status=?',
+    [tokenHash,'client','active']);
+  let user:any=null,session:any=null,cookieValue='';
+  if(permanent){
+    user=await db.queryFirst<User>('SELECT * FROM users WHERE id=? AND role=? AND client_id=?',[permanent.user_id,'client',permanent.client_id]);
+    if(user){
+      cookieValue=generateToken();const sessionId='sess-'+crypto.randomUUID();
+      const sessionExpiresAt=new Date(Date.now()+SESSION_EXPIRY_DAYS*24*60*60*1000).toISOString();
+      await db.execute('INSERT INTO sessions(id,user_id,token,expires_at,ip_address,user_agent,created_at) VALUES(?,?,?,?,?,?,?)',[sessionId,user.id,hashToken(cookieValue),sessionExpiresAt,clientIp,c.req.header('user-agent')||null,now]);
+      session={id:sessionId,expires_at:sessionExpiresAt};
+      await db.execute('UPDATE client_portal_access SET last_used_at=? WHERE id=?',[now,permanent.id]);
+    }
+  } else {
+    const auth=await verifyMagicLink(db,rawToken,clientIp,c.req.header('user-agent')||null);
+    if(auth&&auth.user.role==='client'){user=auth.user;session=auth.session;cookieValue=auth.cookieValue;}
   }
-
-  const body = await c.req.json().catch(() => ({}));
-  const parse = VerifyMagicLinkSchema.safeParse(body);
-
-  if (!parse.success) {
-    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
-  }
-
-  const ipAddress = clientIp;
-  const userAgent = c.req.header('user-agent') || null;
-
-  // F-03: Atomic claim inside verifyMagicLink
-  const authResult = await verifyMagicLink(db, parse.data.token, ipAddress, userAgent);
-
-  if (!authResult) {
-    return c.json(
-      {
-        error: 'Invalid or Expired Link',
-        message: 'This magic link is invalid, expired, or has already been used. Please request a new link.'
-      },
-      400
-    );
-  }
-
-  // Invitation redemption is exclusively for client accounts. Administrator
-  // authentication must use the separate password-protected admin endpoint.
-  if (authResult.user.role !== 'client') {
-    return c.json({ error: 'Forbidden', message: 'This invitation is not a client access credential.' }, 403);
-  }
-
-  // F-05: Set HTTP-only Cookie with production flag derived from c.env.ENVIRONMENT
-  setCookie(c, CLIENT_SESSION_COOKIE_NAME, authResult.cookieValue, {
-    httpOnly: true,
-    secure: isProd || getPublicOrigin(c).startsWith('https://'),
-    sameSite: 'Lax',
-    path: '/',
-    maxAge: 30 * 24 * 60 * 60 // 30 days; clients stay signed in on trusted devices
-  });
-
-  await logAuditEvent(
-    db,
-    authResult.user.id,
-    authResult.user.client_id,
-    'USER_AUTHENTICATED',
-    'SESSION',
-    authResult.session.id,
-    { role: authResult.user.role },
-    ipAddress
-  );
-
-  // The browser receives the credential only as an HttpOnly cookie.
-  // Never duplicate a session secret in a JavaScript-readable JSON response.
-  return c.json({
-    success: true,
-    user: authResult.user
-  });
+  if(!user||!session||user.role!=='client'||!user.client_id)return c.json({error:'Invalid or Expired Link',message:'This client access link is invalid, expired or has been revoked. Ask the agency to issue a new link.'},400);
+  setCookie(c,CLIENT_SESSION_COOKIE_NAME,cookieValue,{httpOnly:true,secure:isProd||getPublicOrigin(c).startsWith('https://'),sameSite:'Lax',path:'/',maxAge:SESSION_EXPIRY_DAYS*24*60*60});
+  await logAuditEvent(db,user.id,user.client_id,'USER_AUTHENTICATED','SESSION',session.id,{role:'client',access_method:permanent?'permanent_portal_link':'legacy_invitation'},clientIp);
+  return c.json({success:true,user});
 });
 
 /**
@@ -632,58 +387,19 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   return c.json({ success: true, client, login_link_available: true }, 201);
 });
 
-// Admin-only manual invitation: create a single-use link for the admin to copy and send.
-app.post('/api/admin/clients/:id/manual-login-link', requireAdmin, async (c) => {
-  const db = getDb(c.env?.DB);
-  const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [c.req.param('id')]);
-  if (!client) return c.json({ error: 'Not Found', message: 'Client not found.' }, 404);
-
-  const user = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [client.contact_email.toLowerCase()]);
-  if (!user || user.role !== 'client' || user.client_id !== client.id) {
-    return c.json({ error: 'Conflict', message: 'No correctly linked client login account exists for this tenant.' }, 409);
-  }
-
-  // Invalidate previous unused links before issuing a fresh invitation.
-  await db.execute(
-    "UPDATE access_tokens SET used = 1 WHERE email = ? AND type = 'magic_link' AND used = 0",
-    [user.email.toLowerCase()]
-  );
-
-  const rawToken = generateToken();
-  const tokenHash = hashToken(rawToken);
-  const now = new Date();
-  const expiresAt = new Date(now.getTime() + MAGIC_LINK_EXPIRY_MINUTES * 60 * 1000).toISOString();
-  const tokenId = 'tok-' + crypto.randomUUID();
-
-  await db.execute(
-    'INSERT INTO access_tokens (id, email, token_hash, type, expires_at, used, created_at) VALUES (?, ?, ?, ?, ?, 0, ?)',
-    [tokenId, user.email.toLowerCase(), tokenHash, 'magic_link', expiresAt, now.toISOString()]
-  );
-
-  // Invitation links must use the same public origin that served the admin
-  // request. APP_URL may be a stale Studio/development URL and can send clients
-  // to a host that is not connected to the production session cookie.
-  const appUrl = getPublicOrigin(c).replace(/\/+$/, '');
-  const loginUrl = `${appUrl}/login#token=${rawToken}`;
-
-  await logAuditEvent(
-    db,
-    c.get('user').id,
-    client.id,
-    'CLIENT_MANUAL_LOGIN_LINK_CREATED',
-    'AUTH',
-    user.id,
-    { recipient: maskEmail(user.email), expires_at: expiresAt },
-    c.req.header('cf-connecting-ip') || null
-  );
-
-  // The raw bearer token is disclosed only to the authenticated admin, once, for manual delivery.
-  return c.json({
-    success: true,
-    login_url: loginUrl,
-    expires_at: expiresAt,
-    message: 'Login link created. Copy it and send it to the client. It expires in 12 hours and works only once.'
-  });
+// Admin creates a reusable client portal link. It has no expiry and can be revoked by rotating it.
+app.post('/api/admin/clients/:id/manual-login-link', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),client=await db.queryFirst<Client>('SELECT * FROM clients WHERE id=?',[c.req.param('id')]);
+  if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
+  const user=await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email)=?',[client.contact_email.toLowerCase()]);
+  if(!user||user.role!=='client'||user.client_id!==client.id)return c.json({error:'Conflict',message:'No correctly linked client login account exists for this tenant.'},409);
+  const now=new Date().toISOString();
+  await db.execute('UPDATE client_portal_access SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL',[now,client.id]);
+  const rawToken=generateToken(),id='cpa-'+crypto.randomUUID();
+  await db.execute('INSERT INTO client_portal_access(id,client_id,user_id,token_hash,created_by,created_at) VALUES(?,?,?,?,?,?)',[id,client.id,user.id,hashToken(rawToken),c.get('user').id,now]);
+  const loginUrl=getPublicOrigin(c).replace(/\/+$/,'')+'/login#token='+rawToken;
+  await logAuditEvent(db,c.get('user').id,client.id,'CLIENT_PORTAL_ACCESS_LINK_CREATED','AUTH',id,{recipient:maskEmail(user.email),expires:false,previous_links_revoked:true},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,login_url:loginUrl,expires_at:null,message:'Reusable client portal link created. It has no expiry; creating a replacement revokes the previous link. Client sessions remain time-limited and can be signed out.'});
 });
 
 /**
@@ -1057,6 +773,10 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
   const mrrCents = Array.from(latestMaintenanceByClient.values())
     .reduce((sum, payment) => sum + payment.amount_cents, 0);
 
+  const pendingBuildReview=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM website_builds WHERE status='ready'");
+  const previewsAwaitingClient=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM website_builds WHERE status='client_review'");
+  const openClientRequests=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM client_requests WHERE status IN ('submitted','in_progress')");
+  const pendingOrderPayments=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM client_orders WHERE payment_status IN ('pending','partially_paid')");
   const recentActivity = await db.query<AuditEvent>('SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 10');
 
   return c.json({
@@ -1066,7 +786,13 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
       active_clients: activeClients,
       active_projects: activeProjects,
       published_websites: publishedWebsites,
-      mrr_usd: mrrCents / 100
+      mrr_usd: mrrCents / 100,
+      workflow_queue: {
+        builds_awaiting_agency_review:Number(pendingBuildReview?.count||0),
+        previews_awaiting_client_review:Number(previewsAwaitingClient?.count||0),
+        open_client_requests:Number(openClientRequests?.count||0),
+        orders_awaiting_payment:Number(pendingOrderPayments?.count||0)
+      }
     },
     recent_activity: recentActivity
   });
@@ -1741,6 +1467,28 @@ app.post('/api/portal/client-requests', requireAuth, async (c) => {
   return c.json({ success: true, request }, 201);
 });
 
+// Shared client/agency conversation thread for a specific client request.
+app.get('/api/portal/client-requests/:id/messages', requireAuth, async c => {
+  const user=c.get('user'),db=getDb(c.env?.DB),request=await db.queryFirst<any>('SELECT id,client_id FROM client_requests WHERE id=?',[c.req.param('id')]);
+  if(!request)return c.json({error:'Not Found',message:'Request not found.'},404);
+  if(user.role==='client'&&request.client_id!==user.client_id)return c.json({error:'Forbidden'},403);
+  if(user.role!=='client'&&user.role!=='admin')return c.json({error:'Forbidden'},403);
+  return c.json({messages:await db.query<any>('SELECT id,request_id,author_user_id,author_role,message,created_at FROM client_request_messages WHERE request_id=? AND client_id=? ORDER BY created_at ASC',[request.id,request.client_id])});
+});
+app.post('/api/portal/client-requests/:id/messages', requireAuth, async c => {
+  const user=c.get('user'),db=getDb(c.env?.DB),request=await db.queryFirst<any>('SELECT id,client_id,title FROM client_requests WHERE id=?',[c.req.param('id')]);
+  if(!request)return c.json({error:'Not Found',message:'Request not found.'},404);
+  if(user.role==='client'&&request.client_id!==user.client_id)return c.json({error:'Forbidden'},403);
+  if(user.role!=='client'&&user.role!=='admin')return c.json({error:'Forbidden'},403);
+  const body=await c.req.json().catch(()=>({})),message=typeof body.message==='string'?body.message.trim():'';
+  if(message.length<2||message.length>4000)return c.json({error:'Validation Error',message:'Enter a message between 2 and 4,000 characters.'},400);
+  const id='crm-'+crypto.randomUUID(),now=new Date().toISOString(),role=user.role;
+  await db.execute('INSERT INTO client_request_messages(id,request_id,client_id,author_user_id,author_role,message,created_at) VALUES(?,?,?,?,?,?,?)',[id,request.id,request.client_id,user.id,role,message,now]);
+  await db.execute("UPDATE client_requests SET status=CASE WHEN ?='admin' AND status='submitted' THEN 'in_progress' ELSE status END,updated_at=? WHERE id=?",[role,now,request.id]);
+  await logAuditEvent(db,user.id,request.client_id,role==='admin'?'AGENCY_REPLIED_TO_CLIENT_REQUEST':'CLIENT_QUESTION_ADDED','CLIENT_REQUEST',request.id,{message_id:id},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,message:{id,request_id:request.id,author_user_id:user.id,author_role:role,message,created_at:now}},201);
+});
+
 /**
  * Website Handovers & Code Exports API
  */
@@ -2046,6 +1794,8 @@ app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const domain = await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?', [c.req.param('id')]);
   if (!domain) return c.json({ error: 'Not Found', message: 'Domain request not found.' }, 404);
+  const websiteApproval=await db.queryFirst<any>('SELECT approval_status FROM websites WHERE id=? AND client_id=?',[domain.website_id,domain.client_id]);
+  if(websiteApproval?.approval_status!=='approved')return c.json({error:'Preview Approval Required',message:'The client must approve the exact website preview before domain provisioning.'},409);
 
   const token = c.env?.CF_API_TOKEN;
   const zoneId = c.env?.CF_SAAS_ZONE_ID;
@@ -2150,11 +1900,12 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   if (!latestBuild || latestBuild.status !== 'approved' || !latestBuild.client_approved_at || !latestBuild.internal_approved_at) {
     return c.json({ error: 'Build Approval Required', message: 'The latest immutable build must pass internal and client approval before publishing.' }, 409);
   }
+  const activeDomain=await db.queryFirst<any>("SELECT id,domain_name FROM domains WHERE website_id=? AND status='active' ORDER BY is_primary DESC,updated_at DESC LIMIT 1",[website.id]);
+  if(!activeDomain)return c.json({error:'Active Domain Required',message:'Connect and verify the client\'s real domain in Domains & Credentials before production publication.'},409);
   const now = new Date().toISOString();
   await db.execute("UPDATE website_builds SET status = 'published', published_at = ?, updated_at = ? WHERE id = ? AND status = 'approved'", [now, now, latestBuild.id]);
   await db.execute("UPDATE websites SET config_json = ?, status = 'active', updated_at = ? WHERE id = ?", [latestBuild.snapshot_json, now, website.id]);
-  const activeDomain=await db.queryFirst<any>("SELECT domain_name FROM domains WHERE website_id=? AND status='active' ORDER BY is_primary DESC,updated_at DESC LIMIT 1",[website.id]);
-  const publicUrl=activeDomain?.domain_name?'https://'+String(activeDomain.domain_name).toLowerCase():(new URL('/site/'+website.slug,c.req.url)).toString();
+  const publicUrl='https://'+String(activeDomain.domain_name).toLowerCase();
   await db.execute("UPDATE client_orders SET delivery_url=?,project_status='delivered',project_progress=100,delivery_approved_at=COALESCE(delivery_approved_at,?),updated_at=? WHERE client_id=?",[publicUrl,now,now,website.client_id]);
   await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug, public_url: publicUrl }, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]), public_url: publicUrl });

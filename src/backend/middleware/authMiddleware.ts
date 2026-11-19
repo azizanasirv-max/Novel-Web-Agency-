@@ -13,9 +13,6 @@ export interface Env {
     ADMIN_PASSWORD?: string;
     ADMIN_EMAIL?: string;
     WHOP_API_KEY?: string;
-    LIVEKIT_URL?: string;
-    LIVEKIT_API_KEY?: string;
-    LIVEKIT_API_SECRET?: string;
     WHOP_WEBHOOK_SECRET?: string;
     RESEND_API_KEY?: string;
     RESEND_FROM_EMAIL?: string;
@@ -28,6 +25,8 @@ export interface Env {
     CF_SAAS_TARGET?: string;
     GITHUB_TOKEN?: string;
     GITHUB_REPOSITORY?: string;
+    GITHUB_BUILD_REF?: string;
+    BUILD_CALLBACK_TOKEN?: string;
     IMAGEKIT_PUBLIC_KEY?: string;
     IMAGEKIT_PRIVATE_KEY?: string;
     IMAGEKIT_URL_ENDPOINT?: string;

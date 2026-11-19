@@ -36,6 +36,11 @@ jobs:
       - name: Unit and security tests
         run: bun run test
 
+      - name: Validate committed-source preview deployment syntax
+        run: |
+          node --check .github/scripts/deploy-website-preview.mjs
+          node --input-type=module --check < .github/preview/worker.js
+
       - name: Production build
         run: bun run build
 
