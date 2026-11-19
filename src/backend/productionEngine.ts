@@ -3,6 +3,7 @@ import { getDb } from './db';
 import { Env, requireAdmin, requireAuth } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 import { registerSourceEngineRoutes } from './sourceEngine';
+import { notifyWebsiteOwner } from './notifications';
 
 const MAX_SNAPSHOT_BYTES = 64 * 1024;
 const PREVIEW_TTL_MS = 5 * 24 * 60 * 60 * 1000;
@@ -172,6 +173,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, now, build.id]);
     await db.execute("UPDATE websites SET approval_status = 'review', approved_at = NULL, updated_at = ? WHERE id = ?", [now, build.website_id]);
     await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash, preview_expires_at: previewExpiresAt }, c.req.header('cf-connecting-ip') || null);
+    await notifyWebsiteOwner(db,c.env,build.client_id,build.website_id,'Your website preview is ready to review','Your website preview has passed Novel Web Agency internal review and is now available in your private client workspace. Sign in to review it and either approve the preview or request changes. Production publishing and domain connection remain separate steps.');
     return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: previewExpiresAt, message: "Agency approval recorded and this exact preview has been sent to the selected client's private onboarding workspace." });
   });
 
