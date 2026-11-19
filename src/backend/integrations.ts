@@ -271,9 +271,9 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
 
   app.get('/api/integrations/catalog', requireAuth, async c => {
     const user=c.get('user'),db=getDb(c.env?.DB);
-    const rows=await db.query<any>('SELECT provider,feature,enabled FROM integration_provider_catalogue');
-    const overrides=new Map(rows.map((row:any)=>[row.provider,Number(row.enabled)===1]));
-    const providers=INTEGRATION_CATALOG.map(item=>({...item,enabled:overrides.has(item.id)?overrides.get(item.id):true}));
+    const rows=await db.query<any>('SELECT provider,feature,enabled,client_credentials_allowed FROM integration_provider_catalogue');
+    const overrides=new Map(rows.map((row:any)=>[row.provider,{enabled:Number(row.enabled)===1,client_credentials_allowed:Number(row.client_credentials_allowed)!==0}]));
+    const providers=INTEGRATION_CATALOG.map(item=>{const policy=overrides.get(item.id);return{...item,enabled:policy?policy.enabled:true,client_credentials_allowed:policy?policy.client_credentials_allowed:true};});
     return c.json({providers:user.role==='admin'?providers:providers.filter(item=>item.enabled)});
   });
 
@@ -281,11 +281,14 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const provider=String(c.req.param('provider')||'');
     const item=INTEGRATION_CATALOG.find(entry=>entry.id===provider);
     const body=await c.req.json().catch(()=>({}));
-    if(!item||typeof body.enabled!=='boolean')return c.json({error:'Validation Error',message:'Choose a supported provider and enabled state.'},400);
+    if(!item||(typeof body.enabled!=='boolean'&&typeof body.client_credentials_allowed!=='boolean'))return c.json({error:'Validation Error',message:'Choose a supported provider and at least one policy setting.'},400);
     const db=getDb(c.env?.DB),now=new Date().toISOString(),user=c.get('user');
-    await db.execute('INSERT INTO integration_provider_catalogue (provider,feature,enabled,updated_by,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET feature=excluded.feature,enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at',[provider,item.feature,body.enabled?1:0,user.id,now]);
-    await logAuditEvent(db,user.id,null,'INTEGRATION_PROVIDER_CATALOGUE_UPDATED','INTEGRATION_PROVIDER',provider,{feature:item.feature,enabled:body.enabled},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,provider,enabled:body.enabled});
+    const prior=await db.queryFirst('SELECT enabled,client_credentials_allowed FROM integration_provider_catalogue WHERE provider=?',[provider]);
+    const enabled=typeof body.enabled==='boolean'?body.enabled:Number(prior?.enabled??1)===1;
+    const clientCredentialsAllowed=typeof body.client_credentials_allowed==='boolean'?body.client_credentials_allowed:Number(prior?.client_credentials_allowed??1)===1;
+    await db.execute('INSERT INTO integration_provider_catalogue (provider,feature,enabled,client_credentials_allowed,updated_by,updated_at) VALUES (?,?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET feature=excluded.feature,enabled=excluded.enabled,client_credentials_allowed=excluded.client_credentials_allowed,updated_by=excluded.updated_by,updated_at=excluded.updated_at',[provider,item.feature,enabled?1:0,clientCredentialsAllowed?1:0,user.id,now]);
+    await logAuditEvent(db,user.id,null,'INTEGRATION_PROVIDER_CATALOGUE_UPDATED','INTEGRATION_PROVIDER',provider,{feature:item.feature,enabled,client_credentials_allowed:clientCredentialsAllowed},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,provider,enabled,client_credentials_allowed:clientCredentialsAllowed});
   });
 
   app.get('/api/integrations/vault/status', requireAdmin, async c => {
@@ -404,6 +407,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if (!PROVIDERS.has(provider) || !label || !secret || secret.length > 24000) return c.json({error:'Validation Error',message:'Provide a supported provider, label, and credential fields under 24 KB.'},400);
     if(providerDefinition){
       if(user.role!=='admin'&&providerDefinition.agencySetupOnly)return c.json({error:'Agency Setup Required',message:'This provider must be configured by the agency.'},403);
+      if(user.role!=='admin'){const policy=await db.queryFirst('SELECT client_credentials_allowed FROM integration_provider_catalogue WHERE provider=?',[provider]);if(policy&&Number(policy.client_credentials_allowed)!==1)return c.json({error:'Client Credentials Disabled',message:'The agency requires this provider to be connected with agency-managed credentials. Contact the agency.'},403);}
       if(!credentialPayload)return c.json({error:'Provider Credential Schema Required',message:'Submit provider-specific fields in api_credentials.'},400);
       const missing=providerDefinition.credentialFields.filter(field=>field.required!==false&&!String(credentialPayload[field.id]??'').trim());
       if(missing.length)return c.json({error:'Missing Credential Fields',message:'Complete: '+missing.map(field=>field.label).join(', ')},400);
