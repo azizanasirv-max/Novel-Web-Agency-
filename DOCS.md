@@ -131,7 +131,7 @@ Operational boundaries:
 - Maps adapters currently return geocoding and route data; the future website renderer still needs to display that data using an approved map renderer and its required attribution. This backend does not proxy map tiles.
 - Google Places returns a limited selection of public reviews and relies on text search matching; the client website must display the correct matched business and follow Google's attribution/content policies.
 - Google Business Profile is agency-only and requires the agency's approved API access plus valid OAuth credentials. Refresh-token credentials are supported; token refresh is performed server-side.
-- PostHog currently supports event ingestion only. It does not yet provide private dashboard/report queries or session replay retrieval.
+- PostHog currently supports event ingestion only, with optional API-host selection for EU or self-hosted regions. It does not yet provide private dashboard/report queries or session replay retrieval.
 - Chatwoot currently supports API contacts, conversations and messages. Novel must still build the customer-facing chat UI and map its session identity to Chatwoot contacts/conversations; clients do not install the Chatwoot website widget.
 - SMS send actions submit billable messages. They must be called only after explicit user intent/consent, and the application must implement opt-out handling, destination restrictions, and provider-specific compliance (including US A2P registration where applicable).
 - Inbound SMS webhooks, delivery-status webhooks, Chatwoot inbound event webhooks, retries/idempotency, and provider rate/cost limits are not yet implemented. Do not claim inbound messaging or delivery receipts are operational.
