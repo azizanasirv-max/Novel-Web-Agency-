@@ -48,6 +48,9 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [projectOperationsMessage, setProjectOperationsMessage] = useState<string | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
   const [requests, setRequests] = useState<ClientRequest[]>([]);
+  const [requestThreads,setRequestThreads]=useState<Record<string,any[]>>({});
+  const [requestDrafts,setRequestDrafts]=useState<Record<string,string>>({});
+  const [requestThreadBusy,setRequestThreadBusy]=useState<string>('');
   const [services, setServices] = useState<Service[]>([]);
   const [clientServices, setClientServices] = useState<ClientService[]>([]);
   const [serviceClientId, setServiceClientId] = useState('');
@@ -491,6 +494,9 @@ Novel Web Agency`;
     } catch (err: any) { setProjectOperationsMessage(err.message || 'Unable to publish update.'); }
   };
 
+  const loadRequestThread=async(id:string)=>{setRequestThreadBusy(id);try{const r=await fetch('/api/portal/client-requests/'+encodeURIComponent(id)+'/messages');const d=await r.json();if(!r.ok)throw new Error(d.message||'Unable to load conversation.');setRequestThreads(v=>({...v,[id]:d.messages||[]}));}catch(e:any){setError(e.message||'Unable to load conversation.');}finally{setRequestThreadBusy('');}};
+  const sendRequestMessage=async(id:string)=>{const message=(requestDrafts[id]||'').trim();if(message.length<2)return;setRequestThreadBusy(id);try{const r=await fetch('/api/portal/client-requests/'+encodeURIComponent(id)+'/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message})});const d=await r.json();if(!r.ok)throw new Error(d.message||'Unable to send agency reply.');setRequestDrafts(v=>({...v,[id]:''}));setRequestThreads(v=>({...v,[id]:[...(v[id]||[]),d.message]}));}catch(e:any){setError(e.message||'Unable to send agency reply.');}finally{setRequestThreadBusy('');}};
+
   const handleUpdateRequestStatus = async (id: string, status: string, responseText?: string) => {
     try {
       const res = await fetch(`/api/admin/client-requests/${id}`, {
@@ -924,40 +930,15 @@ Novel Web Agency`;
       {/* TAB 6: REQUESTS */}
       {activeTab === 'requests' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Change Requests</h3>
+          <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client requests & conversations</h3>
           <div className="space-y-4">
-            {requests.map(req => {
-              const client = clients.find(c => c.id === req.client_id);
-              return (
-                <div key={req.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-3">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <span className="font-semibold text-slate-900 dark:text-white text-sm">{req.title}</span>
-                      <div className="text-xs text-indigo-600 dark:text-indigo-400 font-medium">Client: {client?.company || req.client_id}</div>
-                    </div>
-                    <span className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300 uppercase">
-                      {req.status}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">{req.description}</p>
-                  
-                  <div className="flex items-center gap-3 pt-2">
-                    <button
-                      onClick={() => handleUpdateRequestStatus(req.id, 'in_progress', 'Engineering team is reviewing your request.')}
-                      className="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-medium hover:bg-indigo-700"
-                    >
-                      Set In Progress
-                    </button>
-                    <button
-                      onClick={() => handleUpdateRequestStatus(req.id, 'completed', 'Completed and deployed to production.')}
-                      className="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-medium hover:bg-emerald-700"
-                    >
-                      Mark Completed
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
+            {requests.map(req => { const client=clients.find(c=>c.id===req.client_id); return (
+              <div key={req.id} className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 space-y-3">
+                <div className="flex items-center justify-between"><div><span className="font-semibold text-sm">{req.title}</span><div className="text-xs text-indigo-600 font-medium">Client: {client?.company||req.client_id}</div></div><span className="px-2.5 py-1 rounded text-xs font-semibold bg-amber-100 text-amber-800 uppercase">{req.status}</span></div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 whitespace-pre-wrap">{req.description}</p>
+                <div className="flex flex-wrap gap-2"><button onClick={()=>handleUpdateRequestStatus(req.id,'in_progress','Engineering team is reviewing your request.')} className="px-3 py-1 bg-indigo-600 text-white rounded text-xs font-medium">Set In Progress</button><button onClick={()=>handleUpdateRequestStatus(req.id,'completed','Completed and deployed to production.')} className="px-3 py-1 bg-emerald-600 text-white rounded text-xs font-medium">Mark Completed</button><button onClick={()=>requestThreads[req.id]?setRequestThreads(v=>({...v,[req.id]:undefined as any})):void loadRequestThread(req.id)} className="px-3 py-1 border rounded text-xs font-medium">{requestThreads[req.id]?'Hide conversation':'Open client conversation'}</button></div>
+                {requestThreads[req.id]&&<div className="rounded-xl border bg-white dark:bg-slate-900 p-3"><div className="max-h-72 space-y-2 overflow-y-auto">{requestThreads[req.id].map((m:any)=><div key={m.id} className={'max-w-[90%] rounded-lg p-3 text-xs '+(m.author_role==='admin'?'ml-auto bg-indigo-100 text-indigo-950':'bg-slate-100 dark:bg-slate-800')}><p className="mb-1 text-[10px] font-semibold uppercase opacity-60">{m.author_role==='admin'?'Agency':'Client'}</p><p className="whitespace-pre-wrap">{m.message}</p><p className="mt-1 text-[10px] opacity-60">{new Date(m.created_at).toLocaleString()}</p></div>)}</div><div className="mt-3 flex gap-2"><input value={requestDrafts[req.id]||''} onChange={e=>setRequestDrafts(v=>({...v,[req.id]:e.target.value}))} maxLength={4000} placeholder="Reply to the client…" className="min-w-0 flex-1 rounded-lg border bg-transparent p-2 text-xs"/><button disabled={requestThreadBusy===req.id||(requestDrafts[req.id]||'').trim().length<2} onClick={()=>void sendRequestMessage(req.id)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white disabled:opacity-50">{requestThreadBusy===req.id?'Sending…':'Send reply'}</button></div></div>}
+              </div>);})}
           </div>
         </div>
       )}
