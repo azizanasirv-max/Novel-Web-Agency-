@@ -135,11 +135,11 @@ export class CallSignalingRoom {
     this.state.acceptWebSocket(server);
     server.serializeAttachment({role:payload.role,room:payload.room,client_id:payload.client_id});
     server.send(JSON.stringify({type:'ready',role:payload.role}));
-    return new Response(null,{status:101,webSocket:client});
+    return new Response(null,{status:101,webSocket:client} as any);
   }
   async webSocketMessage(socket:WebSocket,message:string|ArrayBuffer):Promise<void>{
     let data:any;try{data=JSON.parse(typeof message==='string'?message:new TextDecoder().decode(message));}catch{return;}
-    const attachment=socket.deserializeAttachment() as any;
+    const attachment=(socket as CallSocket).deserializeAttachment() as any;
     if(!attachment||!['offer','answer','ice','hangup','quality'].includes(data.type))return;
     const outbound=JSON.stringify({type:data.type,payload:data.payload,from:attachment.role,at:Date.now()});
     for(const peer of this.state.getWebSockets()){
