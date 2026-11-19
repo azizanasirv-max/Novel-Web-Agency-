@@ -262,6 +262,14 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const credentialOwner = user.role === 'admin' && body.credential_owner === 'agency' ? 'agency' : 'client';
     const connectionMethod = ['api_key','oauth','delegated'].includes(body.connection_method) ? body.connection_method : 'api_key';
     if (!PROVIDERS.has(provider) || !label || !secret || secret.length > 24000) return c.json({error:'Validation Error',message:'Provide a supported provider, label, and credential fields under 24 KB.'},400);
+    const providerDefinition=INTEGRATION_CATALOG.find(item=>item.id===provider);
+    if(credentialPayload&&providerDefinition){
+      if(user.role!=='admin'&&providerDefinition.agencySetupOnly)return c.json({error:'Agency Setup Required',message:'This provider must be configured by the agency.'},403);
+      const missing=providerDefinition.credentialFields.filter(field=>field.required!==false&&!String(credentialPayload[field.id]??'').trim());
+      if(missing.length)return c.json({error:'Missing Credential Fields',message:'Complete: '+missing.map(field=>field.label).join(', ')},400);
+      const allowed=new Set(providerDefinition.credentialFields.map(field=>field.id));
+      if(Object.keys(credentialPayload).some(key=>!allowed.has(key)))return c.json({error:'Unexpected Credential Field',message:'Only the listed provider-specific fields are accepted.'},400);
+    }
     const db = getDb(c.env?.DB);
     const clientId = user.role === 'admin' ? String(body.client_id || '') : String(user.client_id || '');
     if (!clientId) return c.json({error:'Validation Error',message:'A client must be selected.'},400);
