@@ -1,3 +1,4 @@
+import { BOSON_SYSTEM_PROMPT } from '../shared/bosonSystemPrompt';
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 
 type Props={user:any};
@@ -31,7 +32,7 @@ export const CallPage:React.FC<Props>=({user})=>{
    if(!response.ok||!data.value)throw new Error(data.message||'Boson credential unavailable');
    const socket=new WebSocket('wss://api.boson.ai/v1/realtime?model=higgs-realtime',['realtime','bai-client-secret.'+data.value]);boson.current=socket;
    socket.onopen=()=>{
-    socket.send(JSON.stringify({type:'session.update',session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:'You are a real-time private copilot for the agency operator, not the customer. Listen to the live customer conversation and respond quickly with concise, context-specific guidance. Never greet or introduce yourself, never say “How can I assist you today?”, and never produce generic filler. Do not speak to the customer. Give the operator a natural suggested reply or one useful follow-up question based on what the customer actually said. Wait if the customer is still speaking or context is insufficient. Keep responses brief and actionable. Never claim an action was completed and never generate audio.',audio:{input:{format:{type:'audio/pcm',rate:24000},turn_detection:{type:'server_vad',threshold:0.55,prefix_padding_ms:250,silence_duration_ms:400,create_response:true,interrupt_response:true}}}}}));
+    socket.send(JSON.stringify({type:'session.update',session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:BOSON_SYSTEM_PROMPT,audio:{input:{format:{type:'audio/pcm',rate:24000},turn_detection:{type:'server_vad',threshold:0.55,prefix_padding_ms:250,silence_duration_ms:400,create_response:true,interrupt_response:true}}}}}));
     const context=new AudioContext();audioContext.current=context;
     const mediaSource=context.createMediaStreamSource(stream),node=context.createScriptProcessor(4096,1,1),silent=context.createGain();silent.gain.value=0;source.current=mediaSource;processor.current=node;
     node.onaudioprocess=event=>{
