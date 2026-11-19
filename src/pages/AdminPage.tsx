@@ -607,7 +607,12 @@ Novel Web Agency`;
               <div className="text-[10px] text-slate-500">Based on each client's latest successful maintenance payment; cancellations are not yet synchronized from a payment provider.</div>
             </div>
           </div>
-
+          <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Workflow queue</h3><p className="mt-1 text-xs text-slate-500">Items that need the next agency action.</p></div><button onClick={()=>void fetchAllData()} className="rounded-lg border px-3 py-2 text-xs font-semibold">Refresh dashboard</button></div>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              {[{label:'Builds awaiting agency review',value:overview?.workflow_queue?.builds_awaiting_agency_review??0,tab:'websites',hint:'Review, then approve and send to the client'},{label:'Previews with clients',value:overview?.workflow_queue?.previews_awaiting_client_review??0,tab:'websites',hint:'Awaiting client approval or requested changes'},{label:'Open client conversations',value:overview?.workflow_queue?.open_client_requests??0,tab:'requests',hint:'Reply to questions and update request status'},{label:'Orders awaiting payment',value:overview?.workflow_queue?.orders_awaiting_payment??0,tab:'orders',hint:'Payment status is updated by Whop verification'}].map(item=><button key={item.label} onClick={()=>setActiveTab(item.tab as any)} className="rounded-xl border p-4 text-left hover:bg-slate-50 dark:hover:bg-slate-800"><p className="text-xs font-semibold text-slate-600 dark:text-slate-300">{item.label}</p><p className="mt-2 text-2xl font-bold tabular-nums">{item.value}</p><p className="mt-1 text-[10px] leading-4 text-slate-500">{item.hint}</p><span className="mt-3 block text-xs font-semibold text-indigo-700">Open queue →</span></button>)}
+            </div>
+          </section>
         </div>
       )}
 
