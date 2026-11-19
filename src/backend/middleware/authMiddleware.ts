@@ -7,6 +7,11 @@ import { User, Session } from '../../shared/types';
 export interface Env {
   Bindings: {
     DB?: any;
+    CALL_ROOMS?: DurableObjectNamespace;
+    CALL_SIGNING_SECRET?: string;
+    CF_TURN_KEY_ID?: string;
+    CF_TURN_API_TOKEN?: string;
+    BOSON_API_KEY?: string;
     STORAGE?: any;
     ENVIRONMENT?: string;
     APP_URL?: string;
@@ -54,6 +59,7 @@ export async function sessionMiddleware(c: Context<Env>, next: Next) {
   const scope: 'admin' | 'client' | null =
     path.startsWith('/api/admin/') || path === '/api/admin' ? 'admin' :
     path.startsWith('/api/portal/') || path === '/api/portal' ? 'client' :
+    path.startsWith('/api/calls/') ? (requestedScope === 'admin' ? 'admin' : 'client') :
     path.startsWith('/api/integrations/') ? (requestedScope === 'admin' ? 'admin' : 'client') :
     path.startsWith('/api/media/') ? (requestedScope === 'admin' ? 'admin' : 'client') :
     path === '/api/auth/session' || path === '/api/auth/logout' ? (requestedScope === 'client' ? 'client' : requestedScope === 'admin' ? 'admin' : null) :
