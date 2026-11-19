@@ -354,7 +354,10 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       if(canonicalCredentialProvider(credential)!==provider)return c.json({error:'Credential Provider Mismatch',message:'Select a credential belonging to the configured provider.'},400);
       actualOwner=credential.credential_owner==='agency'?'agency':'client';
     }
-    if(credentialId)await db.execute('UPDATE client_integration_credentials SET integration_kind=? WHERE id=?',[feature,credentialId]);
+    if(credentialId){
+      const credentialKind=['booking','email','sms','payments','maps','analytics'].includes(feature)?feature:'other';
+      await db.execute('UPDATE client_integration_credentials SET integration_kind=? WHERE id=?',[credentialKind,credentialId]);
+    }
     const existing=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=?',[websiteId,feature]);
     const id=existing?.id||'int-'+crypto.randomUUID(),now=new Date().toISOString(),integrationStatus=mode==='native'?'connected':!credentialId?'pending_authorization':((await db.queryFirst('SELECT connection_status FROM client_integration_credentials WHERE id=?',[credentialId]))?.connection_status==='connected')?'connected':'not_connected';
     if(existing)await db.execute('UPDATE website_integrations SET provider=?,credential_owner=?,mode=?,status=?,credential_id=?,settings_json=?,updated_at=? WHERE id=?',[provider,actualOwner,mode,integrationStatus,credentialId,settingsJson,now,id]);
