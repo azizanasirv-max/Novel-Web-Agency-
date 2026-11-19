@@ -132,6 +132,47 @@ export async function getAgentAuthorizedIntegrationSecret(db:any,env:any,website
   return secret;
 }
 
+
+/**
+ * Website-facing unified execution path. Provider ownership is resolved here,
+ * so callers never select a credential or talk to a vendor directly.
+ * Client-owned credentials take precedence; agency-owned credentials are the
+ * fallback for the same configured provider and tenant.
+ */
+export async function executeUnifiedIntegrationAction(db:any,env:any,websiteId:string,feature:string,action:string,payload:any,requestId:string){
+  const allowedFeatures=new Set(['sms','maps','reviews','analytics','chat']);
+  if(!allowedFeatures.has(feature))return{ok:false,status:400,message:'Unsupported integration feature.'};
+  if(feature==='sms'&&action!=='send_sms')return{ok:false,status:400,message:'Unsupported SMS action.'};
+  const site=await db.queryFirst("SELECT id,client_id,status FROM websites WHERE id=?",[websiteId]);
+  if(!site||site.status!=='active')return{ok:false,status:404,message:'Website is not active.'};
+  const integration=await db.queryFirst("SELECT * FROM website_integrations WHERE website_id=? AND client_id=? AND feature=? AND mode='external'",[websiteId,site.client_id,feature]);
+  if(!integration)return{ok:false,status:409,message:'This feature has not been configured for the website.'};
+  const catalogue=INTEGRATION_CATALOG.find(item=>item.id===integration.provider&&item.feature===feature);
+  if(!catalogue)return{ok:false,status:409,message:'The configured provider is no longer supported.'};
+  const enabled=await db.queryFirst('SELECT enabled FROM integration_provider_catalogue WHERE provider=?',[integration.provider]);
+  if(enabled&&Number(enabled.enabled)!==1)return{ok:false,status:409,message:'The agency has disabled this provider.'};
+  const permission=await db.queryFirst('SELECT can_execute_actions FROM integration_agent_permissions WHERE integration_id=? AND website_id=? AND client_id=?',[integration.id,websiteId,site.client_id]);
+  if(!permission||Number(permission.can_execute_actions)!==1)return{ok:false,status:403,message:'Execution permission has not been enabled for this website integration.'};
+  const credentials=await db.query(`SELECT * FROM client_integration_credentials
+    WHERE client_id=? AND (provider_key=? OR (provider_key IS NULL AND provider=?))
+      AND revoked_at IS NULL AND connection_status='connected'
+      AND (website_id=? OR website_id IS NULL)
+    ORDER BY CASE WHEN credential_owner='client' THEN 0 ELSE 1 END,
+      CASE WHEN website_id=? THEN 0 ELSE 1 END, updated_at DESC`,
+    [site.client_id,integration.provider,integration.provider,websiteId,websiteId]);
+  const credential=credentials.find((row:any)=>row.credential_owner==='client')||credentials.find((row:any)=>row.credential_owner==='agency');
+  if(!credential)return{ok:false,status:409,message:'No verified client-managed or agency-managed credential is available for this provider.'};
+  let secret:string;
+  try{secret=await decryptSecret(credential,env)}catch{return{ok:false,status:503,message:'The integration credential could not be decrypted. Contact the agency.'};}
+  const started=Date.now();
+  let result:any;
+  try{result=await executeProviderAction({feature,provider:integration.provider,secret,action,payload:payload&&typeof payload==='object'&&!Array.isArray(payload)?payload:{},settings:JSON.parse(integration.settings_json||'{}')});}
+  catch{result={ok:false,message:'The provider request failed.'};}
+  await recordUsage(db,{client_id:site.client_id,website_id:websiteId,integration_id:integration.id,credential_id:credential.id,provider:integration.provider,feature,action,status:result.ok?'success':'error',http_status:result.httpStatus,latency_ms:Date.now()-started,error_code:result.ok?null:'provider_action_failed'});
+  await db.execute('UPDATE client_integration_credentials SET last_used_at=? WHERE id=?',[new Date().toISOString(),credential.id]);
+  return{...result,status:result.ok?200:(result.httpStatus&&result.httpStatus>=400?502:502),request_id:requestId,credential_owner:credential.credential_owner};
+}
+
 export function registerIntegrationRoutes(app: Hono<Env>) {
   app.get('/api/integrations/catalog', requireAuth, async c => {
     const user=c.get('user'),db=getDb(c.env?.DB);
