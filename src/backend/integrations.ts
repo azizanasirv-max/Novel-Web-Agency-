@@ -224,17 +224,50 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const ip=c.req.header('cf-connecting-ip')||'unknown';
     const limit=await checkRateLimit(db,'novel_api_key',key.id+':'+ip,60,60_000,{secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'});
     if(!limit.allowed)return c.json({error:'Too Many Requests',message:'API rate limit exceeded. Retry shortly.',request_id:requestId},429);
-    const body=await c.req.json().catch(()=>({}));
+    const parsedBody=await c.req.json().catch(()=>({}));
+    const body=parsedBody&&typeof parsedBody==='object'&&!Array.isArray(parsedBody)?parsedBody:{};
     if(feature==='sms'&&action==='send_sms'){
       if(body.consent!==true)return c.json({error:'Consent Required',message:'SMS sending requires explicit recipient consent.',request_id:requestId},400);
       if(typeof body.to!=='string'||!/^\\+[1-9]\\d{7,14}$/.test(body.to)||typeof body.message!=='string'||!body.message.trim()||body.message.length>1600)return c.json({error:'Validation Error',message:'Provide an E.164 destination and a message of at most 1,600 characters.',request_id:requestId},400);
     }
-    const result=await executeUnifiedIntegrationAction(db,c.env,websiteId,feature,action,body,requestId);
+
+    // All write actions require an idempotency key so retries cannot duplicate
+    // SMS, chat messages, review replies, contacts or conversations.
+    const readOnly=(feature==='maps'&&(action==='geocode'||action==='route'))||
+      (feature==='reviews'&&(action==='lookup_reviews'||action==='list_reviews'))||
+      (feature==='chat'&&action==='list_conversations');
+    let idempotencyId:string|null=null;
+    if(!readOnly){
+      const clientKey=c.req.header('idempotency-key')||'';
+      if(clientKey.length<8||clientKey.length>128||!/^[A-Za-z0-9._:-]+$/.test(clientKey))return c.json({error:'Idempotency Key Required',message:'Supply an Idempotency-Key header (8–128 letters, numbers, dots, underscores, colons or hyphens) for write actions.',request_id:requestId},400);
+      const keyHash=await sha256(clientKey),requestHash=await sha256(JSON.stringify({feature,action,payload:body})),now=new Date().toISOString();
+      let prior=await db.queryFirst('SELECT * FROM website_api_idempotency WHERE website_api_key_id=? AND idempotency_key_hash=?',[key.id,keyHash]);
+      if(prior&&prior.expires_at<=now){await db.execute('DELETE FROM website_api_idempotency WHERE id=?',[prior.id]);prior=null;}
+      if(prior){
+        if(prior.request_hash!==requestHash)return c.json({error:'Idempotency Conflict',message:'This Idempotency-Key was already used with a different request payload.',request_id:requestId},409);
+        if(prior.status==='completed'&&prior.response_json){let cached:any;try{cached=JSON.parse(prior.response_json)}catch{cached=null;}if(cached)return c.json(cached,Number(prior.response_status)||200);}
+        return c.json({error:'Request In Progress',message:'A request with this Idempotency-Key is already being processed. Retry shortly using the same key.',request_id:requestId},409);
+      }
+      idempotencyId='idem-'+crypto.randomUUID();
+      try{
+        await db.execute('INSERT INTO website_api_idempotency(id,website_api_key_id,idempotency_key_hash,request_hash,status,expires_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?)',[idempotencyId,key.id,keyHash,requestHash,'pending',new Date(Date.now()+24*60*60*1000).toISOString(),now,now]);
+      }catch{
+        prior=await db.queryFirst('SELECT * FROM website_api_idempotency WHERE website_api_key_id=? AND idempotency_key_hash=?',[key.id,keyHash]);
+        if(prior&&prior.request_hash!==requestHash)return c.json({error:'Idempotency Conflict',message:'This Idempotency-Key was already used with a different request payload.',request_id:requestId},409);
+        if(prior?.status==='completed'&&prior.response_json){let cached:any;try{cached=JSON.parse(prior.response_json)}catch{cached=null;}if(cached)return c.json(cached,Number(prior.response_status)||200);}
+        return c.json({error:'Request In Progress',message:'A request with this Idempotency-Key is already being processed. Retry shortly using the same key.',request_id:requestId},409);
+      }
+    }
+
+    let result:any;
+    try{result=await executeUnifiedIntegrationAction(db,c.env,websiteId,feature,action,body,requestId);}
+    catch{result={ok:false,status:502,message:'The integration request failed. Use a new idempotency key only after checking the request status.'};}
     await db.execute('UPDATE website_api_keys SET last_used_at=? WHERE id=?',[new Date().toISOString(),key.id]);
     const status=Number(result.status)||500;
-    return c.json({success:!!result.ok,data:result.ok?(result.data??null):undefined,error:result.ok?undefined:{message:result.message},request_id:requestId},status as any);
+    const response={success:!!result.ok,data:result.ok?(result.data??null):undefined,error:result.ok?undefined:{message:result.message},request_id:requestId};
+    if(idempotencyId)await db.execute('UPDATE website_api_idempotency SET status=\'completed\',response_json=?,response_status=?,updated_at=? WHERE id=?',[JSON.stringify(response),status,new Date().toISOString(),idempotencyId]);
+    return c.json(response,status as any);
   });
-
 
   app.get('/api/integrations/catalog', requireAuth, async c => {
     const user=c.get('user'),db=getDb(c.env?.DB);
