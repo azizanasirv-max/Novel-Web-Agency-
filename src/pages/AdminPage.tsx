@@ -336,8 +336,8 @@ OPEN YOUR CLIENT PORTAL
 ${invitation.url}
 
 This reusable client portal link has no expiry date.
-• Expires in 12 hours
-• Can only be used once
+• No expiry date
+• Can be used again whenever you need to sign in
 You can use it again whenever you need to sign in. The agency can revoke it by issuing a replacement.
 
 If you were not expecting this invitation, you can ignore this email.
@@ -350,7 +350,7 @@ Novel Web Agency`;
     if (!invitation) return;
     const safeUrl = invitation.url.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     const safeName = invitation.name.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-    const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;line-height:1.6"><div style="background:#0f172a;padding:28px;border-radius:16px 16px 0 0;color:#fff"><div style="font-size:12px;letter-spacing:2px;color:#a5b4fc;font-weight:700">NOVEL WEB AGENCY</div><h1 style="font-size:24px;margin:12px 0 0">Your client portal is ready</h1></div><div style="padding:28px;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 16px 16px"><p>Hello ${safeName},</p><p>Your private client workspace at Novel Web Agency is ready. Use the secure button below to sign in and view your website and project updates.</p><p style="margin:28px 0"><a href="${safeUrl}" style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;font-weight:700;padding:14px 22px;border-radius:9px">OPEN YOUR CLIENT PORTAL</a></p><p style="font-size:13px;color:#475569">This invitation expires in <strong>12 hours</strong> and can only be used once.</p><p style="font-size:12px;color:#64748b">If you were not expecting this invitation, you can ignore this email.</p><p style="margin-top:28px">Regards,<br><strong>Novel Web Agency</strong></p></div></div>`;
+    const html = `<div style="font-family:Arial,sans-serif;max-width:560px;margin:0 auto;color:#0f172a;line-height:1.6"><div style="background:#0f172a;padding:28px;border-radius:16px 16px 0 0;color:#fff"><div style="font-size:12px;letter-spacing:2px;color:#a5b4fc;font-weight:700">NOVEL WEB AGENCY</div><h1 style="font-size:24px;margin:12px 0 0">Your client portal is ready</h1></div><div style="padding:28px;border:1px solid #e2e8f0;border-top:0;border-radius:0 0 16px 16px"><p>Hello ${safeName},</p><p>Your private client workspace at Novel Web Agency is ready. Use the secure button below to sign in and view your website and project updates.</p><p style="margin:28px 0"><a href="${safeUrl}" style="display:inline-block;background:#4f46e5;color:#fff;text-decoration:none;font-weight:700;padding:14px 22px;border-radius:9px">OPEN YOUR CLIENT PORTAL</a></p><p style="font-size:13px;color:#475569">This invitation expires in <strong>12 hours</strong> and can be used again whenever you need to sign in.</p><p style="font-size:12px;color:#64748b">If you were not expecting this invitation, you can ignore this email.</p><p style="margin-top:28px">Regards,<br><strong>Novel Web Agency</strong></p></div></div>`;
     try {
       if (navigator.clipboard?.write && typeof ClipboardItem !== 'undefined') {
         await navigator.clipboard.write([new ClipboardItem({
