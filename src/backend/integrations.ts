@@ -530,4 +530,31 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     return c.json({success:true,can_read_metadata:!!read,can_execute_actions:!!execute});
   });
 
+
+  // Tenant-scoped client website monitoring. Reports only recorded events and
+  // native business activity; it does not claim synthetic uptime or page views.
+  app.get('/api/portal/websites/:id/monitoring', requireAuth, async c => {
+    const user=c.get('user'),db=getDb(c.env?.DB),websiteId=c.req.param('id');
+    const site=await db.queryFirst<any>('SELECT id,client_id,name,status,preview_url,slug,updated_at FROM websites WHERE id=?',[websiteId]);
+    if(!site || (user.role!=='admin' && site.client_id!==user.client_id)) return c.json({error:'Not Found',message:'Website not found.'},404);
+    const since=new Date(Date.now()-30*24*60*60*1000).toISOString();
+    const [usage,sms,failures,bookings,enquiries,estimates,integrations,recent] = await Promise.all([
+      db.queryFirst<any>('SELECT COUNT(*) AS total, SUM(CASE WHEN status=\'success\' THEN 1 ELSE 0 END) AS successful FROM integration_usage_events WHERE client_id=? AND website_id=? AND created_at>=?',[site.client_id,site.id,since]),
+      db.queryFirst<any>("SELECT COUNT(*) AS total, SUM(CASE WHEN status='success' THEN 1 ELSE 0 END) AS successful FROM integration_usage_events WHERE client_id=? AND website_id=? AND feature='sms' AND created_at>=?",[site.client_id,site.id,since]),
+      db.queryFirst<any>("SELECT COUNT(*) AS total FROM integration_usage_events WHERE client_id=? AND website_id=? AND status IN ('error','denied') AND created_at>=?",[site.client_id,site.id,since]),
+      db.queryFirst<any>('SELECT COUNT(*) AS total, SUM(CASE WHEN status=\'new\' THEN 1 ELSE 0 END) AS pending FROM website_bookings WHERE client_id=? AND website_id=? AND created_at>=?',[site.client_id,site.id,since]),
+      db.queryFirst<any>('SELECT COUNT(*) AS total, SUM(CASE WHEN status=\'new\' THEN 1 ELSE 0 END) AS pending FROM website_enquiries WHERE client_id=? AND website_id=? AND created_at>=?',[site.client_id,site.id,since]),
+      db.queryFirst<any>('SELECT COUNT(*) AS total, SUM(CASE WHEN status IN (\'new\',\'reviewing\') THEN 1 ELSE 0 END) AS pending FROM website_estimates WHERE client_id=? AND website_id=? AND created_at>=?',[site.client_id,site.id,since]),
+      db.query<any>('SELECT feature,provider,credential_owner,mode,status,updated_at FROM website_integrations WHERE client_id=? AND website_id=? ORDER BY feature',[site.client_id,site.id]),
+      db.query<any>('SELECT provider,feature,action,status,http_status,latency_ms,error_code,created_at FROM integration_usage_events WHERE client_id=? AND website_id=? ORDER BY created_at DESC LIMIT 8',[site.client_id,site.id])
+    ]);
+    return c.json({
+      website:{id:site.id,name:site.name,status:site.status,preview_url:site.preview_url,slug:site.slug,updated_at:site.updated_at},
+      period_days:30,
+      activity:{api_calls:Number(usage?.total||0),successful_calls:Number(usage?.successful||0),failed_calls:Number(failures?.total||0),sms_sent:Number(sms?.successful||0),sms_attempts:Number(sms?.total||0),bookings:Number(bookings?.total||0),pending_bookings:Number(bookings?.pending||0),enquiries:Number(enquiries?.total||0),pending_enquiries:Number(enquiries?.pending||0),estimates:Number(estimates?.total||0),pending_estimates:Number(estimates?.pending||0)},
+      integrations,
+      recent_activity:recent
+    });
+  });
+
 }
