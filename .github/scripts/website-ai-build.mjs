@@ -37,7 +37,6 @@ try{
   const dir=resolve('generated-site');
   await mkdir(resolve(dir,'public'),{recursive:true});
   await writeFile(resolve(dir,'public/index.html'),files['index.html']);
-  await writeFile(resolve(dir,'public/assets-placeholder.txt'),'assets are served from Worker static assets');
   await mkdir(resolve(dir,'public/assets'),{recursive:true});
   await writeFile(resolve(dir,'public/assets/styles.css'),files['styles.css']);
   await writeFile(resolve(dir,'public/assets/app.js'),files['app.js']);
