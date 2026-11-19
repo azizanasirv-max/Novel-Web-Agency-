@@ -34,9 +34,10 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const [tab, setTab] = useState<'content' | 'domains' | 'enquiries'>('content');
   const [enquiries, setEnquiries] = useState<any[]>([]);
   const [integrations, setIntegrations] = useState<any[]>([]);
+  const [providerCatalogue,setProviderCatalogue]=useState<any[]>([]);
   const [integrationProvider, setIntegrationProvider] = useState('google_business_profile');
   const [integrationLabel, setIntegrationLabel] = useState('');
-  const [integrationKey, setIntegrationKey] = useState('');
+  const [integrationFields,setIntegrationFields]=useState<Record<string,string>>({});
   const [gmailEmail,setGmailEmail]=useState(''); const [gmailPassword,setGmailPassword]=useState('');
 
   const call = async (url: string, init?: RequestInit) => {
@@ -71,11 +72,12 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     setSelected(website.id);
     setBusy(true); setMessage('');
     try {
-      const [detail, domainData, enquiryData, integrationData] = await Promise.all([
+      const [detail, domainData, enquiryData, integrationData, catalogueData] = await Promise.all([
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/content'),
         call('/api/portal/domains?website_id=' + encodeURIComponent(website.id)),
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/enquiries'),
-        call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id=' + encodeURIComponent(website.id))
+        call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id=' + encodeURIComponent(website.id)),
+        call('/api/integrations/catalog')
       ]);
       const next = { ...emptyContent, ...(detail.content || {}) };
       setContent(next);
@@ -83,6 +85,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       setDomains(domainData.domains || []);
       setEnquiries(enquiryData.enquiries || []);
       setIntegrations(integrationData.credentials || []);
+      setProviderCatalogue((catalogueData.providers||[]).filter((item:any)=>item.enabled&&item.client_credentials_allowed!==false&&!item.agencySetupOnly));
     } catch (e: any) { setMessage(e.message); }
     finally { setBusy(false); }
   };
@@ -151,15 +154,20 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     finally { setBusy(false); }
   };
 
+  const selectedProvider=providerCatalogue.find((item:any)=>item.id===integrationProvider);
   const saveIntegration = async () => {
-    if (!current || !integrationLabel.trim() || !integrationKey.trim()) return;
+    if (!current || !integrationLabel.trim() || !selectedProvider) return;
+    const required=(selectedProvider.credentialFields||[]).filter((field:any)=>field.required!==false);
+    if(required.some((field:any)=>!String(integrationFields[field.id]||'').trim())){setMessage('Complete all required credential fields.');return;}
     setBusy(true); setMessage('');
     try {
-      await call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({website_id:current.id,provider:integrationProvider,label:integrationLabel.trim(),api_key:integrationKey})});
-      setIntegrationKey(''); setIntegrationLabel('');
+      const created=await call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client'),{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({website_id:current.id,client_id:isAdmin?current.client_id:undefined,provider:integrationProvider,label:integrationLabel.trim(),api_credentials:integrationFields,credential_owner:'client'})});
+      await call('/api/integrations/config',{method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify({website_id:current.id,client_id:isAdmin?current.client_id:undefined,feature:selectedProvider.feature,provider:integrationProvider,mode:'external',credential_owner:'client',credential_id:created.credential.id})});
+      let verification:any=null;try{verification=await call('/api/integrations/credentials/'+encodeURIComponent(created.credential.id)+'/test',{method:'POST'});}catch(e:any){setMessage('Credential encrypted and assigned, but provider verification needs attention: '+e.message);}
       const data=await call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id='+encodeURIComponent(current.id));
-      setIntegrations(data.credentials||[]);
-      setMessage('Credential encrypted and saved. Its value cannot be viewed again.');
+      setIntegrations(data.credentials||[]);setIntegrationFields({});setIntegrationLabel('');
+      if(verification?.provider_verified)setMessage('Credential encrypted, assigned to '+selectedProvider.feature+', and provider connection verified.');
+      else if(verification)setMessage(verification.message||'Credential saved. Provider verification is not complete yet.');
     } catch(e:any) { setMessage(e.message); }
     finally { setBusy(false); }
   };
@@ -214,12 +222,13 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     {tab==='domains' && current?.approval_status==='approved' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-5">
       <div><h2 className="text-lg font-semibold">Remaining or newly requested credentials</h2><p className="mt-1 text-sm text-slate-500">Add client-owned API credentials here after preview approval. Values are encrypted server-side and never displayed again. Agency-managed credentials are attached by the agency and are not entered in this client form.</p></div>
       <div className="grid gap-3 sm:grid-cols-2">
-        <label className="text-sm font-medium">Provider<select value={integrationProvider} onChange={e=>setIntegrationProvider(e.target.value)} className="mt-1 w-full rounded-lg border p-3 bg-transparent"><option value="google_business_profile">Google Business Profile</option><option value="google_maps">Google Maps</option><option value="google_analytics">Google Analytics</option><option value="meta">Meta</option><option value="stripe">Stripe</option><option value="other">Other provider</option></select></label>
+        <label className="text-sm font-medium">Provider<select value={integrationProvider} onChange={e=>{setIntegrationProvider(e.target.value);setIntegrationFields({});}} className="mt-1 w-full rounded-lg border p-3 bg-transparent">{providerCatalogue.map((item:any)=><option key={item.id} value={item.id}>{item.name} · {item.feature}</option>)}</select></label>
         <label className="text-sm font-medium">Credential label<input value={integrationLabel} onChange={e=>setIntegrationLabel(e.target.value)} maxLength={80} placeholder="e.g. Client Google API" className="mt-1 w-full rounded-lg border p-3 bg-transparent"/></label>
-        <label className="text-sm font-medium sm:col-span-2">API key / access token<input type="password" autoComplete="new-password" value={integrationKey} onChange={e=>setIntegrationKey(e.target.value)} maxLength={8192} placeholder="Paste the client-owned credential" className="mt-1 w-full rounded-lg border p-3 bg-transparent"/></label>
+        {(selectedProvider?.credentialFields||[]).map((field:any)=><label key={field.id} className="text-sm font-medium">{field.label}{field.required===false?' (optional)':''}<input type={field.secret?'password':'text'} autoComplete="new-password" value={integrationFields[field.id]||''} onChange={e=>setIntegrationFields(old=>({...old,[field.id]:e.target.value}))} placeholder={field.placeholder||''} className="mt-1 w-full rounded-lg border p-3 bg-transparent"/>{field.help&&<span className="mt-1 block text-xs font-normal text-slate-500">{field.help}</span>}</label>)}
       </div>
-      <button disabled={busy||!integrationLabel.trim()||!integrationKey.trim()} onClick={()=>void saveIntegration()} className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-40">Encrypt and save credential</button>
-      <div className="border-t pt-4"><h3 className="font-semibold">Saved credentials</h3>{integrations.length===0?<p className="mt-2 text-sm text-slate-500">No client credentials stored for this website.</p>:<div className="mt-3 divide-y">{integrations.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-medium text-sm">{item.label}</p><p className="text-xs text-slate-500">{item.provider.replaceAll('_',' ')} · {item.last_used_at?'Used '+new Date(item.last_used_at).toLocaleString():'Not used yet'}</p></div><button disabled={busy} onClick={()=>void revokeIntegration(item.id)} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">Revoke</button></div>)}</div>}</div>
+      {selectedProvider&&<p className="text-xs text-slate-500">{selectedProvider.summary} · <a className="underline" href={selectedProvider.docsUrl} target="_blank" rel="noreferrer">Provider API documentation</a></p>}
+      <button disabled={busy||!integrationLabel.trim()||!selectedProvider} onClick={()=>void saveIntegration()} className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-40">Encrypt, connect and verify</button>
+      <div className="border-t pt-4"><h3 className="font-semibold">Saved credentials</h3>{integrations.length===0?<p className="mt-2 text-sm text-slate-500">No client credentials stored for this website.</p>:<div className="mt-3 divide-y">{integrations.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-medium text-sm">{item.label}</p><p className="text-xs text-slate-500">{item.provider.replaceAll('_',' ')} · {item.connection_status||'stored'} · {item.last_used_at?'Used '+new Date(item.last_used_at).toLocaleString():'Not used yet'}</p></div><button disabled={busy} onClick={()=>void revokeIntegration(item.id)} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">Revoke</button></div>)}</div>}</div>
     </section>}
     {tab==='content' && <div className="grid lg:grid-cols-[1fr_320px] gap-5">
       <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4">
