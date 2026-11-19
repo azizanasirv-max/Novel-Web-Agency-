@@ -27,7 +27,7 @@ export const ClientCoordinatorPage:React.FC<{navigate:(path:string)=>void;user:a
    setLocalStep(nextStep);setPackageKey(o.package_key||'');
    setDetails((v:any)=>({...v,...d.details,business_name:d.details?.business_name||d.client.company,phone:d.details?.phone||'',email:d.details?.email||d.client.email}));
    setCarePlan(o.hosting_plan_key||'hosting');setCareChoice(o.handover_choice||'maintenance');
-   setFeatureSelections((old:any)=>{const next={...old};for(const [key] of featureOptions){const saved=loadedIntegrations.find((i:any)=>i.feature===key);if(saved)next[key]={enabled:true,mode:saved.mode==='external'?'external':'native'};}return next;});
+   setFeatureSelections((old:any)=>{const next={...old};for(const [key] of featureOptions){const saved=loadedIntegrations.find((i:any)=>i.feature===key);if(saved)next[key]={enabled:true,mode:nativeFeatures.has(String(key))?'native':'external'};}return next;});
   }catch(e:any){setError(e.message||'Unable to load order.');}finally{setLoading(false);}
  };useEffect(()=>{void load();},[]);
  const order=data?.order,packages=data?.packages||[],agreement=data?.agreement;
