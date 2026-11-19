@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { executeUnifiedIntegrationAction } from '../src/backend/integrations';
 
-const executeProviderAction=vi.fn();
+const {executeProviderAction}=vi.hoisted(()=>({executeProviderAction:vi.fn()}));
 vi.mock('../src/backend/providerAdapters',()=>({
   executeProviderAction:(args:any)=>executeProviderAction(args),
   verifyProviderConnection:vi.fn()
