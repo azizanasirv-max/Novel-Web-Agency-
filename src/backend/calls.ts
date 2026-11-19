@@ -1,3 +1,4 @@
+import { BOSON_SYSTEM_PROMPT } from '../shared/bosonSystemPrompt';
 import type { Hono } from 'hono';
 import type { Env } from './middleware/authMiddleware';
 import { getDb } from './db';
@@ -106,7 +107,7 @@ export function registerCallRoutes(app: Hono<Env>) {
     if(!call)return c.json({error:'Not Found'},404);
     const apiKey=c.env?.BOSON_API_KEY;
     if(!apiKey)return c.json({error:'Boson not configured',message:'BOSON_API_KEY is not available as a Worker secret.'},503);
-    const upstream=await fetch('https://api.boson.ai/v1/realtime/client_secrets',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({expires_after:{seconds:600},session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:'You are a private live-call copilot for the agency operator. Listen to the customer conversation and provide concise suggested replies, clarifying questions, objections, and next steps. Never address the customer, never claim to have sent a message, and do not generate audio.'}})});
+    const upstream=await fetch('https://api.boson.ai/v1/realtime/client_secrets',{method:'POST',headers:{Authorization:'Bearer '+apiKey,'Content-Type':'application/json'},body:JSON.stringify({expires_after:{seconds:600},session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:BOSON_SYSTEM_PROMPT}})});
     const payload:any=await upstream.json().catch(()=>({}));
     const value=payload.value||payload.client_secret?.value;
     if(!upstream.ok||!value)return c.json({error:'Boson unavailable',message:'Boson could not issue an ephemeral copilot credential.'},502);
