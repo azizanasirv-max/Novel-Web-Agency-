@@ -49,3 +49,13 @@ jobs:
           test -n "$CLOUDFLARE_ACCOUNT_ID" || (echo "Missing CLOUDFLARE_ACCOUNT_ID repository secret" && exit 1)
       - name: Generate website with AI, validate and deploy isolated preview
         run: node .github/scripts/website-ai-build.mjs
+      - name: Report workflow failure to Novel
+        if: failure()
+        env:
+          CALLBACK_TOKEN: ${{ secrets.NOVEL_BUILD_CALLBACK_TOKEN }}
+          API_URL: ${{ secrets.NOVEL_BUILD_API_URL }}
+          JOB_ID: ${{ inputs.job_id }}
+        run: |
+          if [ -n "$CALLBACK_TOKEN" ] && [ -n "$API_URL" ]; then
+            curl --silent --show-error --max-time 15 -X POST "$API_URL/api/internal/website-build-jobs/$JOB_ID/fail" -H "Authorization: Bearer $CALLBACK_TOKEN" -H 'Content-Type: application/json' --data '{"message":"GitHub Actions build failed before completion. Open the workflow run for the failing step."}' || true
+          fi
