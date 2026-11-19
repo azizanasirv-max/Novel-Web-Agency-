@@ -45,8 +45,9 @@ try{
   const config={name:workerName,main:'worker.js',compatibility_date:'2026-11-09',workers_dev:true,assets:{directory:'./public',binding:'ASSETS'},vars:{NEXUS_API_URL:api,NEXUS_WEBSITE_ID:job.website_id}};
   await writeFile(resolve(dir,'wrangler.jsonc'),JSON.stringify(config,null,2));
   const wrangler=(args,input)=>execFileSync('npx',['--yes','wrangler@4',...args],{cwd:dir,input,encoding:'utf8',stdio:['pipe','pipe','pipe'],env:process.env});
-  wrangler(['secret','put','PREVIEW_TOKEN','--config','wrangler.jsonc'],previewToken);
+  // Bootstrap the Worker first; secret put then creates the active version with the private preview token.
   wrangler(['deploy','--config','wrangler.jsonc']);
+  wrangler(['secret','put','PREVIEW_TOKEN','--config','wrangler.jsonc'],previewToken);
   const cf=await call('https://api.cloudflare.com/client/v4/accounts/'+process.env.CLOUDFLARE_ACCOUNT_ID+'/workers/subdomain',{headers:{Authorization:'Bearer '+process.env.CLOUDFLARE_API_TOKEN}});
   if(!cf.result?.subdomain)throw new Error('Cloudflare workers.dev subdomain is not enabled for this account.');
   const previewUrl='https://'+workerName+'.'+cf.result.subdomain+'.workers.dev/?preview_key='+previewToken;
