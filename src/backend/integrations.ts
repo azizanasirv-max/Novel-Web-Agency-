@@ -148,6 +148,7 @@ export async function executeUnifiedIntegrationAction(db:any,env:any,websiteId:s
   if(!site||site.status!=='active')return{ok:false,status:404,message:'Website is not active.'};
   const integration=await db.queryFirst("SELECT * FROM website_integrations WHERE website_id=? AND client_id=? AND feature=? AND mode='external'",[websiteId,site.client_id,feature]);
   if(!integration)return{ok:false,status:409,message:'This feature has not been configured for the website.'};
+  if(integration.status!=='connected')return{ok:false,status:409,message:'The configured integration has not passed its connection test.'};
   const catalogue=INTEGRATION_CATALOG.find(item=>item.id===integration.provider&&item.feature===feature);
   if(!catalogue)return{ok:false,status:409,message:'The configured provider is no longer supported.'};
   const enabled=await db.queryFirst('SELECT enabled FROM integration_provider_catalogue WHERE provider=?',[integration.provider]);
@@ -177,6 +178,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   // Server-to-server API keys. Never embed these keys in browser JavaScript.
   app.post('/api/integrations/api-keys', requireAuth, async c => {
     const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
+    if(user.role!=='admin'&&user.role!=='client')return c.json({error:'Forbidden'},403);
     const websiteId=String(body.website_id||''),label=String(body.label||'').trim().slice(0,80);
     const scopes=Array.isArray(body.scopes)?Array.from(new Set(body.scopes.filter((s:any)=>typeof s==='string'))):[];
     const validScopes=new Set(['sms.send_sms','maps.geocode','maps.route','reviews.lookup_reviews','reviews.list_reviews','reviews.reply_to_review','analytics.track_event','chat.create_contact','chat.create_conversation','chat.send_message','chat.list_conversations']);
@@ -190,6 +192,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   });
   app.get('/api/integrations/api-keys', requireAuth, async c => {
     const user=c.get('user'),db=getDb(c.env?.DB),websiteId=String(c.req.query('website_id')||'');
+    if(user.role!=='admin'&&user.role!=='client')return c.json({error:'Forbidden'},403);
     if(!websiteId)return c.json({error:'Validation Error',message:'website_id is required.'},400);
     const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
     if(!site||(user.role==='client'&&site.client_id!==user.client_id))return c.json({error:'Forbidden'},403);
@@ -198,6 +201,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   });
   app.delete('/api/integrations/api-keys/:id', requireAuth, async c => {
     const user=c.get('user'),db=getDb(c.env?.DB),key=await db.queryFirst('SELECT id,client_id,website_id FROM website_api_keys WHERE id=?',[c.req.param('id')]);
+    if(user.role!=='admin'&&user.role!=='client')return c.json({error:'Forbidden'},403);
     if(!key||(user.role==='client'&&key.client_id!==user.client_id))return c.json({error:'Not Found'},404);
     await db.execute('UPDATE website_api_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL',[new Date().toISOString(),key.id]);
     await logAuditEvent(db,user.id,key.client_id,'WEBSITE_API_KEY_REVOKED','WEBSITE_API_KEY',key.id,{website_id:key.website_id},c.req.header('cf-connecting-ip')||null);
