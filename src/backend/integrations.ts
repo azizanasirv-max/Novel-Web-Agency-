@@ -396,6 +396,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
 
   app.post('/api/integrations/credentials', requireAuth, async c => {
     const user = c.get('user');
+    const db = getDb(c.env?.DB);
     const body = await c.req.json().catch(() => ({}));
     const provider = typeof body.provider === 'string' ? body.provider.trim().toLowerCase() : '';
     const storedProvider = databaseProvider(provider);
@@ -422,7 +423,6 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       const allowed=new Set(providerDefinition.credentialFields.map(field=>field.id));
       if(Object.keys(credentialPayload).some(key=>!allowed.has(key)))return c.json({error:'Unexpected Credential Field',message:'Only the listed provider-specific fields are accepted.'},400);
     }
-    const db = getDb(c.env?.DB);
     const clientId = user.role === 'admin' ? String(body.client_id || '') : String(user.client_id || '');
     if (!clientId) return c.json({error:'Validation Error',message:'A client must be selected.'},400);
     const client = await db.queryFirst('SELECT id FROM clients WHERE id = ?', [clientId]);
