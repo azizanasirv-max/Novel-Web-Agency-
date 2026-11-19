@@ -192,85 +192,69 @@ export function registerWebsitePromptRoutes(app: Hono<Env>) {
     await logAuditEvent(db, c.get('user').id, current.client_id, 'WEBSITE_PRODUCTION_REQUEST_UPDATED', 'WEBSITE_PRODUCTION_REQUEST', id, { status, deployment_url: deploymentUrl, github_repository: githubRepository }, c.req.header('cf-connecting-ip') || null);
     return c.json({ success: true, request: await db.queryFirst<any>('SELECT id, status, deployment_url, github_repository, agency_notes, updated_at FROM website_production_requests WHERE id = ?', [id]) });
   });
-  // Create or retry the automated AI website build for an immutable production request.
+  // Dispatch deployment of website source already authored and committed by ChatGPT.
   app.post('/api/admin/production-requests/:id/build', requireAdmin, async c => {
     const db=getDb(c.env?.DB), requestId=c.req.param('id');
     const request=await db.queryFirst<any>('SELECT id,website_id,client_id,status FROM website_production_requests WHERE id=?',[requestId]);
     if(!request)return c.json({error:'Not Found',message:'Production request not found.'},404);
     if(['published','cancelled','client_approved'].includes(request.status))return c.json({error:'Conflict',message:'This request is already approved for production or closed.'},409);
+    const body=await c.req.json().catch(()=>({}));
+    const sourceSha=String(body.source_sha||'').trim().toLowerCase();
+    if(!/^[a-f0-9]{40}$/.test(sourceSha))return c.json({error:'Validation Error',message:'Provide the full 40-character Git commit SHA containing the website source.'},400);
     const token=c.env?.GITHUB_TOKEN,repository=String(c.env?.GITHUB_REPOSITORY||''),ref=String(c.env?.GITHUB_BUILD_REF||'main');
-    if(!token||!/^[-A-Za-z0-9_.]+\/[-A-Za-z0-9_.]+$/.test(repository))return c.json({error:'Build Automation Not Configured',message:'Configure GITHUB_TOKEN and GITHUB_REPOSITORY as private Worker secrets/variables before dispatching builds.'},503);
+    if(!token||!/^[-A-Za-z0-9_.]+\/[-A-Za-z0-9_.]+$/.test(repository))return c.json({error:'Build Automation Not Configured',message:'Configure GITHUB_TOKEN and GITHUB_REPOSITORY before dispatching deployments.'},503);
     const now=new Date().toISOString(),existing=await db.queryFirst<any>('SELECT id FROM website_build_jobs WHERE request_id=?',[requestId]);
     const jobId=existing?.id||'wbj-'+crypto.randomUUID();
     if(existing)await db.execute("UPDATE website_build_jobs SET status='queued',github_run_id=NULL,preview_url=NULL,error_message=NULL,source_hash=NULL,updated_at=?,completed_at=NULL WHERE id=?",[now,jobId]);
     else await db.execute("INSERT INTO website_build_jobs(id,request_id,website_id,client_id,status,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",[jobId,requestId,request.website_id,request.client_id,'queued',now,now]);
     await db.execute("UPDATE website_production_requests SET status='queued',updated_at=? WHERE id=?",[now,requestId]);
-    const dispatch=await fetch('https://api.github.com/repos/'+repository+'/actions/workflows/website-ai-build.yml/dispatches',{method:'POST',headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json','User-Agent':'NovelWebAgency'},body:JSON.stringify({ref,inputs:{job_id:jobId,request_id:requestId}})});
-    if(!dispatch.ok){const detail=(await dispatch.text()).slice(0,500);await db.execute("UPDATE website_build_jobs SET status='failed',error_message=?,updated_at=?,completed_at=? WHERE id=?",[('GitHub dispatch failed ('+dispatch.status+'): '+detail).slice(0,800),now,now,jobId]);await db.execute("UPDATE website_production_requests SET status='failed',updated_at=? WHERE id=?",[now,requestId]);return c.json({error:'GitHub Dispatch Failed',message:'GitHub did not accept the build workflow. Check repository workflow permissions and the configured token.'},502);}
+    const sourcePath='sites/'+request.website_id+'/'+requestId;
+    const dispatch=await fetch('https://api.github.com/repos/'+repository+'/actions/workflows/website-ai-build.yml/dispatches',{method:'POST',headers:{Authorization:'Bearer '+token,Accept:'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','Content-Type':'application/json','User-Agent':'NovelWebAgency'},body:JSON.stringify({ref,inputs:{job_id:jobId,request_id:requestId,website_id:request.website_id,source_sha:sourceSha,source_path:sourcePath}})});
+    if(!dispatch.ok){const detail=(await dispatch.text()).slice(0,500);await db.execute("UPDATE website_build_jobs SET status='failed',error_message=?,updated_at=?,completed_at=? WHERE id=?",[('GitHub dispatch failed ('+dispatch.status+'): '+detail).slice(0,800),now,now,jobId]);await db.execute("UPDATE website_production_requests SET status='failed',updated_at=? WHERE id=?",[now,requestId]);return c.json({error:'GitHub Dispatch Failed',message:'GitHub did not accept the deployment workflow. Check workflow permissions and repository token.'},502);}
     await db.execute("UPDATE website_build_jobs SET status='dispatched',updated_at=? WHERE id=?",[now,jobId]);
     await db.execute("UPDATE website_production_requests SET status='building',github_repository=?,updated_at=? WHERE id=?",[repository,now,requestId]);
-    await logAuditEvent(db,c.get('user').id,request.client_id,'WEBSITE_AI_BUILD_DISPATCHED','WEBSITE_BUILD_JOB',jobId,{website_id:request.website_id,request_id:requestId,repository,ref},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,job:{id:jobId,status:'dispatched',request_id:requestId},message:'GitHub accepted the AI website build. Refresh this request to follow generation and preview deployment.'},202);
-  });
-
-  // Private callback: GitHub Actions fetches only the frozen prompt snapshot.
-  app.get('/api/internal/website-build-jobs/:jobId', async c => {
-    const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\s+/i,'');
-    if(!expected||!provided||await sha256(provided)!==await sha256(expected))return c.json({error:'Unauthorized'},401);
-    const db=getDb(c.env?.DB);
-    const row=await db.queryFirst<any>(`SELECT j.id AS job_id,j.status AS job_status,r.id AS request_id,r.prompt_snapshot_json,
-      w.id AS website_id,w.name AS website_name,w.slug AS website_slug,w.client_id
-      FROM website_build_jobs j JOIN website_production_requests r ON r.id=j.request_id
-      JOIN websites w ON w.id=j.website_id WHERE j.id=?`,[c.req.param('jobId')]);
-    if(!row)return c.json({error:'Not Found'},404);
-    const snapshot=JSON.parse(row.prompt_snapshot_json||'{}');
-    if(row.job_status==='cancelled')return c.json({error:'Gone',message:'Build was cancelled.'},410);
-    await db.execute("UPDATE website_build_jobs SET status='generating',updated_at=? WHERE id=? AND status IN ('dispatched','queued')",[new Date().toISOString(),row.job_id]);
-    return c.json({job:{id:row.job_id,request_id:row.request_id,website_id:row.website_id,website_name:row.website_name,website_slug:row.website_slug,client_id:row.client_id,prompt_title:snapshot.prompt_title,prompt_version:snapshot.prompt_version,prompt_text:snapshot.prompt_text,content_hash:snapshot.content_hash}});
+    await logAuditEvent(db,c.get('user').id,request.client_id,'WEBSITE_SOURCE_DEPLOYMENT_DISPATCHED','WEBSITE_BUILD_JOB',jobId,{website_id:request.website_id,request_id:requestId,repository,ref,source_sha:sourceSha,source_path:sourcePath},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,job:{id:jobId,status:'dispatched',request_id:requestId,source_sha:sourceSha,source_path:sourcePath},message:'GitHub accepted the committed-source deployment. GitHub Actions does not generate website code.'},202);
   });
 
   app.post('/api/internal/website-build-jobs/:jobId/progress', async c => {
-    const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\s+/i,'');
+    const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\\s+/i,'');
     if(!expected||!provided||await sha256(provided)!==await sha256(expected))return c.json({error:'Unauthorized'},401);
-    const body=await c.req.json().catch(()=>({})),status=body.status;
-    if(!['generating','deploying'].includes(status))return c.json({error:'Validation Error'},400);
+    const body=await c.req.json().catch(()=>({}));
+    if(body.status!=='deploying')return c.json({error:'Validation Error'},400);
     const db=getDb(c.env?.DB),jobId=c.req.param('jobId'),now=new Date().toISOString();
-    const job=await db.queryFirst<any>('SELECT id FROM website_build_jobs WHERE id=?',[jobId]);
+    const job=await db.queryFirst<any>('SELECT id,status FROM website_build_jobs WHERE id=?',[jobId]);
     if(!job)return c.json({error:'Not Found'},404);
-    await db.execute('UPDATE website_build_jobs SET status=?,updated_at=? WHERE id=?',[status,now,jobId]);
-    return c.json({success:true,status});
+    if(['failed','cancelled','preview_ready'].includes(job.status))return c.json({error:'Conflict'},409);
+    await db.execute("UPDATE website_build_jobs SET status='deploying',updated_at=? WHERE id=?",[now,jobId]);
+    return c.json({success:true,status:'deploying'});
   });
 
-  // Private callback: accept generated site files only from the authenticated build workflow.
+  // Record deployment metadata only; source remains in GitHub.
   app.post('/api/internal/website-build-jobs/:jobId/complete', async c => {
-    const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\s+/i,'');
+    const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\\s+/i,'');
     if(!expected||!provided||await sha256(provided)!==await sha256(expected))return c.json({error:'Unauthorized'},401);
     const body=await c.req.json().catch(()=>null),db=getDb(c.env?.DB),jobId=c.req.param('jobId');
     const job=await db.queryFirst<any>('SELECT * FROM website_build_jobs WHERE id=?',[jobId]);
     if(!job)return c.json({error:'Not Found'},404);
-    if(!body||body.status!=='preview_ready'||typeof body.preview_url!=='string'||!validHttpsUrl(body.preview_url)||!body.files||typeof body.files!=='object')return c.json({error:'Validation Error',message:'Invalid preview completion payload.'},400);
-    const names=['index.html','styles.css','app.js','backend.js','schema.sql'];
-    const files:any={};
-    for(const name of names){const value=body.files[name];if(typeof value!=='string'||new TextEncoder().encode(value).byteLength>(name==='schema.sql'?51200:102400))return c.json({error:'Validation Error',message:'Generated file is missing or exceeds its size limit: '+name},422);files[name]=value;}
-    if(!/<!doctype html/i.test(files['index.html'])||!/<html[\s>]/i.test(files['index.html'])||!files['index.html'].includes('/assets/styles.css')||!files['index.html'].includes('/assets/app.js'))return c.json({error:'Validation Error',message:'Generated HTML failed document and asset checks.'},422);
-    const now=new Date(),iso=now.toISOString(),expires=new Date(now.getTime()+5*24*60*60*1000).toISOString();
-    const token=String(body.preview_token||'');
-    if(!/^[a-f0-9]{64}$/.test(token))return c.json({error:'Validation Error',message:'Preview token was not supplied securely by the build.'},422);
-    const sourceHash=await sha256(names.map(n=>files[n]).join('\n'));
-    if(body.source_hash!==sourceHash)return c.json({error:'Hash Mismatch',message:'Generated source hash did not match the callback payload.'},422);
-    for(const name of names)await db.execute('INSERT INTO website_source_files(id,website_id,file_name,content,updated_by,updated_at) VALUES(?,?,?,?,?,?) ON CONFLICT(website_id,file_name) DO UPDATE SET content=excluded.content,updated_by=excluded.updated_by,updated_at=excluded.updated_at',['ai-'+crypto.randomUUID(),job.website_id,name,files[name],'github-actions-ai-build',iso]);
+    if(!body||body.status!=='preview_ready'||body.request_id!==job.request_id||body.website_id!==job.website_id||!validHttpsUrl(body.preview_url)||!/^[a-f0-9]{40}$/.test(String(body.source_sha||''))||!/^[a-f0-9]{64}$/.test(String(body.source_hash||''))||!/^[a-f0-9]{64}$/.test(String(body.preview_token||''))||!/^nwa-preview-[a-f0-9]{18}$/.test(String(body.worker_name||'')))return c.json({error:'Validation Error',message:'Invalid committed-source preview metadata.'},400);
+    if(body.source_path!=='sites/'+job.website_id+'/'+job.request_id)return c.json({error:'Tenant Scope Mismatch'},403);
+    if(['failed','cancelled'].includes(job.status))return c.json({error:'Conflict'},409);
+    const now=new Date(),iso=now.toISOString(),expires=new Date(now.getTime()+5*24*60*60*1000).toISOString(),tokenHash=await sha256(body.preview_token);
     const latest=await db.queryFirst<any>('SELECT MAX(build_number) AS latest FROM website_builds WHERE website_id=?',[job.website_id]);
-    const buildNumber=Number(latest?.latest||0)+1,buildId='build-'+crypto.randomUUID(),tokenHash=await sha256(token);
-    const snapshot=JSON.stringify({business_name:job.website_id,generated_by:'website-ai-build',source_hash:sourceHash});
+    const buildNumber=Number(latest?.latest||0)+1,buildId='build-'+crypto.randomUUID();
     const checks=body.checks&&typeof body.checks==='object'?body.checks:{};
-    const tests={engine:'github-actions-ai-build-v1',mode:'isolated-cloudflare-worker-preview',source_hash:sourceHash,checks,github_run_id:String(body.github_run_id||''),preview_worker:String(body.worker_name||'')};
+    const snapshot=JSON.stringify({website_id:job.website_id,source_sha:body.source_sha,source_path:body.source_path,source_hash:body.source_hash,authored_in:'ChatGPT conversation'});
+    const tests={engine:'github-actions-committed-source-v1',mode:'isolated-cloudflare-worker-preview',source_sha:body.source_sha,source_hash:body.source_hash,checks,github_run_id:String(body.github_run_id||''),preview_worker:body.worker_name};
     await db.execute("UPDATE website_builds SET status='superseded',updated_at=? WHERE website_id=? AND status IN ('ready','client_review','approved')",[iso,job.website_id]);
-    await db.execute('INSERT INTO website_builds(id,website_id,client_id,build_number,source_hash,snapshot_json,status,preview_token_hash,preview_expires_at,test_results_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[buildId,job.website_id,job.client_id,buildNumber,sourceHash,snapshot,'ready',tokenHash,expires,JSON.stringify(tests),'github-actions-ai-build',iso,iso]);
+    await db.execute('INSERT INTO website_builds(id,website_id,client_id,build_number,source_hash,snapshot_json,status,preview_token_hash,preview_expires_at,test_results_json,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)',[buildId,job.website_id,job.client_id,buildNumber,body.source_hash,snapshot,'ready',tokenHash,expires,JSON.stringify(tests),'chatgpt-github-commit',iso,iso]);
+    await db.execute("INSERT INTO website_source_builds(id,website_id,source_hash,status,preview_url,test_results_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)",['srcbuild-'+crypto.randomUUID(),job.website_id,body.source_hash,'deployed_preview',body.preview_url,JSON.stringify(tests),'chatgpt-github-commit',iso]);
+    await db.execute("INSERT INTO website_source_runtime(website_id,preview_worker_name,preview_url,last_build_status,last_error,created_at,updated_at) VALUES(?,?,?,?,NULL,?,?) ON CONFLICT(website_id) DO UPDATE SET preview_worker_name=excluded.preview_worker_name,preview_url=excluded.preview_url,last_build_status='deployed_preview',last_error=NULL,updated_at=excluded.updated_at",[job.website_id,body.worker_name,body.preview_url,'deployed_preview',iso,iso]);
     await db.execute("UPDATE websites SET approval_status='not_ready',approved_at=NULL,preview_url=?,updated_at=? WHERE id=?",[body.preview_url,iso,job.website_id]);
-    await db.execute("UPDATE website_build_jobs SET status='preview_ready',preview_url=?,source_hash=?,github_run_id=?,updated_at=?,completed_at=? WHERE id=?",[body.preview_url,sourceHash,String(body.github_run_id||''),iso,iso,jobId]);
-    await db.execute("UPDATE website_production_requests SET status='preview_ready',deployment_url=?,cloudflare_deployment_id=?,updated_at=? WHERE id=?",[body.preview_url,String(body.worker_name||''),iso,job.request_id]);
-    await logAuditEvent(db,null,job.client_id,'WEBSITE_AI_PREVIEW_READY','WEBSITE_BUILD_JOB',jobId,{website_id:job.website_id,build_id:buildId,source_hash:sourceHash,preview_host:new URL(body.preview_url).host},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,status:'preview_ready',build:{id:buildId,build_number:buildNumber,source_hash:sourceHash,preview_url:body.preview_url},next_step:'Agency review and internal approval are required before client review.'});
+    await db.execute("UPDATE website_build_jobs SET status='preview_ready',preview_url=?,source_hash=?,github_run_id=?,updated_at=?,completed_at=? WHERE id=?",[body.preview_url,body.source_hash,String(body.github_run_id||''),iso,iso,jobId]);
+    await db.execute("UPDATE website_production_requests SET status='preview_ready',deployment_url=?,cloudflare_deployment_id=?,updated_at=? WHERE id=?",[body.preview_url,body.worker_name,iso,job.request_id]);
+    await logAuditEvent(db,null,job.client_id,'WEBSITE_COMMITTED_SOURCE_PREVIEW_READY','WEBSITE_BUILD_JOB',jobId,{website_id:job.website_id,build_id:buildId,source_sha:body.source_sha,source_hash:body.source_hash},null);
+    return c.json({success:true,status:'preview_ready',build:{id:buildId,build_number:buildNumber,source_sha:body.source_sha,source_hash:body.source_hash,preview_url:body.preview_url},next_step:'Agency review and internal approval are required before client review.'});
   });
 
   app.post('/api/internal/website-build-jobs/:jobId/fail', async c => {
