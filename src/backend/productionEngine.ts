@@ -154,6 +154,10 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const build = await db.queryFirst<any>('SELECT * FROM website_builds WHERE id = ? AND website_id = ?', [c.req.param('buildId'), c.req.param('id')]);
     if (!build) return c.json({ error: 'Not Found', message: 'Build not found.' }, 404);
     if (build.status !== 'ready') return c.json({ error: 'Conflict', message: 'Only a ready build can receive internal approval.' }, 409);
+    const body=await c.req.json().catch(()=>({}));
+    const selectedClientId=typeof body.client_id==='string'?body.client_id:'';
+    if(!selectedClientId)return c.json({error:'Client Selection Required',message:'Choose the client account that should receive this preview.'},400);
+    if(selectedClientId!==build.client_id)return c.json({error:'Client Mismatch',message:'This website build can only be sent to the client tenant that owns the website.'},403);
     const latest = await db.queryFirst<any>('SELECT id FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1', [build.website_id]);
     if (latest?.id !== build.id) return c.json({ error: 'Conflict', message: 'A newer build exists. Review the latest build instead.' }, 409);
     const now = new Date().toISOString();
@@ -168,7 +172,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     await db.execute("UPDATE website_builds SET status = 'client_review', internal_approved_at = ?, updated_at = ? WHERE id = ? AND status = 'ready'", [now, now, build.id]);
     await db.execute("UPDATE websites SET approval_status = 'review', approved_at = NULL, updated_at = ? WHERE id = ?", [now, build.website_id]);
     await logAuditEvent(db, c.get('user').id, build.client_id, 'WEBSITE_BUILD_INTERNAL_APPROVED', 'WEBSITE_BUILD', build.id, { source_hash: build.source_hash, preview_expires_at: previewExpiresAt }, c.req.header('cf-connecting-ip') || null);
-    return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: previewExpiresAt, message: 'Agency approval recorded. The approved preview is now attached to the client onboarding flow.' });
+    return c.json({ success: true, status: 'client_review', preview_url: previewUrl, preview_expires_at: previewExpiresAt, message: 'Agency approval recorded and this exact preview has been sent to the selected client's private onboarding workspace.' });
   });
 
   app.post('/api/portal/websites/:id/builds/:buildId/client-approve', requireAuth, async c => {
