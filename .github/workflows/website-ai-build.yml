@@ -20,7 +20,7 @@ on:
         required: true
         type: string
       source_path:
-        description: Expected website source directory in that commit
+        description: Expected source directory sites/<website_id>/<request_id>
         required: true
         type: string
 
