@@ -1,4 +1,4 @@
-name: AI Website Build and Isolated Preview
+name: Deploy committed website source to isolated preview
 
 on:
   workflow_dispatch:
@@ -11,45 +11,69 @@ on:
         description: Frozen Novel production request ID
         required: true
         type: string
+      website_id:
+        description: Website tenant ID
+        required: true
+        type: string
+      source_sha:
+        description: Exact Git commit SHA containing the website source
+        required: true
+        type: string
+      source_path:
+        description: Expected website source directory in that commit
+        required: true
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: website-build-${{ inputs.job_id }}
+  group: website-preview-${{ inputs.job_id }}
   cancel-in-progress: false
 
 jobs:
-  generate-and-preview:
+  deploy-preview:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 20
     env:
       BUILD_JOB_ID: ${{ inputs.job_id }}
       BUILD_REQUEST_ID: ${{ inputs.request_id }}
+      WEBSITE_ID: ${{ inputs.website_id }}
+      SOURCE_SHA: ${{ inputs.source_sha }}
+      SOURCE_PATH: ${{ inputs.source_path }}
       GITHUB_RUN_ID: ${{ github.run_id }}
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_MODEL: ${{ vars.OPENAI_WEBSITE_MODEL || 'gpt-4.1-mini' }}
       NOVEL_BUILD_API_URL: ${{ secrets.NOVEL_BUILD_API_URL }}
       NOVEL_BUILD_CALLBACK_TOKEN: ${{ secrets.NOVEL_BUILD_CALLBACK_TOKEN }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
-      - name: Checkout trusted build orchestrator
+      - name: Checkout trusted deployment runner
         uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: runner
+      - name: Checkout exact ChatGPT-authored source commit
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+          path: source
+          fetch-depth: 1
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Verify required secrets
+      - name: Verify deployment configuration and source identity
+        working-directory: runner
         run: |
-          test -n "$OPENAI_API_KEY" || (echo "Missing OPENAI_API_KEY repository secret" && exit 1)
           test -n "$NOVEL_BUILD_API_URL" || (echo "Missing NOVEL_BUILD_API_URL repository secret" && exit 1)
           test -n "$NOVEL_BUILD_CALLBACK_TOKEN" || (echo "Missing NOVEL_BUILD_CALLBACK_TOKEN repository secret" && exit 1)
           test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing CLOUDFLARE_API_TOKEN repository secret" && exit 1)
           test -n "$CLOUDFLARE_ACCOUNT_ID" || (echo "Missing CLOUDFLARE_ACCOUNT_ID repository secret" && exit 1)
-      - name: Generate website with AI, validate and deploy isolated preview
-        run: node .github/scripts/website-ai-build.mjs
-      - name: Report workflow failure to Novel
+          node -e "if(!/^[a-f0-9]{40}$/.test(process.env.SOURCE_SHA)||!/^[A-Za-z0-9_-]{1,100}$/.test(process.env.WEBSITE_ID)||!/^[A-Za-z0-9_-]{1,120}$/.test(process.env.BUILD_REQUEST_ID)||process.env.SOURCE_PATH!=='sites/'+process.env.WEBSITE_ID+'/'+process.env.BUILD_REQUEST_ID)process.exit(1)"
+      - name: Validate committed website and deploy isolated Cloudflare preview
+        working-directory: runner
+        run: node .github/scripts/deploy-website-preview.mjs
+      - name: Report deployment failure to Novel
         if: failure()
         env:
           CALLBACK_TOKEN: ${{ secrets.NOVEL_BUILD_CALLBACK_TOKEN }}
@@ -57,5 +81,5 @@ jobs:
           JOB_ID: ${{ inputs.job_id }}
         run: |
           if [ -n "$CALLBACK_TOKEN" ] && [ -n "$API_URL" ]; then
-            curl --silent --show-error --max-time 15 -X POST "$API_URL/api/internal/website-build-jobs/$JOB_ID/fail" -H "Authorization: Bearer $CALLBACK_TOKEN" -H 'Content-Type: application/json' --data '{"message":"GitHub Actions build failed before completion. Open the workflow run for the failing step."}' || true
+            curl --silent --show-error --max-time 15 -X POST "$API_URL/api/internal/website-build-jobs/$JOB_ID/fail" -H "Authorization: Bearer $CALLBACK_TOKEN" -H 'Content-Type: application/json' --data '{"message":"Committed-source preview deployment failed. Open the GitHub Actions run for the failing step."}' || true
           fi
