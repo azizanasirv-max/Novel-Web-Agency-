@@ -174,7 +174,9 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if(!integration)return c.json({success:false,provider_verified:false,message:'Credential is stored but is not assigned to a website feature.'},409);
     const started=Date.now();
     try{
-      const secret=await decryptSecret(row,c.env),result=await verifyProviderConnection(integration.feature,integration.provider,secret,JSON.parse(integration.settings_json||'{}')),now=new Date().toISOString();
+      const secret=await decryptSecret(row,c.env);
+      const result=await verifyProviderConnection(integration.feature,integration.provider,secret,JSON.parse(integration.settings_json||'{}'));
+      const now=new Date().toISOString();
       await db.execute('UPDATE client_integration_credentials SET last_used_at=?,connection_status=? WHERE id=?',[now,result.ok?'connected':'error',row.id]);
       await db.execute('UPDATE website_integrations SET status=?,updated_at=? WHERE id=?',[result.ok?'connected':'error',now,integration.id]);
       await recordUsage(db,{client_id:row.client_id,website_id:integration.website_id,integration_id:integration.id,credential_id:row.id,provider:result.provider,feature:integration.feature,action:'connection_test',status:result.ok?'success':'error',http_status:result.httpStatus,latency_ms:Date.now()-started,error_code:result.ok?null:'provider_verification_failed'});
@@ -258,12 +260,12 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const storedProvider = databaseProvider(provider);
     const label = typeof body.label === 'string' ? body.label.trim().slice(0,80) : '';
     const credentialPayload = body.api_credentials && typeof body.api_credentials === 'object' && !Array.isArray(body.api_credentials) ? body.api_credentials : null;
+    const providerDefinition=INTEGRATION_CATALOG.find(item=>item.id===provider);
     const secret = credentialPayload ? JSON.stringify(credentialPayload) : (typeof body.api_key === 'string' ? body.api_key.trim() : '');
     const credentialOwner = user.role === 'admin' && body.credential_owner === 'agency' ? 'agency' : 'client';
     const connectionMethod = ['api_key','oauth','delegated'].includes(body.connection_method) ? body.connection_method : 'api_key';
     if (!PROVIDERS.has(provider) || !label || !secret || secret.length > 24000) return c.json({error:'Validation Error',message:'Provide a supported provider, label, and credential fields under 24 KB.'},400);
-    const providerDefinition=INTEGRATION_CATALOG.find(item=>item.id===provider);
-    if(credentialPayload&&providerDefinition){
+    if(providerDefinition){
       if(user.role!=='admin'&&providerDefinition.agencySetupOnly)return c.json({error:'Agency Setup Required',message:'This provider must be configured by the agency.'},403);
       const missing=providerDefinition.credentialFields.filter(field=>field.required!==false&&!String(credentialPayload[field.id]??'').trim());
       if(missing.length)return c.json({error:'Missing Credential Fields',message:'Complete: '+missing.map(field=>field.label).join(', ')},400);
@@ -338,8 +340,9 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     if(mode==='external'&&!credentialId&&!(user.role==='client'&&owner==='agency'))return c.json({error:'Credential Required',message:'Client-owned external providers require a credential. For agency-managed credentials, select agency ownership and the agency will attach its vault credential.'},400);
     let actualOwner=owner;
     if(credentialId){
-      const credential=await db.queryFirst('SELECT id,client_id,website_id,revoked_at,connection_status,credential_owner FROM client_integration_credentials WHERE id=?',[credentialId]);
+      const credential=await db.queryFirst('SELECT id,client_id,website_id,provider,revoked_at,connection_status,credential_owner FROM client_integration_credentials WHERE id=?',[credentialId]);
       if(!credential||credential.client_id!==clientId||credential.revoked_at||(credential.website_id&&credential.website_id!==websiteId))return c.json({error:'Invalid Credential',message:'The selected credential is not available to this client and website.'},400);
+      if(credential.provider!==databaseProvider(provider))return c.json({error:'Credential Provider Mismatch',message:'Select a credential belonging to the configured provider.'},400);
       actualOwner=credential.credential_owner==='agency'?'agency':'client';
     }
     if(credentialId)await db.execute('UPDATE client_integration_credentials SET integration_kind=? WHERE id=?',[feature,credentialId]);
