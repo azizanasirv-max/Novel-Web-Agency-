@@ -38,12 +38,12 @@ async function verifyTwilio(s:JsonObject):Promise<ProviderResult>{
  return result('twilio',x.response.ok,x.response.ok?'Twilio credentials verified.':cleanError(x.data,'Twilio rejected the credentials.'),x.response.status);}
  catch{return result('twilio',false,'Twilio API request failed or timed out.');}
 }
-async function verifySinch(s:JsonObject):Promise<ProviderResult>{
- const plan=text(s.service_plan_id,120),token=text(s.api_token,4000);
- if(!plan||!token)return result('sinch',false,'Enter the Sinch Service Plan ID and API Token.');
- try{const x=await request('https://us.sms.api.sinch.com/xms/v1/'+encodeURIComponent(plan)+'/batches?per_page=1',{headers:{Authorization:'Bearer '+token,Accept:'application/json'}});
- return result('sinch',x.response.ok,x.response.ok?'Sinch SMS credentials verified.':cleanError(x.data,'Sinch rejected the credentials.'),x.response.status);}
- catch{return result('sinch',false,'Sinch API request failed or timed out.');}
+async function verifyTelnyx(s:JsonObject):Promise<ProviderResult>{
+ const key=apiKey(s);
+ if(!key)return result('telnyx',false,'Enter the Telnyx API v2 Key.');
+ try{const x=await request('https://api.telnyx.com/v2/messaging_profiles?page[size]=1',{headers:{Authorization:'Bearer '+key,Accept:'application/json'}});
+ return result('telnyx',x.response.ok,x.response.ok?'Telnyx API key verified.':cleanError(x.data,'Telnyx rejected the API key.'),x.response.status);}
+ catch{return result('telnyx',false,'Telnyx API request failed or timed out.');}
 }
 async function verifyGeoapify(s:JsonObject):Promise<ProviderResult>{
  const key=apiKey(s);if(!key)return result('geoapify',false,'Enter a Geoapify API Key.');
@@ -86,7 +86,7 @@ async function googleAccessToken(s:JsonObject):Promise<string>{
 export async function verifyProviderConnection(feature:string,providerName:string,secret:string,settings:any={}):Promise<ProviderResult>{
  const s=secretObject(secret),cfg=object(settings);
  if(providerName==='twilio')return verifyTwilio(s);
- if(providerName==='sinch')return verifySinch(s);
+ if(providerName==='telnyx')return verifyTelnyx(s);
  if(providerName==='geoapify')return verifyGeoapify(s);
  if(providerName==='locationiq')return verifyLocationIq(s);
  if(providerName==='google_places')return verifyGooglePlaces(s);
@@ -110,12 +110,12 @@ async function sendTwilioSms(s:JsonObject,p:JsonObject):Promise<ProviderResult>{
  return result('twilio',x.response.ok,x.response.ok?'SMS accepted by Twilio.':cleanError(x.data,'Twilio could not send the SMS.'),x.response.status,x.response.ok?{message_sid:x.data?.sid,status:x.data?.status}:undefined);}
  catch{return result('twilio',false,'Twilio SMS request failed or timed out.');}
 }
-async function sendSinchSms(s:JsonObject,p:JsonObject):Promise<ProviderResult>{
- const plan=text(s.service_plan_id,120),token=text(s.api_token,4000),from=text(s.sender,40),to=text(p.to,40),body=text(p.message||p.body,1500);
- if(!plan||!token||!from||!/^\+[1-9]\d{7,14}$/.test(to)||!body)return result('sinch',false,'send_sms requires Service Plan ID, API Token, sender ID/number, E.164 recipient and message.');
- try{const x=await request('https://us.sms.api.sinch.com/xms/v1/'+encodeURIComponent(plan)+'/batches',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({from,to:[to],body})});
- return result('sinch',x.response.ok,x.response.ok?'SMS accepted by Sinch.':cleanError(x.data,'Sinch could not send the SMS.'),x.response.status,x.response.ok?{batch_id:x.data?.id}:undefined);}
- catch{return result('sinch',false,'Sinch SMS request failed or timed out.');}
+async function sendTelnyxSms(s:JsonObject,p:JsonObject):Promise<ProviderResult>{
+ const key=apiKey(s),from=text(s.from_number,40),to=text(p.to,40),body=text(p.message||p.body,1500);
+ if(!key||!/^\+[1-9]\d{7,14}$/.test(from)||!/^\+[1-9]\d{7,14}$/.test(to)||!body)return result('telnyx',false,'send_sms requires Telnyx API v2 Key, SMS-enabled E.164 sender and recipient, and a message.');
+ try{const x=await request('https://api.telnyx.com/v2/messages',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({from,to,text:body})});
+ return result('telnyx',x.response.ok,x.response.ok?'SMS accepted by Telnyx.':cleanError(x.data,'Telnyx could not send the SMS.'),x.response.status,x.response.ok?{message_id:x.data?.data?.id,status:x.data?.data?.to?.[0]?.status}:undefined);}
+ catch{return result('telnyx',false,'Telnyx SMS request failed or timed out.');}
 }
 async function geocode(provider:string,s:JsonObject,p:JsonObject):Promise<ProviderResult>{
  const query=text(p.address||p.query,500);if(!query)return result(provider,false,'geocode requires an address or query.');
@@ -216,7 +216,7 @@ export async function executeProviderAction(input:{feature:string;provider:strin
  }
  if(feature==='sms'&&action==='send_sms'){
   if(provider==='twilio')return sendTwilioSms(s,p);
-  if(provider==='sinch')return sendSinchSms(s,p);
+  if(provider==='telnyx')return sendTelnyxSms(s,p);
  }
  if(feature==='maps'&&action==='geocode'&&['geoapify','locationiq'].includes(provider))return geocode(provider,s,p);
  if(feature==='maps'&&action==='route'&&['geoapify','locationiq'].includes(provider))return routeMap(provider,s,p);
