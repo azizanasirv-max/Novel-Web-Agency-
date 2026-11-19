@@ -159,8 +159,9 @@ export async function executeUnifiedIntegrationAction(db:any,env:any,websiteId:s
       AND revoked_at IS NULL AND connection_status='connected'
       AND (website_id=? OR website_id IS NULL)
     ORDER BY CASE WHEN credential_owner='client' THEN 0 ELSE 1 END,
+      CASE WHEN id=? THEN 0 ELSE 1 END,
       CASE WHEN website_id=? THEN 0 ELSE 1 END, updated_at DESC`,
-    [site.client_id,integration.provider,integration.provider,websiteId,websiteId]);
+    [site.client_id,integration.provider,integration.provider,integration.credential_id||'',websiteId,websiteId]);
   const credential=credentials.find((row:any)=>row.credential_owner==='client')||credentials.find((row:any)=>row.credential_owner==='agency');
   if(!credential)return{ok:false,status:409,message:'No verified client-managed or agency-managed credential is available for this provider.'};
   let secret:string;
