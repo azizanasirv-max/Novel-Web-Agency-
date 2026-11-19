@@ -1,41 +1,48 @@
-# AI website build automation setup
+# ChatGPT-authored website deployment
 
-The production workspace can dispatch `.github/workflows/website-ai-build.yml` after an agency user creates a versioned production request. The workflow fetches the immutable prompt snapshot from the Novel Worker, asks the OpenAI API to generate a static website, deploys it to a per-job Cloudflare Workers preview, and posts the generated files and preview URL back to Novel. The callback creates a `website_builds` record in `ready` state; the existing agency internal-review and client-approval endpoints remain the approval gates.
+ChatGPT creates website source in the conversation and commits it to this repository. GitHub Actions never calls an AI model, fetches prompts, or generates website code. Its only job is to validate an exact committed revision and deploy it to an isolated Cloudflare preview.
 
-## Required Cloudflare Worker configuration
+## Source layout
 
-Set these as Worker secrets/variables on the Novel agency Worker:
+Commit each website build under:
+- `sites/<website_id>/<request_id>/public/index.html`
+- `sites/<website_id>/<request_id>/public/assets/styles.css`
+- `sites/<website_id>/<request_id>/public/assets/app.js`
 
-- `GITHUB_TOKEN` — fine-grained GitHub token restricted to this repository, with Actions: Read and write and Contents: Read. It is used only to call workflow_dispatch.
-- `GITHUB_REPOSITORY` — repository in owner/name format.
-- `GITHUB_BUILD_REF` — branch containing the workflow (normally `main` after this PR is merged).
-- `BUILD_CALLBACK_TOKEN` — long random secret shared with the GitHub Actions secret of the same name.
+The HTML must link to `/assets/styles.css` and `/assets/app.js`. Browser code must not contain provider credentials. Actions does not run build scripts supplied by the website source.
 
-Do not use a personal account password. Prefer a fine-grained token restricted to this single repository.
+## Flow
 
-## Required GitHub Actions secrets
+1. Create a production request in Novel.
+2. Give the website prompt to ChatGPT in this conversation.
+3. ChatGPT authors and commits the files above.
+4. Supply the exact 40-character commit SHA and request-scoped source path to the deployment action.
+5. Novel dispatches GitHub Actions with job ID, request ID, website ID, source SHA, and source path.
+6. Actions checks out the trusted runner separately from the exact source commit, validates static files, and deploys an isolated Cloudflare Worker preview.
+7. The authenticated callback stores preview metadata and source hashes only. It does not upload generated source files to Novel.
+8. Agency review, client approval, domain connection, and production publication remain separate approval stages.
 
-Configure these in repository Settings → Secrets and variables → Actions:
+## Novel Worker configuration
 
-- `OPENAI_API_KEY` — API key for website generation. This is an OpenAI API key, not a ChatGPT login/session token.
-- `NOVEL_BUILD_API_URL` — canonical HTTPS origin of the deployed Novel Worker, e.g. `https://novel-web-agency.aziza-naser-et.workers.dev`.
-- `NOVEL_BUILD_CALLBACK_TOKEN` — same random value as the Novel Worker `BUILD_CALLBACK_TOKEN`.
-- `CLOUDFLARE_API_TOKEN` — Cloudflare API token with Workers Scripts:Edit and Account Settings:Read for the target account.
-- `CLOUDFLARE_ACCOUNT_ID` — Cloudflare account ID used for preview deployments.
+- `GITHUB_TOKEN`: fine-grained token limited to this repository with Actions: Read and write.
+- `GITHUB_REPOSITORY`: owner/repository.
+- `GITHUB_BUILD_REF`: branch containing the workflow (normally main after merge).
+- `BUILD_CALLBACK_TOKEN`: high-entropy secret matching the GitHub Actions secret.
 
-Optional Actions variable: `OPENAI_WEBSITE_MODEL` (defaults to `gpt-4.1-mini`).
+## GitHub Actions secrets
 
-## Operational behavior and security
+- `NOVEL_BUILD_API_URL`: canonical HTTPS origin of the deployed Novel Worker.
+- `NOVEL_BUILD_CALLBACK_TOKEN`: same value as Novel Worker `BUILD_CALLBACK_TOKEN`.
+- `CLOUDFLARE_API_TOKEN`: Workers Scripts:Edit and Account Settings:Read for preview account.
+- `CLOUDFLARE_ACCOUNT_ID`: Cloudflare account ID.
 
-- Workflow inputs contain only opaque request/job IDs. Prompt text is fetched server-to-server from the frozen database snapshot.
-- The callback is authenticated with a shared high-entropy bearer secret. Generated source hash is recomputed by Novel before files are stored.
-- Each build deploys a separate Workers preview script and receives a random preview token stored as a Worker secret. The token is exchanged for a Secure, HttpOnly, SameSite=Strict cookie; the preview link expires after five days.
-- Preview responses are noindex and no-store. POST form submissions are disabled in preview to avoid creating real customer enquiries/bookings during review.
-- The generated site calls Novel's same-origin website API for read-only service/availability data. Provider credentials are never supplied to the generation model or placed in generated browser code.
-- Workflow failures are returned to the production request and displayed in the agency workspace.
-- The build pipeline only produces a preview. It does not attach a custom domain or publish production. Agency internal approval, client approval, domain verification, and the separate publication workflow remain required.
-- AI-generated code is untrusted. The workflow rejects remote scripts/iframes and deploys it in a separate preview Worker. Review the generated result before approval.
+No OpenAI API key or AI model variable is required.
 
-## First activation
+## Isolation
 
-The workflow must exist on the repository's default branch for GitHub's workflow_dispatch API to accept dispatches. Merge the PR only after review, then configure the secrets above. Until then, the UI and workflow code can be verified by CI, but a live dispatch from the Worker will not be possible.
+- Trusted deployment runner and website source are checked out into separate directories.
+- Website source scripts are never executed by Actions.
+- Source path must exactly match website and request IDs.
+- Preview uses a random Worker secret exchanged for a Secure, HttpOnly, SameSite=Strict cookie.
+- Preview is noindex/no-store and disables write API actions.
+- Preview does not attach a custom domain or publish production.
