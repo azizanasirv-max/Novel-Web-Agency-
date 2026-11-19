@@ -37,5 +37,21 @@
     "crons": [
       "0 3 * * *"
     ]
-  }
+  },
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "CALL_ROOMS",
+        "class_name": "CallSignalingRoom"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": [
+        "CallSignalingRoom"
+      ]
+    }
+  ]
 }
