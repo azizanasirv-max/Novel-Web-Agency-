@@ -773,6 +773,10 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
   const mrrCents = Array.from(latestMaintenanceByClient.values())
     .reduce((sum, payment) => sum + payment.amount_cents, 0);
 
+  const pendingBuildReview=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM website_builds WHERE status='ready'");
+  const previewsAwaitingClient=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM website_builds WHERE status='client_review'");
+  const openClientRequests=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM client_requests WHERE status IN ('submitted','in_progress')");
+  const pendingOrderPayments=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM client_orders WHERE payment_status IN ('pending','partially_paid')");
   const recentActivity = await db.query<AuditEvent>('SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 10');
 
   return c.json({
@@ -782,7 +786,13 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
       active_clients: activeClients,
       active_projects: activeProjects,
       published_websites: publishedWebsites,
-      mrr_usd: mrrCents / 100
+      mrr_usd: mrrCents / 100,
+      workflow_queue: {
+        builds_awaiting_agency_review:Number(pendingBuildReview?.count||0),
+        previews_awaiting_client_review:Number(previewsAwaitingClient?.count||0),
+        open_client_requests:Number(openClientRequests?.count||0),
+        orders_awaiting_payment:Number(pendingOrderPayments?.count||0)
+      }
     },
     recent_activity: recentActivity
   });
