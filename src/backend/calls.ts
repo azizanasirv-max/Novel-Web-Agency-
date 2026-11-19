@@ -4,6 +4,9 @@ import { getDb } from './db';
 import { requireAuth, requireAdmin } from './middleware/authMiddleware';
 import { generateToken, hashToken, logAuditEvent } from './auth';
 
+type CallSocket = WebSocket & { serializeAttachment(value: unknown): void; deserializeAttachment(): unknown };
+type CallDurableObjectState = { acceptWebSocket(socket: CallSocket): void; getWebSockets(): CallSocket[] };
+declare const WebSocketPair: { new(): [WebSocket, CallSocket] };
 const encoder = new TextEncoder();
 const b64url = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 const fromB64url = (value: string) => Uint8Array.from(atob(value.replace(/-/g,'+').replace(/_/g,'/').padEnd(Math.ceil(value.length/4)*4,'=')), c => c.charCodeAt(0));
@@ -115,9 +118,9 @@ export function registerCallRoutes(app: Hono<Env>) {
 }
 
 export class CallSignalingRoom {
-  state: DurableObjectState;
+  state: CallDurableObjectState;
   env: { CALL_SIGNING_SECRET?: string };
-  constructor(state: DurableObjectState, env: { CALL_SIGNING_SECRET?: string }) { this.state=state; this.env=env; }
+  constructor(state: CallDurableObjectState, env: { CALL_SIGNING_SECRET?: string }) { this.state=state; this.env=env; }
   async fetch(request: Request): Promise<Response> {
     const url=new URL(request.url);
     if(url.pathname!=='/connect'||request.headers.get('Upgrade')!=='websocket')return new Response('Expected WebSocket',{status:426});
