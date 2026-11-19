@@ -120,8 +120,8 @@ export function registerWebsitePromptRoutes(app: Hono<Env>) {
     const websiteId = c.req.query('website_id') || '';
     const rows = websiteId
       ? await db.query<any>(
-          `SELECT r.id, r.website_id, r.client_id, r.prompt_id, r.prompt_version_id, r.status, r.deployment_url, r.github_repository, r.cloudflare_deployment_id, r.agency_notes, r.created_at, r.updated_at, p.title AS prompt_title, v.version_number AS prompt_version, w.name AS website_name, cl.company AS client_company
-           FROM website_production_requests r JOIN website_prompts p ON p.id = r.prompt_id JOIN website_prompt_versions v ON v.id = r.prompt_version_id JOIN websites w ON w.id = r.website_id JOIN clients cl ON cl.id = r.client_id
+          `SELECT r.id, r.website_id, r.client_id, r.prompt_id, r.prompt_version_id, r.status, r.deployment_url, r.github_repository, r.cloudflare_deployment_id, r.agency_notes, r.created_at, r.updated_at, j.id AS build_job_id, j.status AS build_job_status, j.preview_url AS build_preview_url, j.error_message AS build_error_message, p.title AS prompt_title, v.version_number AS prompt_version, w.name AS website_name, cl.company AS client_company
+           FROM website_production_requests r LEFT JOIN website_build_jobs j ON j.request_id = r.id JOIN website_prompts p ON p.id = r.prompt_id JOIN website_prompt_versions v ON v.id = r.prompt_version_id JOIN websites w ON w.id = r.website_id JOIN clients cl ON cl.id = r.client_id
            WHERE r.website_id = ? ORDER BY r.created_at DESC LIMIT 50`, [websiteId])
       : await db.query<any>(
           `SELECT r.id, r.website_id, r.client_id, r.prompt_id, r.prompt_version_id, r.status, r.deployment_url, r.github_repository, r.cloudflare_deployment_id, r.agency_notes, r.created_at, r.updated_at, p.title AS prompt_title, v.version_number AS prompt_version, w.name AS website_name, cl.company AS client_company
