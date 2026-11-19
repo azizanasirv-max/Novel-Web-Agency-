@@ -229,6 +229,18 @@ export function registerWebsitePromptRoutes(app: Hono<Env>) {
     return c.json({job:{id:row.job_id,request_id:row.request_id,website_id:row.website_id,website_name:row.website_name,website_slug:row.website_slug,client_id:row.client_id,prompt_title:snapshot.prompt_title,prompt_version:snapshot.prompt_version,prompt_text:snapshot.prompt_text,content_hash:snapshot.content_hash}});
   });
 
+  app.post('/api/internal/website-build-jobs/:jobId/progress', async c => {
+    const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\\s+/i,'');
+    if(!expected||!provided||await sha256(provided)!==await sha256(expected))return c.json({error:'Unauthorized'},401);
+    const body=await c.req.json().catch(()=>({})),status=body.status;
+    if(!['generating','deploying'].includes(status))return c.json({error:'Validation Error'},400);
+    const db=getDb(c.env?.DB),jobId=c.req.param('jobId'),now=new Date().toISOString();
+    const job=await db.queryFirst<any>('SELECT id FROM website_build_jobs WHERE id=?',[jobId]);
+    if(!job)return c.json({error:'Not Found'},404);
+    await db.execute('UPDATE website_build_jobs SET status=?,updated_at=? WHERE id=?',[status,now,jobId]);
+    return c.json({success:true,status});
+  });
+
   // Private callback: accept generated site files only from the authenticated build workflow.
   app.post('/api/internal/website-build-jobs/:jobId/complete', async c => {
     const expected=String(c.env?.BUILD_CALLBACK_TOKEN||''),provided=(c.req.header('authorization')||'').replace(/^Bearer\s+/i,'');
