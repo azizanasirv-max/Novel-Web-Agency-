@@ -92,3 +92,14 @@ bun run build
 ```
 
 The repository's Vitest suite uses deterministic test fixtures in local SQLite. Those fixtures are test data only and are not production accounts.
+
+
+## Website functionality providers
+
+The client onboarding flow treats booking, enquiries, estimates, email notifications, customer management, staff scheduling, and custom forms as Novel-native features. These cannot be switched to an external provider.
+
+External REST provider choices are maintained in `src/shared/integrationCatalog.ts`. The agency enables or disables choices from Admin → Integrations & Storage. Client choices are read from `GET /api/integrations/catalog`; availability is enforced again by `PUT /api/integrations/config` on the Worker. Provider credentials are encrypted using the existing AES-256-GCM credential vault and are not returned to browser reads.
+
+Initial catalogue: Twilio and Sinch (SMS); Geoapify and LocationIQ (maps); Google Places API and Google Business Profile API (reviews); PostHog and Umami (analytics); Crisp and DChat (live chat). Trial/free allowances are provider-controlled and may change. Google Business Profile requires approved API access and OAuth; DChat is self-hosted and requires agency deployment. Provider-specific operational adapters and OAuth flows must be implemented before any of these entries are described as production-connected. A stored credential alone does not mean the external feature is live.
+
+Daily and LiveKit room storage is retired by migration `0129_remove_guidance_and_provider_catalogue.sql`; the migration drops both legacy room tables after the calling feature has been removed from the application.
