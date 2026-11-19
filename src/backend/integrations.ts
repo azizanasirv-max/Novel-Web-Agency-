@@ -313,6 +313,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const settings=body.settings_json&&typeof body.settings_json==='object'&&!Array.isArray(body.settings_json)?body.settings_json:{};
     const settingsJson=JSON.stringify(settings);if(settingsJson.length>4096)return c.json({error:'Validation Error',message:'Integration settings must be under 4 KB.'},400);
     if(!clientId||!websiteId||!FEATURES.has(feature))return c.json({error:'Validation Error',message:'Choose a client, website and supported feature.'},400);
+    if(mode==='external'&&NATIVE_FEATURES.has(feature))return c.json({error:'Novel Native Feature',message:'This feature is provided by Novel natively. External provider selection is not available for it.'},409);
     if(mode==='external'&&(EXTERNAL_FEATURES as readonly string[]).includes(feature)){
       const catalogueItem=INTEGRATION_CATALOG.find(item=>item.id===provider&&item.feature===feature);
       if(!catalogueItem)return c.json({error:'Unsupported Provider',message:'Choose a provider listed for this feature.'},400);
