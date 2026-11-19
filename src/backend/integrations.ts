@@ -228,7 +228,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const body=parsedBody&&typeof parsedBody==='object'&&!Array.isArray(parsedBody)?parsedBody:{};
     if(feature==='sms'&&action==='send_sms'){
       if(body.consent!==true)return c.json({error:'Consent Required',message:'SMS sending requires explicit recipient consent.',request_id:requestId},400);
-      if(typeof body.to!=='string'||!/^\\+[1-9]\\d{7,14}$/.test(body.to)||typeof body.message!=='string'||!body.message.trim()||body.message.length>1600)return c.json({error:'Validation Error',message:'Provide an E.164 destination and a message of at most 1,600 characters.',request_id:requestId},400);
+      if(typeof body.to!=='string'||!/^\+[1-9]\d{7,14}$/.test(body.to)||typeof body.message!=='string'||!body.message.trim()||body.message.length>1600)return c.json({error:'Validation Error',message:'Provide an E.164 destination and a message of at most 1,600 characters.',request_id:requestId},400);
     }
 
     // All write actions require an idempotency key so retries cannot duplicate
