@@ -51,7 +51,7 @@ export default function App() {
         // Enforce authentication and role-aware route access after restoring the session.
         const requestedPath = window.location.pathname;
         if (((requestedPath === '/admin' || requestedPath === '/admin-login') && activeUser?.role !== 'admin') ||
-            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome' || requestedPath==='/website-editor') && !activeUser)) {
+            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome' || requestedPath==='/website-editor' || requestedPath==='/calls') && !activeUser)) {
           const target = activeUser?.role === 'client' ? '/portal' : '/admin-login';
           if (requestedPath !== target) {
             window.history.replaceState({}, '', target);
