@@ -188,6 +188,8 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const db = getDb(c.env?.DB);
     const domain = await db.queryFirst<any>('SELECT * FROM domains WHERE id = ?', [c.req.param('id')]);
     if (!domain) return c.json({ error: 'Not Found', message: 'Domain request not found.' }, 404);
+    const websiteApproval=await db.queryFirst<any>('SELECT approval_status FROM websites WHERE id=? AND client_id=?',[domain.website_id,domain.client_id]);
+    if(websiteApproval?.approval_status!=='approved')return c.json({error:'Preview Approval Required',message:'The client must approve the exact website preview before domain verification.'},409);
     const token = c.env?.CF_API_TOKEN;
     const zoneId = c.env?.CF_SAAS_ZONE_ID;
     const target = (c.env?.CF_SAAS_TARGET || c.env?.CF_SAAS_ORIGIN || '').trim().toLowerCase().replace(/\.$/, '');
