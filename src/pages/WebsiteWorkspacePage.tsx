@@ -87,7 +87,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     finally { setBusy(false); }
   };
 
-  useEffect(() => { if (current) { void loadCurrent(current); if (isAdmin) void loadSource(current); } }, [current?.id]);
+  useEffect(() => { if (current) void loadCurrent(current); }, [current?.id]);
 
   const update = (key: keyof Content, value: any) => setContent(old => ({ ...old, [key]: value }));
 
@@ -202,7 +202,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     {isAdmin && <div className="rounded-xl border bg-white dark:bg-slate-900 p-4"><label className="block text-xs font-semibold mb-2">Choose client website</label><select className="w-full rounded-lg border p-2.5 bg-transparent" value={current?.id || ''} onChange={e => { const w = websites.find(x => x.id === e.target.value); if (w) void loadCurrent(w); }}><option value="">Select website</option>{websites.map(w => <option key={w.id} value={w.id}>{w.name} · {w.slug}</option>)}</select></div>}
     <div className="flex gap-2 border-b"><button onClick={() => setTab('content')} className={'px-4 py-3 text-sm '+(tab==='content'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Website editor</button><button onClick={() => setTab('domains')} className={'px-4 py-3 text-sm '+(tab==='domains'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')} >Domains & credentials</button><button onClick={() => setTab('enquiries')} className={'px-4 py-3 text-sm '+(tab==='enquiries'?'border-b-2 border-indigo-600 font-semibold':'text-slate-500')}>Enquiries ({enquiries.length})</button></div>
     {message && <div role="status" className="rounded-lg border p-3 text-sm flex items-center gap-2"><AlertCircle size={16}/>{message}</div>}
-    {tab==='domains' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4">
+    {tab==='domains' && current?.approval_status==='approved' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4">
       <div><h2 className="text-lg font-semibold">Business email notifications</h2><p className="mt-1 text-sm text-slate-500">Connect this business's Gmail once. Visitors only enter their contact details; NexusWeb sends the business notification and their confirmation automatically.</p></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm font-medium">Business Gmail address<input type="email" value={gmailEmail} onChange={e=>setGmailEmail(e.target.value)} placeholder="business@gmail.com" className="mt-1 w-full rounded-lg border p-3 bg-transparent"/></label>
@@ -211,7 +211,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       <button disabled={busy||!gmailEmail.trim()||!gmailPassword.replace(/\\s/g,'').trim()||!current} onClick={async()=>{setBusy(true);setMessage('');try{const d=await call('/api/integrations/gmail/connect',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({website_id:current.id,client_id:isAdmin?current.client_id:undefined,email:gmailEmail.trim(),app_password:gmailPassword.replace(/\\s/g,'')})});setGmailPassword('');setMessage(d.message||'Gmail connected.');const q=await call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id='+encodeURIComponent(current.id));setIntegrations(q.credentials||[]);}catch(e:any){setMessage(e.message)}finally{setBusy(false)}}} className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-40">Connect Gmail and send test</button>
       <p className="text-xs text-slate-500">Requires Google 2-Step Verification and an App Password. The password is encrypted and cannot be viewed again.</p>
     </section>}
-    {tab==='integrations' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-5">
+    {tab==='domains' && current?.approval_status==='approved' && <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-5">
       <div><h2 className="text-lg font-semibold">Remaining or newly requested credentials</h2><p className="mt-1 text-sm text-slate-500">Add client-owned API credentials here after preview approval. Values are encrypted server-side and never displayed again. Agency-managed credentials are attached by the agency and are not entered in this client form.</p></div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="text-sm font-medium">Provider<select value={integrationProvider} onChange={e=>setIntegrationProvider(e.target.value)} className="mt-1 w-full rounded-lg border p-3 bg-transparent"><option value="google_business_profile">Google Business Profile</option><option value="google_maps">Google Maps</option><option value="google_analytics">Google Analytics</option><option value="meta">Meta</option><option value="stripe">Stripe</option><option value="other">Other provider</option></select></label>
@@ -221,7 +221,6 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       <button disabled={busy||!integrationLabel.trim()||!integrationKey.trim()} onClick={()=>void saveIntegration()} className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-40">Encrypt and save credential</button>
       <div className="border-t pt-4"><h3 className="font-semibold">Saved credentials</h3>{integrations.length===0?<p className="mt-2 text-sm text-slate-500">No client credentials stored for this website.</p>:<div className="mt-3 divide-y">{integrations.map(item=><div key={item.id} className="flex flex-wrap items-center justify-between gap-3 py-3"><div><p className="font-medium text-sm">{item.label}</p><p className="text-xs text-slate-500">{item.provider.replaceAll('_',' ')} · {item.last_used_at?'Used '+new Date(item.last_used_at).toLocaleString():'Not used yet'}</p></div><button disabled={busy} onClick={()=>void revokeIntegration(item.id)} className="rounded-lg border border-red-200 px-3 py-2 text-xs font-semibold text-red-700">Revoke</button></div>)}</div>}</div>
     </section>}
-    </div>}
     {tab==='content' && <div className="grid lg:grid-cols-[1fr_320px] gap-5">
       <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-4">
         <h2 className="font-semibold">Business information</h2>
