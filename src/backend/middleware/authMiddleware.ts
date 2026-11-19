@@ -7,11 +7,10 @@ import { User, Session } from '../../shared/types';
 export interface Env {
   Bindings: {
     DB?: any;
-    CALL_ROOMS?: any;
-    CALL_SIGNING_SECRET?: string;
-    CF_TURN_KEY_ID?: string;
-    CF_TURN_API_TOKEN?: string;
     BOSON_API_KEY?: string;
+    TURN_SERVER?: string;
+    TURN_USERNAME?: string;
+    TURN_PASSWORD?: string;
     STORAGE?: any;
     ENVIRONMENT?: string;
     APP_URL?: string;
