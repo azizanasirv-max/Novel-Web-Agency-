@@ -7,7 +7,7 @@ import { User, Session } from '../../shared/types';
 export interface Env {
   Bindings: {
     DB?: any;
-    CALL_ROOMS?: DurableObjectNamespace;
+    CALL_ROOMS?: any;
     CALL_SIGNING_SECRET?: string;
     CF_TURN_KEY_ID?: string;
     CF_TURN_API_TOKEN?: string;
