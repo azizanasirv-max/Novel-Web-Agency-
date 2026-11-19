@@ -8,7 +8,7 @@ export const CallPage:React.FC<Props>=({user})=>{
  const [calls,setCalls]=useState<CallRecord[]>([]),[call,setCall]=useState<CallRecord|null>(null),[status,setStatus]=useState('Ready'),[error,setError]=useState(''),[turnReady,setTurnReady]=useState(false),[connected,setConnected]=useState(false),[bosonStatus,setBosonStatus]=useState('Waiting for customer audio'),[suggestions,setSuggestions]=useState<string[]>([]);
  const pc=useRef<RTCPeerConnection|null>(null),local=useRef<MediaStream|null>(null),remote=useRef<MediaStream|null>(null),audio=useRef<HTMLAudioElement|null>(null);
  const boson=useRef<WebSocket|null>(null),audioContext=useRef<AudioContext|null>(null),processor=useRef<ScriptProcessorNode|null>(null),source=useRef<MediaStreamAudioSourceNode|null>(null);
- const cursor=useRef(0),polling=useRef(false),activeCall=useRef<CallRecord|null>(null),role=useRef(admin?'admin':'client'),pendingIce=useRef<RTCIceCandidateInit[]>([]),offerHandled=useRef(false);
+ const cursor=useRef(0),polling=useRef(false),activeCall=useRef<CallRecord|null>(null),role=useRef(admin?'admin':'client'),pendingIce=useRef<RTCIceCandidateInit[]>([]),offerHandled=useRef(false),bosonText=useRef('');
  const stopMedia=useCallback(()=>{
   setConnected(false);boson.current?.close();boson.current=null;processor.current?.disconnect();processor.current=null;source.current?.disconnect();source.current=null;
   void audioContext.current?.close();audioContext.current=null;
@@ -26,12 +26,12 @@ export const CallPage:React.FC<Props>=({user})=>{
  const startBoson=async(stream:MediaStream,id:string)=>{
   if(boson.current||!stream.getAudioTracks().length)return;
   try{
-   setBosonStatus('Connecting private copilot…');
+   bosonText.current='';setSuggestions([]);setBosonStatus('Connecting private copilot…');
    const response=await fetch('/api/admin/calls/'+encodeURIComponent(id)+'/boson-secret',{method:'POST'}),data=await json(response);
    if(!response.ok||!data.value)throw new Error(data.message||'Boson credential unavailable');
    const socket=new WebSocket('wss://api.boson.ai/v1/realtime?model=higgs-realtime',['realtime','bai-client-secret.'+data.value]);boson.current=socket;
    socket.onopen=()=>{
-    socket.send(JSON.stringify({type:'session.update',session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:'You are a private copilot for the agency operator. Listen to the customer and provide concise suggested replies, clarifying questions, objections and next steps. Never speak to the customer or claim an action was completed.',audio:{input:{format:{type:'audio/pcm',rate:24000},turn_detection:{type:'server_vad',silence_duration_ms:650}}}}}));
+    socket.send(JSON.stringify({type:'session.update',session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:'You are a real-time private copilot for the agency operator, not the customer. Listen to the live customer conversation and respond quickly with concise, context-specific guidance. Never greet or introduce yourself, never say “How can I assist you today?”, and never produce generic filler. Do not speak to the customer. Give the operator a natural suggested reply or one useful follow-up question based on what the customer actually said. Wait if the customer is still speaking or context is insufficient. Keep responses brief and actionable. Never claim an action was completed and never generate audio.',audio:{input:{format:{type:'audio/pcm',rate:24000},turn_detection:{type:'server_vad',threshold:0.55,prefix_padding_ms:250,silence_duration_ms:400,create_response:true,interrupt_response:true}}}}}));
     const context=new AudioContext();audioContext.current=context;
     const mediaSource=context.createMediaStreamSource(stream),node=context.createScriptProcessor(4096,1,1),silent=context.createGain();silent.gain.value=0;source.current=mediaSource;processor.current=node;
     node.onaudioprocess=event=>{
@@ -43,7 +43,7 @@ export const CallPage:React.FC<Props>=({user})=>{
     };
     mediaSource.connect(node);node.connect(silent);silent.connect(context.destination);setBosonStatus('Listening to customer audio · private');
    };
-   socket.onmessage=event=>{let message:any;try{message=JSON.parse(event.data);}catch{return;}if(message.type==='response.output_text.delta'&&message.delta)setSuggestions(v=>[...v.slice(-5),message.delta]);else if(message.type==='conversation.item.input_audio_transcription.completed'&&message.transcript)setSuggestions(v=>[...v.slice(-5),'Customer: '+message.transcript]);else if(message.type==='error')setBosonStatus('Boson error: '+(message.error?.message||'protocol error'));};
+   socket.onmessage=event=>{let message:any;try{message=JSON.parse(event.data);}catch{return;}\n    if(message.type==='response.created'){bosonText.current='';}\n    else if((message.type==='response.output_text.delta'||message.type==='response.text.delta')&&typeof message.delta==='string'){bosonText.current+=message.delta;const live='Boson: '+bosonText.current;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),live]);}\n    else if((message.type==='response.output_text.done'||message.type==='response.text.done')&&typeof message.text==='string'){bosonText.current=message.text;const finalText='Boson: '+message.text;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),finalText]);}\n    else if(message.type==='conversation.item.input_audio_transcription.completed'&&message.transcript)setSuggestions(v=>[...v.slice(-5),'Customer: '+message.transcript]);\n    else if(message.type==='error')setBosonStatus('Boson error: '+(message.error?.message||'protocol error'));};
    socket.onerror=()=>setBosonStatus('Boson connection error');socket.onclose=()=>setBosonStatus('Copilot disconnected');
   }catch(e:any){setBosonStatus(e.message||'Boson unavailable');}
  };
