@@ -245,7 +245,7 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
       if(prior&&prior.expires_at<=now){await db.execute('DELETE FROM website_api_idempotency WHERE id=?',[prior.id]);prior=null;}
       if(prior){
         if(prior.request_hash!==requestHash)return c.json({error:'Idempotency Conflict',message:'This Idempotency-Key was already used with a different request payload.',request_id:requestId},409);
-        if(prior.status==='completed'&&prior.response_json){let cached:any;try{cached=JSON.parse(prior.response_json)}catch{cached=null;}if(cached)return c.json(cached,Number(prior.response_status)||200);}
+        if(prior.status==='completed'&&prior.response_json){let cached:any;try{cached=JSON.parse(prior.response_json)}catch{cached=null;}if(cached)return c.json(cached,(Number(prior.response_status)||200) as any);}
         return c.json({error:'Request In Progress',message:'A request with this Idempotency-Key is already being processed. Retry shortly using the same key.',request_id:requestId},409);
       }
       idempotencyId='idem-'+crypto.randomUUID();
