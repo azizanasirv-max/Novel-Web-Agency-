@@ -19,6 +19,8 @@ export function registerCallRoutes(app: Hono<Env>) {
     const user=c.get('user');
     if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
     const db=getDb(c.env?.DB),now=new Date(),expires=new Date(now.getTime()+2*60*60*1000).toISOString();
+    await db.execute("UPDATE call_sessions SET status='expired' WHERE status IN ('invited','active') AND expires_at<=?",[now.toISOString()]);
+    await db.execute("DELETE FROM call_signals WHERE call_id IN (SELECT id FROM call_sessions WHERE status IN ('ended','expired') OR expires_at<=?)",[now.toISOString()]);
     const existing=await db.queryFirst<any>("SELECT id,status,created_at,expires_at FROM call_sessions WHERE client_id=? AND status IN ('invited','active') AND expires_at>? ORDER BY created_at DESC LIMIT 1",[user.client_id,now.toISOString()]);
     if(existing)return c.json({success:true,call:existing,existing:true});
     const id='call-'+crypto.randomUUID();
@@ -46,6 +48,8 @@ export function registerCallRoutes(app: Hono<Env>) {
     const call=await db.queryFirst<any>("SELECT id,client_id,status,expires_at,operator_id FROM call_sessions WHERE id=?",[id]);
     if(!callAccess(call,{role:'admin'})||(call.operator_id&&call.operator_id!==user.id))return c.json({error:'Not Found',message:'This call is no longer available.'},404);
     await db.execute("UPDATE call_sessions SET status='active',started_at=COALESCE(started_at,?),operator_id=? WHERE id=? AND status IN ('invited','active') AND (operator_id IS NULL OR operator_id=?)",[new Date().toISOString(),user.id,id,user.id]);
+    const assigned=await db.queryFirst<any>('SELECT operator_id FROM call_sessions WHERE id=?',[id]);
+    if(assigned?.operator_id!==user.id)return c.json({error:'Call already accepted',message:'Another agency operator has already joined this call.'},409);
     return c.json({success:true,call:{id:call.id,client_id:call.client_id,status:'active'}});
   });
 
@@ -79,6 +83,7 @@ export function registerCallRoutes(app: Hono<Env>) {
     const call=await db.queryFirst<any>('SELECT * FROM call_sessions WHERE id=?',[id]);
     if(!call||(user.role==='client'&&call.client_id!==user.client_id)||(user.role==='admin'&&call.operator_id!==user.id))return c.json({error:'Not Found'},404);
     await db.execute("UPDATE call_sessions SET status='ended',ended_at=? WHERE id=? AND status!='ended'",[new Date().toISOString(),id]);
+    await db.execute('DELETE FROM call_signals WHERE call_id=?',[id]);
     await logAuditEvent(db,user.id,call.client_id,'CALL_ENDED','CALL',id,{},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true});
   });
