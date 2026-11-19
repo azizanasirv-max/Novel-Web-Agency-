@@ -5,8 +5,9 @@ import { logAuditEvent } from './auth';
 import crypto from 'node:crypto';
 import { verifyProviderConnection, executeProviderAction } from './providerAdapters';
 import { verifyGmailSmtp } from './gmailSmtp';
+import { INTEGRATION_CATALOG, EXTERNAL_FEATURES } from '../shared/integrationCatalog';
 
-const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms','resend','gmail_smtp','hubspot','cal.com']);
+const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms','resend','gmail_smtp','hubspot','cal.com', ...INTEGRATION_CATALOG.map(p => p.id)]);
 const databaseProvider = (provider: string) => ({
   maps: 'google_maps',
   analytics: 'google_analytics',
@@ -15,7 +16,7 @@ const databaseProvider = (provider: string) => ({
   google_analytics: 'google_analytics',
   meta: 'meta',
   stripe: 'stripe',
-}[provider] || 'other');
+}[provider] || provider);
 const FEATURES = new Set(['booking','enquiries','estimates','email','sms','notifications','maps','analytics','chat','crm','scheduling','forms','reviews','other']);
 const NATIVE_FEATURES = new Set(['booking','enquiries','estimates','email','crm','scheduling','forms']);
 const encoder = new TextEncoder();
@@ -131,6 +132,25 @@ export async function getAgentAuthorizedIntegrationSecret(db:any,env:any,website
 }
 
 export function registerIntegrationRoutes(app: Hono<Env>) {
+  app.get('/api/integrations/catalog', requireAuth, async c => {
+    const user=c.get('user'),db=getDb(c.env?.DB);
+    const rows=await db.query<any>('SELECT provider,feature,enabled FROM integration_provider_catalogue');
+    const overrides=new Map(rows.map((row:any)=>[row.provider,Number(row.enabled)===1]));
+    const providers=INTEGRATION_CATALOG.map(item=>({...item,enabled:overrides.has(item.id)?overrides.get(item.id):true}));
+    return c.json({providers:user.role==='admin'?providers:providers.filter(item=>item.enabled)});
+  });
+
+  app.put('/api/integrations/catalog/:provider', requireAdmin, async c => {
+    const provider=String(c.req.param('provider')||'');
+    const item=INTEGRATION_CATALOG.find(entry=>entry.id===provider);
+    const body=await c.req.json().catch(()=>({}));
+    if(!item||typeof body.enabled!=='boolean')return c.json({error:'Validation Error',message:'Choose a supported provider and enabled state.'},400);
+    const db=getDb(c.env?.DB),now=new Date().toISOString(),user=c.get('user');
+    await db.execute('INSERT INTO integration_provider_catalogue (provider,feature,enabled,updated_by,updated_at) VALUES (?,?,?,?,?) ON CONFLICT(provider) DO UPDATE SET feature=excluded.feature,enabled=excluded.enabled,updated_by=excluded.updated_by,updated_at=excluded.updated_at',[provider,item.feature,body.enabled?1:0,user.id,now]);
+    await logAuditEvent(db,user.id,null,'INTEGRATION_PROVIDER_CATALOGUE_UPDATED','INTEGRATION_PROVIDER',provider,{feature:item.feature,enabled:body.enabled},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,provider,enabled:body.enabled});
+  });
+
   app.get('/api/integrations/vault/status', requireAdmin, async c => {
     const db=getDb(c.env?.DB),dedicated=String(c.env?.CREDENTIALS_ENCRYPTION_KEY||''),fallback=String(c.env?.RATE_LIMIT_SECRET||'');
     const source=dedicated.length>=32?'dedicated':'RATE_LIMIT_SECRET fallback';
@@ -293,6 +313,14 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const settings=body.settings_json&&typeof body.settings_json==='object'&&!Array.isArray(body.settings_json)?body.settings_json:{};
     const settingsJson=JSON.stringify(settings);if(settingsJson.length>4096)return c.json({error:'Validation Error',message:'Integration settings must be under 4 KB.'},400);
     if(!clientId||!websiteId||!FEATURES.has(feature))return c.json({error:'Validation Error',message:'Choose a client, website and supported feature.'},400);
+    if(mode==='external'&&(EXTERNAL_FEATURES as readonly string[]).includes(feature)){
+      const catalogueItem=INTEGRATION_CATALOG.find(item=>item.id===provider&&item.feature===feature);
+      if(!catalogueItem)return c.json({error:'Unsupported Provider',message:'Choose a provider listed for this feature.'},400);
+      if(user.role!=='admin'){
+        const enabled=await db.queryFirst('SELECT enabled FROM integration_provider_catalogue WHERE provider=?',[provider]);
+        if(enabled&&Number(enabled.enabled)!==1)return c.json({error:'Provider Unavailable',message:'The agency has disabled this provider. Choose another available provider.'},409);
+      }
+    }
     if(mode==='native'&&!NATIVE_FEATURES.has(feature))return c.json({error:'Built-in Feature Unavailable',message:'This capability is not yet implemented as a NexusWeb built-in module. Connect a compatible external API provider or leave it unconfigured.'},409);
     const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
     if(!site||site.client_id!==clientId||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
