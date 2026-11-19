@@ -40,7 +40,7 @@ export default function App() {
 
     setLoadingSession(true);
     try {
-      const sessionScope = ['/admin','/admin-login','/website-editor'].includes(window.location.pathname) ? 'admin' : ['/portal','/portal/legacy','/welcome','/client-login'].includes(window.location.pathname) ? (window.location.pathname==='/calls' && new URLSearchParams(window.location.search).get('scope')==='admin' ? 'admin' : 'client') : '';
+      const sessionScope = ['/admin','/admin-login','/website-editor'].includes(window.location.pathname) ? 'admin' : ['/portal','/portal/legacy','/welcome','/client-login'].includes(window.location.pathname) ? 'client' : '';
       const res = await fetch('/api/auth/session' + (sessionScope ? '?scope=' + sessionScope : ''));
       if (res.ok) {
         const data = await res.json();
