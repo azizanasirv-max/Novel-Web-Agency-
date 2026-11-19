@@ -8,7 +8,6 @@ import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
 import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
 import { ClientDashboardPage } from './pages/ClientDashboardPage';
 import { ClientLoginPage } from './pages/ClientLoginPage';
-import { CallPage } from './pages/CallPage';
 import { BrandLoader } from './components/BrandLoader';
 
 export default function App() {
@@ -41,7 +40,7 @@ export default function App() {
 
     setLoadingSession(true);
     try {
-      const sessionScope = ['/admin','/admin-login','/website-editor'].includes(window.location.pathname) ? 'admin' : ['/portal','/portal/legacy','/welcome','/client-login','/calls'].includes(window.location.pathname) ? (window.location.pathname==='/calls' && new URLSearchParams(window.location.search).get('scope')==='admin' ? 'admin' : 'client') : '';
+      const sessionScope = ['/admin','/admin-login','/website-editor'].includes(window.location.pathname) ? 'admin' : ['/portal','/portal/legacy','/welcome','/client-login'].includes(window.location.pathname) ? (window.location.pathname==='/calls' && new URLSearchParams(window.location.search).get('scope')==='admin' ? 'admin' : 'client') : '';
       const res = await fetch('/api/auth/session' + (sessionScope ? '?scope=' + sessionScope : ''));
       if (res.ok) {
         const data = await res.json();
@@ -51,7 +50,7 @@ export default function App() {
         // Enforce authentication and role-aware route access after restoring the session.
         const requestedPath = window.location.pathname;
         if (((requestedPath === '/admin' || requestedPath === '/admin-login') && activeUser?.role !== 'admin') ||
-            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome' || requestedPath==='/website-editor' || requestedPath==='/calls') && !activeUser)) {
+            ((requestedPath === '/portal' || requestedPath === '/portal/legacy' || requestedPath === '/welcome' || requestedPath==='/website-editor') && !activeUser)) {
           const target = activeUser?.role === 'client' ? '/portal' : '/admin-login';
           if (requestedPath !== target) {
             window.history.replaceState({}, '', target);
@@ -185,9 +184,7 @@ export default function App() {
           <ClientDashboardPage navigate={navigate} user={user} onLogout={handleLogout} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
           <ClientDashboardPage navigate={navigate} user={user} />
-            ) : currentPath === '/calls' && user ? (
-          <CallPage user={user}/>
-        ) : currentPath === '/website-editor' && user ? (
+            ) : currentPath === '/website-editor' && user ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
         ) : (
           <HomePage navigate={navigate} user={user} />
