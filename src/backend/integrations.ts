@@ -223,8 +223,9 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
     const feature=c.req.param('feature'),action=c.req.param('action'),scope=feature+'.'+action;
     if(!scopes.includes(scope))return c.json({error:'Forbidden',message:'This API key is not authorized for the requested action.',request_id:requestId},403);
     const ip=c.req.header('cf-connecting-ip')||'unknown';
-    const limit=await checkRateLimit(db,'novel_api_key',key.id+':'+ip,60,60_000,{secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'});
-    if(!limit.allowed)return c.json({error:'Too Many Requests',message:'API rate limit exceeded. Retry shortly.',request_id:requestId},429);
+    const rateOptions={secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'};
+    const [keyLimit,ipLimit]=await Promise.all([checkRateLimit(db,'novel_api_key',key.id,120,60_000,rateOptions),checkRateLimit(db,'novel_api_ip',key.id+':'+ip,60,60_000,rateOptions)]);
+    if(!keyLimit.allowed||!ipLimit.allowed)return c.json({error:'Too Many Requests',message:'API rate limit exceeded. Retry shortly.',request_id:requestId},429);
     const parsedBody=await c.req.json().catch(()=>({}));
     const body=parsedBody&&typeof parsedBody==='object'&&!Array.isArray(parsedBody)?parsedBody:{};
     if(feature==='sms'&&action==='send_sms'){
