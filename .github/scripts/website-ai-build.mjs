@@ -30,7 +30,7 @@ try{
   for(const [name,value] of Object.entries(files))if(typeof value!=='string'||Buffer.byteLength(value)>(name==='schema.sql'?51200:102400))throw new Error('AI output missing or too large: '+name);
   if(!/<!doctype html/i.test(files['index.html'])||!/<html[\\s>]/i.test(files['index.html'])||!files['index.html'].includes('/assets/styles.css')||!files['index.html'].includes('/assets/app.js'))throw new Error('Generated HTML failed document/asset validation.');
   if(/<script[^>]+src=["']https?:|<iframe|javascript:/i.test(files['index.html']))throw new Error('Generated HTML contains a prohibited remote script, iframe, or javascript URL.');
-  const sourceHash=createHash('sha256').update(['index.html','styles.css','app.js','backend.js','schema.sql'].map(n=>files[n]).join('\\n')).digest('hex');
+  const sourceHash=createHash('sha256').update(['index.html','styles.css','app.js','backend.js','schema.sql'].map(n=>files[n]).join('\n')).digest('hex');
   const safe=jobId.toLowerCase().replace(/[^a-z0-9-]/g,'-').replace(/-+/g,'-').replace(/^-|-$/g,'').slice(-20);
   const workerName=('nwa-preview-'+safe).slice(0,54);
   const previewToken=randomBytes(32).toString('hex');
