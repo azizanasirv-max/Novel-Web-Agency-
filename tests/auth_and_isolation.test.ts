@@ -311,7 +311,24 @@ describe('NexusWeb Agency Platform Foundation & Tenant Isolation Security Tests'
       const invitation = await inviteRes.json() as any;
       expect(invitation.success).toBe(true);
       expect(invitation.login_url).toContain('/login#token=');
-      expect(invitation.message).toContain('12 hours');
+      expect(invitation.expires_at).toBeNull();
+      expect(invitation.message).toContain('no expiry');
+
+      const token=String(invitation.login_url).split('#token=')[1];
+      expect(token).toBeTruthy();
+      const firstUse=await app.request('/api/auth/verify-invitation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+      expect(firstUse.status).toBe(200);
+      const secondUse=await app.request('/api/auth/verify-invitation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+      expect(secondUse.status).toBe(200);
+
+      const rotated=await app.request(`/api/admin/clients/${created.client.id}/manual-login-link`,{method:'POST',headers:{Cookie:adminToken}});
+      const replacement=await rotated.json() as any;
+      expect(rotated.status).toBe(200);
+      const revokedUse=await app.request('/api/auth/verify-invitation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token})});
+      expect(revokedUse.status).toBe(400);
+      const replacementToken=String(replacement.login_url).split('#token=')[1];
+      const replacementUse=await app.request('/api/auth/verify-invitation',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({token:replacementToken})});
+      expect(replacementUse.status).toBe(200);
     });
 
     it('CLIENT ACCESS RESTRICTION: should reject client users from accessing all admin endpoints', async () => {
