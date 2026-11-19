@@ -335,10 +335,10 @@ Use the secure button below to sign in:
 OPEN YOUR CLIENT PORTAL
 ${invitation.url}
 
-This invitation link:
+This reusable client portal link has no expiry date.
 • Expires in 12 hours
 • Can only be used once
-• Opens your private client workspace
+You can use it again whenever you need to sign in. The agency can revoke it by issuing a replacement.
 
 If you were not expecting this invitation, you can ignore this email.
 
