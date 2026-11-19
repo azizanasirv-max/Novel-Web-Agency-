@@ -280,7 +280,7 @@ app.post('/api/auth/verify-invitation', async (c) => {
     const auth=await verifyMagicLink(db,rawToken,clientIp,c.req.header('user-agent')||null);
     if(auth&&auth.user.role==='client'){user=auth.user;session=auth.session;cookieValue=auth.cookieValue;}
   }
-  if(!user||!session||user.role!=='client'||!user.client_id)return c.json({error:'Invalid or Revoked Link',message:'This client access link is invalid or has been revoked. Ask the agency to issue a new link.'},400);
+  if(!user||!session||user.role!=='client'||!user.client_id)return c.json({error:'Invalid or Expired Link',message:'This client access link is invalid, expired or has been revoked. Ask the agency to issue a new link.'},400);
   setCookie(c,CLIENT_SESSION_COOKIE_NAME,cookieValue,{httpOnly:true,secure:isProd||getPublicOrigin(c).startsWith('https://'),sameSite:'Lax',path:'/',maxAge:SESSION_EXPIRY_DAYS*24*60*60});
   await logAuditEvent(db,user.id,user.client_id,'USER_AUTHENTICATED','SESSION',session.id,{role:'client',access_method:permanent?'permanent_portal_link':'legacy_invitation'},clientIp);
   return c.json({success:true,user});
@@ -397,7 +397,7 @@ app.post('/api/admin/clients/:id/manual-login-link', requireAdmin, async c => {
   await db.execute('UPDATE client_portal_access SET revoked_at=? WHERE client_id=? AND revoked_at IS NULL',[now,client.id]);
   const rawToken=generateToken(),id='cpa-'+crypto.randomUUID();
   await db.execute('INSERT INTO client_portal_access(id,client_id,user_id,token_hash,created_by,created_at) VALUES(?,?,?,?,?,?)',[id,client.id,user.id,hashToken(rawToken),c.get('user').id,now]);
-  const loginUrl=getPublicOrigin(c).replace(/\/+$/,'')+'/client-login#token='+rawToken;
+  const loginUrl=getPublicOrigin(c).replace(/\/+$/,'')+'/login#token='+rawToken;
   await logAuditEvent(db,c.get('user').id,client.id,'CLIENT_PORTAL_ACCESS_LINK_CREATED','AUTH',id,{recipient:maskEmail(user.email),expires:false,previous_links_revoked:true},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,login_url:loginUrl,expires_at:null,message:'Reusable client portal link created. It has no expiry; creating a replacement revokes the previous link. Client sessions remain time-limited and can be signed out.'});
 });
