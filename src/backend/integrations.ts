@@ -6,6 +6,7 @@ import crypto from 'node:crypto';
 import { verifyProviderConnection, executeProviderAction } from './providerAdapters';
 import { verifyGmailSmtp } from './gmailSmtp';
 import { INTEGRATION_CATALOG, EXTERNAL_FEATURES } from '../shared/integrationCatalog';
+import { checkRateLimit } from './rateLimiter';
 
 const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms','resend','gmail_smtp','hubspot','cal.com', ...INTEGRATION_CATALOG.map(p => p.id)]);
 const databaseProvider = (provider: string) => ({
@@ -174,6 +175,64 @@ export async function executeUnifiedIntegrationAction(db:any,env:any,websiteId:s
 }
 
 export function registerIntegrationRoutes(app: Hono<Env>) {
+  // Server-to-server API keys. Never embed these keys in browser JavaScript.
+  app.post('/api/integrations/api-keys', requireAuth, async c => {
+    const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
+    const websiteId=String(body.website_id||''),label=String(body.label||'').trim().slice(0,80);
+    const scopes=Array.isArray(body.scopes)?Array.from(new Set(body.scopes.filter((s:any)=>typeof s==='string'))):[];
+    const validScopes=new Set(['sms.send_sms','maps.geocode','maps.route','reviews.lookup_reviews','reviews.list_reviews','reviews.reply_to_review','analytics.track_event','chat.create_contact','chat.create_conversation','chat.send_message','chat.list_conversations']);
+    if(!websiteId||label.length<2||!scopes.length||scopes.some((s:string)=>!validScopes.has(s)))return c.json({error:'Validation Error',message:'Provide a website, a descriptive label and supported feature.action scopes.'},400);
+    const site=await db.queryFirst('SELECT id,client_id,status FROM websites WHERE id=?',[websiteId]);
+    if(!site||(user.role==='client'&&site.client_id!==user.client_id))return c.json({error:'Forbidden'},403);
+    const token='nvl_live_'+randomHex(32),now=new Date().toISOString(),id='wkey-'+crypto.randomUUID();
+    await db.execute('INSERT INTO website_api_keys(id,client_id,website_id,label,key_hash,key_prefix,scopes_json,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?)',[id,site.client_id,websiteId,label,await sha256(token),token.slice(0,16),JSON.stringify(scopes),user.id,now]);
+    await logAuditEvent(db,user.id,site.client_id,'WEBSITE_API_KEY_CREATED','WEBSITE_API_KEY',id,{website_id:websiteId,label,scopes},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,api_key:token,key:{id,website_id:websiteId,label,key_prefix:token.slice(0,16),scopes,created_at:now},warning:'Copy this key now. It will not be shown again. Store it only in your website server environment, never in browser JavaScript.'},201);
+  });
+  app.get('/api/integrations/api-keys', requireAuth, async c => {
+    const user=c.get('user'),db=getDb(c.env?.DB),websiteId=String(c.req.query('website_id')||'');
+    if(!websiteId)return c.json({error:'Validation Error',message:'website_id is required.'},400);
+    const site=await db.queryFirst('SELECT id,client_id FROM websites WHERE id=?',[websiteId]);
+    if(!site||(user.role==='client'&&site.client_id!==user.client_id))return c.json({error:'Forbidden'},403);
+    const keys=await db.query('SELECT id,website_id,label,key_prefix,scopes_json,last_used_at,expires_at,revoked_at,created_at FROM website_api_keys WHERE website_id=? ORDER BY created_at DESC',[websiteId]);
+    return c.json({keys:keys.map((k:any)=>({...k,scopes:JSON.parse(k.scopes_json||'[]')}))});
+  });
+  app.delete('/api/integrations/api-keys/:id', requireAuth, async c => {
+    const user=c.get('user'),db=getDb(c.env?.DB),key=await db.queryFirst('SELECT id,client_id,website_id FROM website_api_keys WHERE id=?',[c.req.param('id')]);
+    if(!key||(user.role==='client'&&key.client_id!==user.client_id))return c.json({error:'Not Found'},404);
+    await db.execute('UPDATE website_api_keys SET revoked_at=? WHERE id=? AND revoked_at IS NULL',[new Date().toISOString(),key.id]);
+    await logAuditEvent(db,user.id,key.client_id,'WEBSITE_API_KEY_REVOKED','WEBSITE_API_KEY',key.id,{website_id:key.website_id},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true});
+  });
+
+  // Stable Novel API contract for a trusted website backend. Vendor credentials
+  // and provider selection are resolved exclusively inside Novel.
+  app.post('/api/v1/websites/:websiteId/integrations/:feature/:action', async c => {
+    const requestId='req-'+crypto.randomUUID(),websiteId=c.req.param('websiteId');
+    const auth=c.req.header('authorization')||'';
+    if(!auth.startsWith('Bearer '))return c.json({error:'Unauthorized',message:'A website API bearer key is required.',request_id:requestId},401);
+    const raw=auth.slice(7).trim();
+    if(!raw.startsWith('nvl_live_')||raw.length>160)return c.json({error:'Unauthorized',message:'Invalid website API key.',request_id:requestId},401);
+    const db=getDb(c.env?.DB),key=await db.queryFirst('SELECT * FROM website_api_keys WHERE key_hash=? AND website_id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)',[await sha256(raw),websiteId,new Date().toISOString()]);
+    if(!key)return c.json({error:'Unauthorized',message:'Invalid or revoked website API key.',request_id:requestId},401);
+    let scopes:string[]=[];try{scopes=JSON.parse(key.scopes_json||'[]')}catch{}
+    const feature=c.req.param('feature'),action=c.req.param('action'),scope=feature+'.'+action;
+    if(!scopes.includes(scope))return c.json({error:'Forbidden',message:'This API key is not authorized for the requested action.',request_id:requestId},403);
+    const ip=c.req.header('cf-connecting-ip')||'unknown';
+    const limit=await checkRateLimit(db,'novel_api_key',key.id+':'+ip,60,60_000,{secret:c.env?.RATE_LIMIT_SECRET,isProduction:c.env?.ENVIRONMENT==='production'});
+    if(!limit.allowed)return c.json({error:'Too Many Requests',message:'API rate limit exceeded. Retry shortly.',request_id:requestId},429);
+    const body=await c.req.json().catch(()=>({}));
+    if(feature==='sms'&&action==='send_sms'){
+      if(body.consent!==true)return c.json({error:'Consent Required',message:'SMS sending requires explicit recipient consent.',request_id:requestId},400);
+      if(typeof body.to!=='string'||!/^\\+[1-9]\\d{7,14}$/.test(body.to)||typeof body.message!=='string'||!body.message.trim()||body.message.length>1600)return c.json({error:'Validation Error',message:'Provide an E.164 destination and a message of at most 1,600 characters.',request_id:requestId},400);
+    }
+    const result=await executeUnifiedIntegrationAction(db,c.env,websiteId,feature,action,body,requestId);
+    await db.execute('UPDATE website_api_keys SET last_used_at=? WHERE id=?',[new Date().toISOString(),key.id]);
+    const status=Number(result.status)||500;
+    return c.json({success:!!result.ok,data:result.ok?(result.data??null):undefined,error:result.ok?undefined:{message:result.message},request_id:requestId},status as any);
+  });
+
+
   app.get('/api/integrations/catalog', requireAuth, async c => {
     const user=c.get('user'),db=getDb(c.env?.DB);
     const rows=await db.query<any>('SELECT provider,feature,enabled FROM integration_provider_catalogue');
