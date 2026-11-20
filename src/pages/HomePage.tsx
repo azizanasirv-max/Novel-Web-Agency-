@@ -1,5 +1,5 @@
-import React from 'react';
-import { ArrowRight, ArrowUpRight, Check, CheckCircle2, Globe2, Layers3, MessageSquareText, ShieldCheck, Sparkles, Workflow, Zap } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { ArrowDown, ArrowRight, ArrowUpRight, Check, CheckCircle2, ChevronDown, Globe2, Layers3, MessageSquareText, ShieldCheck, Sparkles, Workflow, Zap, Menu } from 'lucide-react';
 
 interface HomePageProps {
   navigate: (path: string) => void;
@@ -7,82 +7,91 @@ interface HomePageProps {
 }
 
 const services = [
-  { icon: Globe2, number: '01', title: 'Professional websites', body: 'A polished, mobile-first website that makes your services clear and gives customers a simple way to reach you.' },
-  { icon: Workflow, number: '02', title: 'Managed project delivery', body: 'A structured process from business information and agreement through design, review and launch.' },
-  { icon: MessageSquareText, number: '03', title: 'Ongoing website care', body: 'A direct channel for updates and support, with project communication organized in your private workspace.' }
+  { icon: Globe2, number: '01', title: 'Websites that win trust', body: 'Distinctive, fast websites that make your business easier to understand, remember and choose.', tag: 'DESIGN & DEVELOPMENT' },
+  { icon: Workflow, number: '02', title: 'A delivery process that works', body: 'A clear path from discovery to launch, with milestones, reviews and decisions kept in one place.', tag: 'PROJECT DELIVERY' },
+  { icon: Layers3, number: '03', title: 'A workspace built around you', body: 'See progress, review your website, follow payments and send requests without chasing updates.', tag: 'CLIENT EXPERIENCE' },
+  { icon: Zap, number: '04', title: 'Support beyond launch', body: 'Keep your online presence current with practical maintenance and ongoing improvements.', tag: 'ONGOING CARE' }
 ];
 
 const steps = [
-  { number: '01', title: 'Understand your business', body: 'We collect the essential details about your business, services and goals before work begins.' },
-  { number: '02', title: 'Design and build', body: 'Your website is prepared for mobile and desktop, then shared for your review.' },
-  { number: '03', title: 'Review and launch', body: 'You follow progress, share feedback and keep your project details in one secure place.' }
+  { number: '01', title: 'Start with clarity', body: 'We learn about your business, customers and what the website needs to achieve.' },
+  { number: '02', title: 'Make it real', body: 'We design and build, then share progress so you can review the work as it takes shape.' },
+  { number: '03', title: 'Launch with confidence', body: 'Approve the finished experience and keep everything organized in your workspace.' }
+];
+
+const faqs = [
+  { q: 'How does a project get started?', a: 'Start a conversation with our team. We will understand your business, discuss the scope and outline the next steps before work begins.' },
+  { q: 'Can I review my website before it launches?', a: 'Yes. Your project moves through a review stage so you can see the work, share feedback and approve the result before launch.' },
+  { q: 'What can I do in the client workspace?', a: 'You can follow project progress, review website previews, check payment records and send support or update requests.' }
 ];
 
 export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
+  const [openFaq, setOpenFaq] = useState<number | null>(0);
+  useEffect(() => {
+    const nodes = document.querySelectorAll<HTMLElement>('[data-reveal]');
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { nodes.forEach(node => node.classList.add('is-visible')); return; }
+    const observer = new IntersectionObserver(entries => entries.forEach(entry => {
+      if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); }
+    }), { threshold: 0.12, rootMargin: '0px 0px -40px 0px' });
+    nodes.forEach(node => observer.observe(node));
+    return () => observer.disconnect();
+  }, []);
   const dashboardPath = user?.role === 'admin' ? '/admin' : user?.role === 'client' ? '/portal' : '/client-login';
 
   return (
-    <div className="nwa-public">
-      <section className="nwa-hero">
-        <div className="nwa-hero-glow nwa-hero-glow-one" />
-        <div className="nwa-hero-glow nwa-hero-glow-two" />
-        <div className="nwa-public-container nwa-hero-grid">
-          <div className="nwa-hero-copy">
-            <div className="nwa-eyebrow nwa-eyebrow-light"><Sparkles size={14}/> DIGITAL PRESENCE, BUILT WITH PURPOSE</div>
-            <h1>A better website starts with a <span>clearer first impression.</span></h1>
-            <p className="nwa-hero-description">We help local businesses present themselves professionally online with thoughtful websites, a clear delivery process and reliable ongoing support.</p>
-            <div className="nwa-hero-actions">
-              <a href="#services" className="nwa-button nwa-button-lime">Explore what we do <ArrowRight size={16}/></a>
-              <button type="button" onClick={() => navigate(dashboardPath)} className="nwa-button nwa-button-glass">{user ? 'Open my workspace' : 'Client sign in'} <ArrowUpRight size={16}/></button>
+    <main className="nwa-redesign">
+      <section className="nr-hero">
+        <div className="nr-hero-grid">
+          <div className="nr-hero-copy">
+            <div className="nr-kicker"><span className="nr-kicker-dot"/> INDEPENDENT DIGITAL STUDIO <span className="nr-kicker-line"/></div>
+            <h1>Make your<br/>business <em>impossible</em><br/>to overlook.</h1>
+            <p className="nr-hero-lede">We create considered websites and a better way to manage the work behind them. Clear thinking, confident design, and a client experience that feels effortless.</p>
+            <div className="nr-hero-actions">
+              <a className="nr-btn nr-btn-dark" href="#services">Explore our approach <ArrowUpRight size={17}/></a>
+              <button className="nr-link-button" onClick={() => navigate(dashboardPath)}>{user ? 'Open your workspace' : 'Client sign in'} <ArrowRight size={16}/></button>
             </div>
-            <div className="nwa-hero-points">
-              <span><CheckCircle2 size={15}/> Mobile-first design</span>
-              <span><CheckCircle2 size={15}/> Clear project communication</span>
-              <span><CheckCircle2 size={15}/> Ongoing support options</span>
-            </div>
+            <div className="nr-hero-note"><span><Check size={14}/> Thoughtful by design</span><span><Check size={14}/> Clear from day one</span></div>
           </div>
-          <div className="nwa-hero-visual" aria-label="Illustration of a professionally designed business website">
-            <div className="nwa-orbit nwa-orbit-one"/>
-            <div className="nwa-orbit nwa-orbit-two"/>
-            <div className="nwa-browser">
-              <div className="nwa-browser-bar"><div className="nwa-browser-dots"><i/><i/><i/></div><div className="nwa-browser-address">yourbusiness.com</div><span className="nwa-browser-lock"><ShieldCheck size={12}/> Secure</span></div>
-              <div className="nwa-browser-content">
-                <div className="nwa-site-nav"><span className="nwa-site-logo"><span>N</span> YOUR BUSINESS</span><div><i/><i/><i/></div></div>
-                <div className="nwa-site-hero">
-                  <div className="nwa-site-kicker">WELCOME TO YOUR NEXT CHAPTER</div>
-                  <div className="nwa-site-title">Make a great<br/>first impression.</div>
-                  <div className="nwa-site-line"/><div className="nwa-site-line short"/>
-                  <div className="nwa-site-cta">Explore our services <ArrowUpRight size={11}/></div>
+          <div className="nr-hero-art" aria-label="Preview of a modern business website and client workspace">
+            <div className="nr-art-backdrop"/>
+            <div className="nr-art-index">Nº 01 <span>THE DIGITAL FIRST IMPRESSION</span></div>
+            <div className="nr-browser-card">
+              <div className="nr-browser-chrome"><div><i/><i/><i/></div><span>yourbusiness.com</span><ArrowUpRight size={13}/></div>
+              <div className="nr-browser-page">
+                <div className="nr-mini-nav"><b>STUDIO<span>.</span></b><span>ABOUT　 SERVICES　 CONTACT</span><i><ArrowUpRight size={12}/></i></div>
+                <div className="nr-mini-content">
+                  <div className="nr-mini-label">A NEW PERSPECTIVE</div>
+                  <div className="nr-mini-headline">Built around<br/><i>what matters.</i></div>
+                  <div className="nr-mini-copy">A clearer story. A stronger presence.</div>
+                  <div className="nr-mini-cta">DISCOVER MORE <ArrowUpRight size={11}/></div>
                 </div>
-                <div className="nwa-site-bottom"><div><Globe2 size={15}/><span>Built for your business</span></div><div><Zap size={15}/><span>Ready for every screen</span></div></div>
+                <div className="nr-mini-footer"><span>DESIGN WITH INTENTION</span><span>01 / 03</span></div>
               </div>
             </div>
-            <div className="nwa-float-card nwa-float-card-top"><span className="nwa-float-icon"><Check size={15}/></span><span><b>Project progress</b><small>Clear at every step</small></span></div>
-            <div className="nwa-float-card nwa-float-card-bottom"><span className="nwa-float-icon nwa-float-icon-soft"><MessageSquareText size={15}/></span><span><b>One place to connect</b><small>Your private client workspace</small></span></div>
+            <div className="nr-float-status"><span className="nr-status-icon"><CheckCircle2 size={17}/></span><span><b>Looking good.</b><small>Your preview is ready</small></span><span className="nr-status-live">LIVE</span></div>
+            <div className="nr-art-caption"><span>01 — DIGITAL PRESENCE</span><span>DESIGNED TO MOVE YOU FORWARD</span></div>
+            <div className="nr-vertical-word">NOVEL / WEB / AGENCY</div>
           </div>
         </div>
-        <div className="nwa-hero-bottom"><div className="nwa-public-container nwa-hero-bottom-inner"><span>DESIGNED FOR REAL BUSINESSES</span><div><span><Check size={14}/> Clear communication</span><span><Check size={14}/> Practical delivery</span><span><Check size={14}/> Professional presence</span></div></div></div>
+        <a className="nr-scroll-cue" href="#services"><span>SCROLL TO EXPLORE</span><ArrowDown size={14}/></a>
       </section>
 
-      <section id="services" className="nwa-public-section nwa-services-section">
-        <div className="nwa-public-container">
-          <div className="nwa-section-heading"><div><div className="nwa-eyebrow"><span/> WHAT WE DO</div><h2>Everything you need to show up <em>professionally.</em></h2></div><p>From the first conversation to the final review, we keep the work focused, the process understandable and your project easy to follow.</p></div>
-          <div className="nwa-service-grid">{services.map(item=>{const Icon=item.icon;return <article className="nwa-service-card" key={item.number}><div className="nwa-service-top"><span className="nwa-service-icon"><Icon size={20}/></span><span>{item.number}</span></div><h3>{item.title}</h3><p>{item.body}</p><div className="nwa-service-rule"/></article>;})}</div>
-        </div>
+      <section className="nr-marquee" aria-label="Our approach"><div className="nr-marquee-track"><span>STRATEGY FIRST</span><i>✳</i><span>DESIGN WITH PURPOSE</span><i>✳</i><span>BUILT FOR PEOPLE</span><i>✳</i><span>SUPPORT THAT LASTS</span><i>✳</i><span>STRATEGY FIRST</span><i>✳</i><span>DESIGN WITH PURPOSE</span><i>✳</i></div></section>
+
+      <section id="services" className="nr-services nr-section" data-reveal>
+        <div className="nr-section-top"><div><div className="nr-kicker nr-kicker-light">01 / WHAT WE DO</div><h2>Good design is only<br/>the <em>beginning.</em></h2></div><p>We bring the website and the working relationship together, so the whole experience feels considered — not just the final screen.</p></div>
+        <div className="nr-service-grid">{services.map(item => { const Icon = item.icon; return <article className="nr-service-card" key={item.number}><div className="nr-card-top"><span>{item.number}</span><Icon size={21}/></div><div><div className="nr-card-tag">{item.tag}</div><h3>{item.title}</h3><p>{item.body}</p></div><div className="nr-card-bottom"><span>EXPLORE CAPABILITY</span><ArrowUpRight size={16}/></div></article>; })}</div>
       </section>
 
-      <section className="nwa-process-section">
-        <div className="nwa-public-container nwa-process-grid">
-          <div className="nwa-process-intro"><div className="nwa-eyebrow"><span/> A STRAIGHTFORWARD PROCESS</div><h2>Good work.<br/><em>Clear steps.</em></h2><p>You always know what stage your project is at and where to go when you need something.</p><button onClick={()=>navigate(dashboardPath)} className="nwa-text-link">{user?'Go to your workspace':'Client workspace'} <ArrowUpRight size={16}/></button></div>
-          <div className="nwa-steps">{steps.map((step,index)=><article className="nwa-step" key={step.number}><div className="nwa-step-number">{step.number}</div><div className="nwa-step-content"><h3>{step.title}</h3><p>{step.body}</p></div><div className="nwa-step-check"><Check size={16}/></div></article>)}</div>
-        </div>
-      </section>
+      <section className="nr-manifesto nr-section" data-reveal><div className="nr-manifesto-number">02 / THE DIFFERENCE</div><div className="nr-manifesto-body"><h2>Less chasing.<br/><em>More moving forward.</em></h2><p>Great websites come from good collaboration. We make the process visible, keep decisions close and give you one place to see what is happening — from first draft to ongoing care.</p><button onClick={() => navigate(dashboardPath)} className="nr-btn nr-btn-outline">Explore the client workspace <ArrowUpRight size={16}/></button></div><div className="nr-manifesto-stamp"><span>BUILT ON</span><b>CLARITY</b><i>✳</i><span>MADE TO LAST</span></div></section>
 
-      <section className="nwa-workspace-promo">
-        <div className="nwa-public-container"><div className="nwa-promo-card"><div className="nwa-promo-decoration"/><div className="nwa-promo-copy"><div className="nwa-eyebrow nwa-eyebrow-light"><Layers3 size={14}/> YOUR PROJECT, ORGANIZED</div><h2>Your work deserves a workspace as clear as the result.</h2><p>Clients can review website progress, follow projects, check payment records and send requests through one private portal.</p><button onClick={()=>navigate(dashboardPath)} className="nwa-button nwa-button-lime">{user?'Open my workspace':'Client sign in'} <ArrowRight size={16}/></button></div><div className="nwa-promo-preview"><div className="nwa-preview-top"><span>CLIENT WORKSPACE</span><span className="nwa-preview-status"><i/> PRIVATE</span></div><div className="nwa-preview-welcome">Your project overview</div><div className="nwa-preview-cards"><div><span>PROJECT STATUS</span><b>In progress</b><i className="nwa-preview-progress"><i/></i></div><div><span>YOUR WEBSITE</span><b>Design review</b><small>Preview available</small></div></div><div className="nwa-preview-row"><span><MessageSquareText size={14}/> Project communication</span><span>Workspace <ArrowUpRight size={12}/></span></div></div></div></div>
-      </section>
+      <section className="nr-process nr-section" data-reveal><div className="nr-section-top"><div><div className="nr-kicker nr-kicker-light">03 / HOW IT WORKS</div><h2>A clear path.<br/><em>Beautiful outcomes.</em></h2></div><p>No mystery, no unnecessary complexity. Just a thoughtful sequence that keeps you involved and your project moving.</p></div><div className="nr-process-grid">{steps.map((step,index)=><article className="nr-process-step" key={step.number}><div className="nr-process-number">{step.number}<span>{index===0?'DISCOVER':index===1?'CREATE':'DELIVER'}</span></div><h3>{step.title}</h3><p>{step.body}</p><div className="nr-process-line"><span/></div></article>)}</div></section>
 
-      <section className="nwa-final-cta"><div className="nwa-public-container"><div><div className="nwa-eyebrow"><span/> READY WHEN YOU ARE</div><h2>Make your next online impression count.</h2><p>Explore our services or return to your private workspace.</p></div><div className="nwa-final-actions"><a href="#services" className="nwa-button nwa-button-dark">Explore services <ArrowRight size={16}/></a><button onClick={()=>navigate(dashboardPath)} className="nwa-button nwa-button-outline">{user?'Open workspace':'Client sign in'} <ArrowUpRight size={16}/></button></div></div></section>
-    </div>
+      <section className="nr-workspace" data-reveal><div className="nr-workspace-inner"><div className="nr-workspace-copy"><div className="nr-kicker nr-kicker-light">04 / YOUR PROJECT, IN VIEW</div><h2>A better client<br/>experience is<br/><em>part of the work.</em></h2><p>Your private workspace puts the important things in reach: project stages, website previews, payment records and direct requests to our team.</p><button className="nr-btn nr-btn-paper" onClick={() => navigate(dashboardPath)}>{user ? 'Open your workspace' : 'Enter client workspace'} <ArrowUpRight size={17}/></button></div><div className="nr-dashboard-mock"><div className="nr-dash-top"><span><b>N</b> CLIENT SPACE</span><span className="nr-dash-avatar">M</span></div><div className="nr-dash-greeting">Good morning<span>.</span><small>Here is where things stand.</small></div><div className="nr-dash-project"><div><span>YOUR WEBSITE</span><b>Website redesign</b><small><i/> In progress</small></div><div className="nr-dash-progress"><span>PROJECT PROGRESS</span><b>68%</b><i><i/></i></div></div><div className="nr-dash-bottom"><span><MessageSquareText size={14}/> 2 project updates</span><span><ShieldCheck size={14}/> Private & secure</span></div></div><div className="nr-workspace-orbit"/></div></section>
+
+      <section className="nr-faq nr-section" data-reveal><div className="nr-faq-intro"><div className="nr-kicker nr-kicker-light">05 / GOOD TO KNOW</div><h2>A few things<br/><em>you might ask.</em></h2><p>Still have a question? We are happy to talk through your project.</p><button onClick={() => navigate(dashboardPath)} className="nr-link-button nr-link-light">Talk to our team <ArrowUpRight size={16}/></button></div><div className="nr-faq-list">{faqs.map((faq,index)=><article className={openFaq===index?'nr-faq-item is-open':'nr-faq-item'} key={faq.q}><button aria-expanded={openFaq===index} onClick={() => setOpenFaq(openFaq===index?null:index)}><span><i>0{index+1}</i>{faq.q}</span><ChevronDown size={18}/></button>{openFaq===index&&<p>{faq.a}</p>}</article>)}</div></section>
+
+      <section className="nr-final"><div className="nr-final-inner"><div className="nr-kicker">06 / YOUR NEXT CHAPTER</div><h2>Ready to make<br/>something <em>matter?</em></h2><div className="nr-final-bottom"><p>Let's build an online presence that reflects the quality of your business.</p><button onClick={() => navigate(dashboardPath)} className="nr-btn nr-btn-dark">{user ? 'Go to your workspace' : 'Start a conversation'} <ArrowUpRight size={17}/></button></div></div><span className="nr-final-mark">N.</span></section>
+    </main>
   );
 };

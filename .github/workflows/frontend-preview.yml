@@ -1,0 +1,71 @@
+name: Deploy private frontend review preview
+
+on:
+  push:
+    branches:
+      - preview/interactive-front-end-boson-fix
+    paths:
+      - "src/**"
+      - "public/**"
+      - "index.html"
+      - "package.json"
+      - "bun.lock"
+      - "vite.config.ts"
+      - ".github/preview/frontend-worker.js"
+      - ".github/workflows/frontend-preview.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nwa-frontend-review-preview
+  cancel-in-progress: true
+
+jobs:
+  build-and-preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: TypeScript validation
+        run: bun run lint
+      - name: Unit tests
+        run: bun run test
+      - name: Build frontend and worker bundle
+        run: bun run build
+      - name: Configure isolated preview Worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          test -n "$CLOUDFLARE_API_TOKEN" || (echo "Missing CLOUDFLARE_API_TOKEN" && exit 1)
+          test -n "$CLOUDFLARE_ACCOUNT_ID" || (echo "Missing CLOUDFLARE_ACCOUNT_ID" && exit 1)
+          cat > .wrangler.preview.jsonc <<'EOF'
+          {
+            "$schema": "node_modules/wrangler/config-schema.json",
+            "name": "nwa-agency-review-preview",
+            "main": ".github/preview/frontend-worker.js",
+            "compatibility_date": "2026-11-19",
+            "workers_dev": true,
+            "assets": {
+              "directory": "./dist",
+              "binding": "ASSETS",
+              "not_found_handling": "single-page-application"
+            }
+          }
+          EOF
+          bunx wrangler deploy --config .wrangler.preview.jsonc
+          SUBDOMAIN="$(curl --fail --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')"
+          test -n "$SUBDOMAIN" || (echo "Cloudflare Workers subdomain is not enabled" && exit 1)
+          PREVIEW_URL="https://nwa-agency-review-preview.$SUBDOMAIN.workers.dev/"
+          echo "## Private frontend review preview" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "[$PREVIEW_URL]($PREVIEW_URL)" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Frontend-only preview. API writes and production deployment are disabled." >> "$GITHUB_STEP_SUMMARY"

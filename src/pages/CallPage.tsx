@@ -9,9 +9,9 @@ export const CallPage:React.FC<Props>=({user})=>{
  const [calls,setCalls]=useState<CallRecord[]>([]),[call,setCall]=useState<CallRecord|null>(null),[status,setStatus]=useState('Ready'),[error,setError]=useState(''),[turnReady,setTurnReady]=useState(false),[connected,setConnected]=useState(false),[bosonStatus,setBosonStatus]=useState('Waiting for customer audio'),[suggestions,setSuggestions]=useState<string[]>([]),[bosonLatency,setBosonLatency]=useState<number|null>(null);
  const pc=useRef<RTCPeerConnection|null>(null),local=useRef<MediaStream|null>(null),remote=useRef<MediaStream|null>(null),audio=useRef<HTMLAudioElement|null>(null);
  const boson=useRef<WebSocket|null>(null),audioContext=useRef<AudioContext|null>(null),processor=useRef<AudioWorkletNode|null>(null),source=useRef<MediaStreamAudioSourceNode|null>(null);
- const cursor=useRef(0),polling=useRef(false),activeCall=useRef<CallRecord|null>(null),role=useRef(admin?'admin':'client'),pendingIce=useRef<RTCIceCandidateInit[]>([]),offerHandled=useRef(false),bosonText=useRef(''),bosonCaptureStarted=useRef(false),speechStartedAt=useRef(0),speechStoppedAt=useRef(0),firstTokenReported=useRef(false);
+ const cursor=useRef(0),polling=useRef(false),activeCall=useRef<CallRecord|null>(null),role=useRef(admin?'admin':'client'),pendingIce=useRef<RTCIceCandidateInit[]>([]),offerHandled=useRef(false),bosonText=useRef(''),bosonCaptureStarted=useRef(false),speechStartedAt=useRef(0),speechStoppedAt=useRef(0),firstTokenReported=useRef(false),activeBosonResponse=useRef<string|null>(null),bosonTurn=useRef(0),bosonResponseTurn=useRef(0),completedBosonResponses=useRef<Set<string>>(new Set()),lastCustomerTranscript=useRef('');
  const stopMedia=useCallback(()=>{
-  setConnected(false);boson.current?.close();boson.current=null;if(processor.current){processor.current.port.onmessage=null;processor.current.disconnect();}processor.current=null;source.current?.disconnect();source.current=null;bosonCaptureStarted.current=false;
+  setConnected(false);boson.current?.close();boson.current=null;activeBosonResponse.current=null;completedBosonResponses.current.clear();lastCustomerTranscript.current='';if(processor.current){processor.current.port.onmessage=null;processor.current.disconnect();}processor.current=null;source.current?.disconnect();source.current=null;bosonCaptureStarted.current=false;
   void audioContext.current?.close();audioContext.current=null;
   pc.current?.close();pc.current=null;local.current?.getTracks().forEach(t=>t.stop());local.current=null;remote.current?.getTracks().forEach(t=>t.stop());remote.current=null;
  },[]);
@@ -58,15 +58,35 @@ export const CallPage:React.FC<Props>=({user})=>{
       }catch(e:any){setBosonStatus('Boson audio capture error: '+(e.message||'AudioWorklet unavailable'));}
      })();
     }
-    else if(message.type==='input_audio_buffer.speech_started'){speechStartedAt.current=performance.now();speechStoppedAt.current=0;firstTokenReported.current=false;}
+    else if(message.type==='input_audio_buffer.speech_started'){
+     speechStartedAt.current=performance.now();speechStoppedAt.current=0;firstTokenReported.current=false;bosonTurn.current+=1;
+     const staleResponse=activeBosonResponse.current;if(staleResponse&&socket.readyState===WebSocket.OPEN)socket.send(JSON.stringify({type:'response.cancel'}));
+     activeBosonResponse.current=null;bosonText.current='';setSuggestions(v=>v.filter(item=>!item.startsWith('Boson: ')));
+    }
     else if(message.type==='input_audio_buffer.speech_stopped'){speechStoppedAt.current=performance.now();}
-    else if(message.type==='response.created'){bosonText.current='';}
+    else if(message.type==='response.created'){
+     const responseId=String(message.response?.id||message.response_id||'');
+     if(!responseId)return;
+     activeBosonResponse.current=responseId;bosonResponseTurn.current=bosonTurn.current;bosonText.current='';
+    }
     else if((message.type==='response.output_text.delta'||message.type==='response.text.delta')&&typeof message.delta==='string'){
+     const responseId=String(message.response_id||message.response?.id||'');
+     if(!activeBosonResponse.current||!responseId||responseId!==activeBosonResponse.current||bosonResponseTurn.current!==bosonTurn.current||completedBosonResponses.current.has(responseId))return;
      if(!firstTokenReported.current){firstTokenReported.current=true;const origin=speechStoppedAt.current||speechStartedAt.current;if(origin)setBosonLatency(Math.max(0,Math.round(performance.now()-origin)));}
      bosonText.current+=message.delta;const live='Boson: '+bosonText.current;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),live]);
     }
-    else if((message.type==='response.output_text.done'||message.type==='response.text.done')&&typeof message.text==='string'){bosonText.current=message.text;const finalText='Boson: '+message.text;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),finalText]);}
-    else if(message.type==='conversation.item.input_audio_transcription.completed'&&message.transcript)setSuggestions(v=>[...v.slice(-5),'Customer: '+message.transcript]);
+    else if((message.type==='response.output_text.done'||message.type==='response.text.done')&&typeof message.text==='string'){
+     const responseId=String(message.response_id||message.response?.id||'');
+     if(!activeBosonResponse.current||!responseId||responseId!==activeBosonResponse.current||bosonResponseTurn.current!==bosonTurn.current||completedBosonResponses.current.has(responseId))return;
+     bosonText.current=message.text;const finalText='Boson: '+message.text;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),finalText]);
+    }
+    else if(message.type==='response.done'){
+     const responseId=String(message.response?.id||message.response_id||'');
+     if(responseId&&responseId===activeBosonResponse.current){completedBosonResponses.current.add(responseId);activeBosonResponse.current=null;}
+    }
+    else if(message.type==='conversation.item.input_audio_transcription.completed'&&message.transcript){
+     const transcript=String(message.transcript).trim();if(transcript&&transcript!==lastCustomerTranscript.current){lastCustomerTranscript.current=transcript;setSuggestions(v=>[...v.slice(-5),'Customer: '+transcript]);}
+    }
     else if(message.type==='error')setBosonStatus('Boson error: '+(message.error?.message||'protocol error'));};
    socket.onerror=()=>setBosonStatus('Boson connection error');socket.onclose=()=>setBosonStatus('Copilot disconnected');
   }catch(e:any){setBosonStatus(e.message||'Boson unavailable');}
