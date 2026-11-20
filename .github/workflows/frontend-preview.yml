@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - preview/interactive-front-end-boson-fix
+      - YouTube
     paths:
       - "src/**"
       - "public/**"
@@ -19,7 +20,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nwa-frontend-review-preview
+  group: nwa-youtube-studio-preview
   cancel-in-progress: true
 
 jobs:
@@ -49,7 +50,7 @@ jobs:
           cat > .wrangler.preview.jsonc <<'EOF'
           {
             "$schema": "node_modules/wrangler/config-schema.json",
-            "name": "nwa-agency-review-preview",
+            "name": "nwa-youtube-studio-preview",
             "main": ".github/preview/frontend-worker.js",
             "compatibility_date": "2026-11-19",
             "workers_dev": true,
@@ -68,4 +69,4 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "[$PREVIEW_URL]($PREVIEW_URL)" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Frontend-only preview. API writes and production deployment are disabled." >> "$GITHUB_STEP_SUMMARY"
+          echo "YouTube studio branch preview only. API writes and production deployment are disabled." >> "$GITHUB_STEP_SUMMARY"
