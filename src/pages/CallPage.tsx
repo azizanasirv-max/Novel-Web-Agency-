@@ -6,12 +6,12 @@ type CallRecord={id:string;status:string;created_at:string;expires_at:string;cli
 const json=async(response:Response)=>response.json().catch(()=>({}));
 export const CallPage:React.FC<Props>=({user})=>{
  const admin=user?.role==='admin';
- const [calls,setCalls]=useState<CallRecord[]>([]),[call,setCall]=useState<CallRecord|null>(null),[status,setStatus]=useState('Ready'),[error,setError]=useState(''),[turnReady,setTurnReady]=useState(false),[connected,setConnected]=useState(false),[bosonStatus,setBosonStatus]=useState('Waiting for customer audio'),[suggestions,setSuggestions]=useState<string[]>([]);
+ const [calls,setCalls]=useState<CallRecord[]>([]),[call,setCall]=useState<CallRecord|null>(null),[status,setStatus]=useState('Ready'),[error,setError]=useState(''),[turnReady,setTurnReady]=useState(false),[connected,setConnected]=useState(false),[bosonStatus,setBosonStatus]=useState('Waiting for customer audio'),[suggestions,setSuggestions]=useState<string[]>([]),[bosonLatency,setBosonLatency]=useState<number|null>(null);
  const pc=useRef<RTCPeerConnection|null>(null),local=useRef<MediaStream|null>(null),remote=useRef<MediaStream|null>(null),audio=useRef<HTMLAudioElement|null>(null);
- const boson=useRef<WebSocket|null>(null),audioContext=useRef<AudioContext|null>(null),processor=useRef<ScriptProcessorNode|null>(null),source=useRef<MediaStreamAudioSourceNode|null>(null);
- const cursor=useRef(0),polling=useRef(false),activeCall=useRef<CallRecord|null>(null),role=useRef(admin?'admin':'client'),pendingIce=useRef<RTCIceCandidateInit[]>([]),offerHandled=useRef(false),bosonText=useRef('');
+ const boson=useRef<WebSocket|null>(null),audioContext=useRef<AudioContext|null>(null),processor=useRef<AudioWorkletNode|null>(null),source=useRef<MediaStreamAudioSourceNode|null>(null);
+ const cursor=useRef(0),polling=useRef(false),activeCall=useRef<CallRecord|null>(null),role=useRef(admin?'admin':'client'),pendingIce=useRef<RTCIceCandidateInit[]>([]),offerHandled=useRef(false),bosonText=useRef(''),bosonCaptureStarted=useRef(false),speechStartedAt=useRef(0),speechStoppedAt=useRef(0),firstTokenReported=useRef(false);
  const stopMedia=useCallback(()=>{
-  setConnected(false);boson.current?.close();boson.current=null;processor.current?.disconnect();processor.current=null;source.current?.disconnect();source.current=null;
+  setConnected(false);boson.current?.close();boson.current=null;if(processor.current){processor.current.port.onmessage=null;processor.current.disconnect();}processor.current=null;source.current?.disconnect();source.current=null;bosonCaptureStarted.current=false;
   void audioContext.current?.close();audioContext.current=null;
   pc.current?.close();pc.current=null;local.current?.getTracks().forEach(t=>t.stop());local.current=null;remote.current?.getTracks().forEach(t=>t.stop());remote.current=null;
  },[]);
@@ -27,26 +27,44 @@ export const CallPage:React.FC<Props>=({user})=>{
  const startBoson=async(stream:MediaStream,id:string)=>{
   if(boson.current||!stream.getAudioTracks().length)return;
   try{
-   bosonText.current='';setSuggestions([]);setBosonStatus('Connecting private copilot…');
+   bosonText.current='';setSuggestions([]);setBosonLatency(null);bosonCaptureStarted.current=false;speechStartedAt.current=0;speechStoppedAt.current=0;firstTokenReported.current=false;setBosonStatus('Connecting private copilot…');
    const response=await fetch('/api/admin/calls/'+encodeURIComponent(id)+'/boson-secret',{method:'POST'}),data=await json(response);
    if(!response.ok||!data.value)throw new Error(data.message||'Boson credential unavailable');
    const socket=new WebSocket('wss://api.boson.ai/v1/realtime?model=higgs-realtime',['realtime','bai-client-secret.'+data.value]);boson.current=socket;
    socket.onopen=()=>{
-    socket.send(JSON.stringify({type:'session.update',session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:BOSON_SYSTEM_PROMPT,audio:{input:{format:{type:'audio/pcm',rate:24000},turn_detection:{type:'server_vad',threshold:0.55,prefix_padding_ms:250,silence_duration_ms:400,create_response:true,interrupt_response:true}}}}}));
-    const context=new AudioContext();audioContext.current=context;
-    const mediaSource=context.createMediaStreamSource(stream),node=context.createScriptProcessor(4096,1,1),silent=context.createGain();silent.gain.value=0;source.current=mediaSource;processor.current=node;
-    node.onaudioprocess=event=>{
-     if(socket.readyState!==WebSocket.OPEN)return;
-     const input=event.inputBuffer.getChannelData(0),ratio=context.sampleRate/24000,outLength=Math.floor(input.length/ratio),pcm=new Int16Array(outLength);
-     for(let i=0;i<outLength;i++){const start=Math.floor(i*ratio),end=Math.min(input.length,Math.max(start+1,Math.floor((i+1)*ratio)));let sum=0;for(let j=start;j<end;j++)sum+=input[j];pcm[i]=Math.max(-1,Math.min(1,sum/(end-start)))*32767;}
-     const bytes=new Uint8Array(pcm.buffer);let binary='';for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]);
-     socket.send(JSON.stringify({type:'input_audio_buffer.append',audio:btoa(binary)}));
-    };
-    mediaSource.connect(node);node.connect(silent);silent.connect(context.destination);setBosonStatus('Listening to customer audio · private');
+    socket.send(JSON.stringify({type:'session.update',session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:BOSON_SYSTEM_PROMPT,max_output_tokens:120,audio:{input:{format:{type:'audio/pcm',rate:24000},turn_detection:{type:'server_vad',threshold:0.5,prefix_padding_ms:250,silence_duration_ms:300,create_response:true,interrupt_response:true}}}}}));
    };
    socket.onmessage=event=>{let message:any;try{message=JSON.parse(event.data);}catch{return;}
-    if(message.type==='response.created'){bosonText.current='';}
-    else if((message.type==='response.output_text.delta'||message.type==='response.text.delta')&&typeof message.delta==='string'){bosonText.current+=message.delta;const live='Boson: '+bosonText.current;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),live]);}
+    if((message.type==='session.updated'||message.type==='session.created')&&!bosonCaptureStarted.current){
+     bosonCaptureStarted.current=true;
+     void (async()=>{
+      try{
+       const context=new AudioContext();audioContext.current=context;
+       await context.audioWorklet.addModule('/audio/boson-pcm-capture.js');
+       await context.resume();
+       const mediaSource=context.createMediaStreamSource(stream);
+       const node=new AudioWorkletNode(context,'boson-pcm-capture',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1],channelCount:1,channelCountMode:'explicit',processorOptions:{targetRate:24000,chunkMs:50}});
+       const silent=context.createGain();silent.gain.value=0;source.current=mediaSource;processor.current=node;
+       node.port.onmessage=event=>{
+        if(socket.readyState!==WebSocket.OPEN||socket.bufferedAmount>262144)return;
+        const samples=event.data?.samples as Float32Array|undefined;if(!samples?.length)return;
+        const pcm=new Int16Array(samples.length);
+        for(let i=0;i<samples.length;i++){const value=Math.max(-1,Math.min(1,samples[i]));pcm[i]=value<0?value*32768:value*32767;}
+        const bytes=new Uint8Array(pcm.buffer);let binary='';for(let i=0;i<bytes.length;i++)binary+=String.fromCharCode(bytes[i]);
+        socket.send(JSON.stringify({type:'input_audio_buffer.append',audio:btoa(binary)}));
+       };
+       mediaSource.connect(node);node.connect(silent);silent.connect(context.destination);
+       setBosonStatus('Listening to customer audio · private');
+      }catch(e:any){setBosonStatus('Boson audio capture error: '+(e.message||'AudioWorklet unavailable'));}
+     })();
+    }
+    else if(message.type==='input_audio_buffer.speech_started'){speechStartedAt.current=performance.now();speechStoppedAt.current=0;firstTokenReported.current=false;}
+    else if(message.type==='input_audio_buffer.speech_stopped'){speechStoppedAt.current=performance.now();}
+    else if(message.type==='response.created'){bosonText.current='';}
+    else if((message.type==='response.output_text.delta'||message.type==='response.text.delta')&&typeof message.delta==='string'){
+     if(!firstTokenReported.current){firstTokenReported.current=true;const origin=speechStoppedAt.current||speechStartedAt.current;if(origin)setBosonLatency(Math.max(0,Math.round(performance.now()-origin)));}
+     bosonText.current+=message.delta;const live='Boson: '+bosonText.current;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),live]);
+    }
     else if((message.type==='response.output_text.done'||message.type==='response.text.done')&&typeof message.text==='string'){bosonText.current=message.text;const finalText='Boson: '+message.text;setSuggestions(v=>[...v.filter(item=>!item.startsWith('Boson: ')).slice(-4),finalText]);}
     else if(message.type==='conversation.item.input_audio_transcription.completed'&&message.transcript)setSuggestions(v=>[...v.slice(-5),'Customer: '+message.transcript]);
     else if(message.type==='error')setBosonStatus('Boson error: '+(message.error?.message||'protocol error'));};
@@ -120,7 +138,7 @@ export const CallPage:React.FC<Props>=({user})=>{
    {!admin&&call&&<div className="mt-4 rounded-xl bg-slate-50 p-4"><div className="flex flex-wrap items-center justify-between gap-3"><div><p className="text-sm font-semibold">Call {call.status==='invited'?'requested':'in progress'}</p><p className="mt-1 text-xs text-slate-500">{status}</p></div><span className="text-xs text-slate-500">{turnReady?'TURN relay configured':'Direct ICE / TURN pending configuration'}</span></div>{error&&<p role="alert" className="mt-3 text-sm text-red-600">{error}</p>}<div className="mt-3 flex flex-wrap gap-2">{!connected&&<button onClick={()=>void beginMedia(call)} className="rounded-lg bg-emerald-700 px-4 py-2 text-xs font-semibold text-white">Join / resume audio</button>}<button onClick={()=>void endCall()} className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white">End call</button></div></div>}
    {admin&&<div className="mt-4 space-y-3">{calls.length===0?<p className="rounded-xl bg-slate-800 p-4 text-sm text-slate-400">No active call requests.</p>:calls.map(item=><article key={item.id} className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-slate-800 p-4"><div><p className="text-sm font-semibold">{item.client_company||item.client_name||'Client'}</p><p className="mt-1 text-xs text-slate-400">{item.contact_email} · {item.status} · {new Date(item.created_at).toLocaleString()}</p></div><button onClick={()=>void joinCall(item)} disabled={Boolean(call)} className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white disabled:opacity-40">{item.status==='active'?'Join call':'Accept & join'}</button></article>)}</div>}
    <audio ref={audio} autoPlay playsInline/>
-   {admin&&call&&<div className="mt-4 rounded-xl border border-violet-800 bg-violet-950/40 p-4"><p className="text-[10px] font-bold uppercase tracking-wider text-violet-300">Private · agency operator only</p><h3 className="mt-1 text-sm font-semibold">Boson copilot · {bosonStatus}</h3><div className="mt-3 max-h-64 space-y-2 overflow-y-auto">{suggestions.map((item,i)=><p key={i} className="rounded-lg bg-violet-900/40 p-3 text-sm text-violet-100">{item}</p>)}</div><p className="mt-2 text-[10px] text-slate-400">Only the agency operator can see these suggestions. They are never sent to the client.</p></div>}
+   {admin&&call&&<div className="mt-4 rounded-xl border border-violet-800 bg-violet-950/40 p-4"><p className="text-[10px] font-bold uppercase tracking-wider text-violet-300">Private · agency operator only</p><h3 className="mt-1 text-sm font-semibold">Boson copilot · {bosonStatus}{bosonLatency!==null?' · first reply '+bosonLatency+' ms':''}</h3><div className="mt-3 max-h-64 space-y-2 overflow-y-auto">{suggestions.map((item,i)=><p key={i} className="rounded-lg bg-violet-900/40 p-3 text-sm text-violet-100">{item}</p>)}</div><p className="mt-2 text-[10px] text-slate-400">Only the agency operator can see these suggestions. They are never sent to the client.</p></div>}
    {admin&&call&&<div className="mt-3 flex items-center justify-between gap-3"><p className="text-xs text-slate-400">{status} · {turnReady?'ExpressTURN configured':'TURN credentials not configured yet'}</p><button onClick={()=>void endCall()} className="rounded-lg bg-red-700 px-4 py-2 text-xs font-semibold text-white">End call</button></div>}
    {admin&&error&&<p role="alert" className="mt-3 text-sm text-red-300">{error}</p>}
   </div>
