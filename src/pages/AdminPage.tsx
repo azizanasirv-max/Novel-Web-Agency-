@@ -24,6 +24,12 @@ import { ProductionWorkspacePage } from './ProductionWorkspacePage';
 import { IntegrationsStoragePage } from './IntegrationsStoragePage';
 import { CallPage } from './CallPage';
 
+const prospectPreviewRecords = [
+  { id: 'preview-ea-sewer', company: 'EA Sewer Cleaning', name: 'Ephraim', email: 'Not supplied', phone: '+1 313-978-3913', path: '/preview/ea-sewer', website: 'EA Sewer Cleaning — Concept Website' },
+  { id: 'preview-ps-plumbing', company: 'PS Plumbing Services LLC', name: 'Paul Washington', email: 'Not supplied', phone: '+1 313-996-9250', path: '/preview/ps-plumbing', website: 'PS Plumbing Services — Concept Website' },
+  { id: 'preview-mike-fish', company: 'Mike Fish Plumbing', name: 'Michael “Mike” Fish', email: 'mfish553@gmail.com', phone: '+1 817-637-3131', path: '/preview/mike-fish-plumbing', website: 'Mike Fish Plumbing — Concept Website' }
+] as const;
+
 interface AdminPageProps {
   navigate: (path: string) => void;
   user: any | null;
@@ -691,7 +697,7 @@ Novel Web Agency`;
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <div className="flex items-center justify-between gap-3 flex-wrap">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Accounts & Invitations</h3>
-            <span className="text-xs text-slate-500">{clients.length} client accounts</span>
+            <span className="text-xs text-slate-500">{clients.length} client accounts · {prospectPreviewRecords.length} front-end previews</span>
           </div>
           <form onSubmit={handleCreateClient} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
             <input required minLength={2} value={clientName} onChange={e => setClientName(e.target.value)} placeholder="Contact person" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
@@ -728,6 +734,18 @@ Novel Web Agency`;
                     </td>
                     <td className="py-3 px-3 text-[11px] font-semibold"><span className={c.onboarding_stage === 'existing' || c.onboarding_stage === 'complete' ? 'text-emerald-700' : 'text-amber-700'}>{({invited:'Invitation sent',portfolio:'Portfolio',business_info:'Business information',contract:'Contract',contract_hold:'Contract on hold',payment:'Payment step',onboarding:'Onboarding',complete:'Onboarded',existing:'Existing client'} as Record<string,string>)[c.onboarding_stage || 'existing'] || 'Existing client'}</span></td>
                     <td className="py-3 px-3"><button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create reusable portal link</button></td>
+                  </tr>
+                ))}
+                {prospectPreviewRecords.map(preview => (
+                  <tr key={preview.id} className="border-t border-dashed border-indigo-200 bg-indigo-50/40 dark:border-indigo-900 dark:bg-indigo-950/20">
+                    <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{preview.company}<div className="mt-1 text-[10px] font-medium uppercase tracking-wide text-indigo-600">Front-end preview</div></td>
+                    <td className="py-3 px-3 text-slate-700 dark:text-slate-300">{preview.name}<div className="text-[10px] text-slate-500">{preview.phone}</div></td>
+                    <td className="py-3 px-3 font-mono text-slate-500">{preview.email}</td>
+                    <td className="py-3 px-3 font-mono">1 concept</td>
+                    <td className="py-3 px-3"><span className="rounded-full bg-indigo-100 px-2 py-1 text-[10px] font-semibold text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">Preview only</span></td>
+                    <td className="py-3 px-3 text-[11px] font-semibold text-amber-700">Not converted</td>
+                    <td className="py-3 px-3 text-[11px] text-slate-500">No portal account</td>
+                    <td className="py-3 px-3"><a href={preview.path} target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 underline dark:text-indigo-400">Open concept</a></td>
                   </tr>
                 ))}
               </tbody>
@@ -792,7 +810,7 @@ Novel Web Agency`;
 
       {activeTab === 'websites' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Websites</h3><p className="text-xs text-slate-500 mt-1">Create a website after the prospect is qualified and converted. Every website remains linked to its client record.</p></div>
+          <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Websites & Concept Previews</h3><p className="text-xs text-slate-500 mt-1">The three concept websites below are front-end-only previews. They are not production website records, are not published to client domains and do not create client portal access.</p></div>
           <form onSubmit={handleCreateWebsite} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
             <select required value={websiteClientId} onChange={e => setWebsiteClientId(e.target.value)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
               <option value="">Select client</option>
@@ -808,6 +826,13 @@ Novel Web Agency`;
               <thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-3">Website</th><th className="py-3 px-3">Client</th><th className="py-3 px-3">Slug</th><th className="py-3 px-3">Status</th><th className="py-3 px-3">Deployment / client preview</th></tr></thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {websites.map(site => <tr key={site.id}><td className="py-3 px-3 font-semibold">{site.name}</td><td className="py-3 px-3">{clients.find(client => client.id === site.client_id)?.company || site.client_id}</td><td className="py-3 px-3 font-mono">/{site.slug}</td><td className="py-3 px-3 uppercase">{site.status}<button onClick={()=>{window.location.href='/website-editor?website_id='+encodeURIComponent(site.id);}} className="block mt-2 text-xs text-indigo-600 underline">Open production engine</button></td><td className="py-3 px-3 min-w-64 space-y-2"><div className="text-[10px] text-slate-500">Approval: {site.approval_status||"not_ready"}</div>{site.preview_url&&<a href={site.preview_url} target="_blank" rel="noreferrer" className="block text-emerald-700 dark:text-emerald-400 text-xs font-semibold underline" >Open approved preview</a>}<button onClick={async()=>{try{const response=await fetch('/api/admin/websites/'+encodeURIComponent(site.id)+'/builds',{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.message||'Build failed');setWebsiteBuilds(v=>({...v,[site.id]:[{...data.build,preview_url:data.preview_url},...(v[site.id]||[])]}));setWebsiteMessage('Legacy client-review preview created. It is a temporary one-time link, separate from the deployed website URL.');await navigator.clipboard.writeText(data.preview_url).catch(()=>{});}catch(error:any){setWebsiteMessage(error.message);}}} className="rounded bg-indigo-600 text-white px-3 py-2 text-xs">Create temporary client-review preview</button>{(websiteBuilds[site.id]||[]).slice(0,1).map((build:any)=><div key={build.id} className="rounded border p-2 space-y-2"><div className="text-[10px]">Build #{build.build_number} · {build.status}</div><button onClick={async()=>{try{const response=await fetch('/api/admin/websites/'+site.id+'/builds/'+build.id+'/preview-link',{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.message||'Could not create preview link');await navigator.clipboard.writeText(data.preview_url);setWebsiteBuilds(v=>({...v,[site.id]:(v[site.id]||[]).map(item=>item.id===build.id?{...item,preview_url:data.preview_url}:item)}));setWebsiteMessage('Preview link copied. Share it securely with the client.');}catch(error:any){setWebsiteMessage(error.message);}}} className="text-indigo-600 text-xs underline">Copy preview link</button>{build.preview_url&&<a href={build.preview_url} target="_blank" rel="noreferrer" className="ml-3 text-xs text-indigo-600 underline">Open preview</a>}{build.status==='ready'&&<div className="mt-2 flex flex-wrap items-center gap-2"><label className="text-[10px] text-slate-500">Send preview to<select aria-label={'Client to receive '+site.name+' preview'} value={websiteApprovalTargets[site.id]??site.client_id} onChange={e=>setWebsiteApprovalTargets(v=>({...v,[site.id]:e.target.value}))} className="ml-2 rounded border bg-transparent p-2 text-xs">{clients.map(client=><option key={client.id} value={client.id}>{client.company} · {client.contact_email}</option>)}</select></label><button onClick={async()=>{const clientId=websiteApprovalTargets[site.id]??site.client_id;if(clientId!==site.client_id){setWebsiteMessage('This website belongs to a different client. Select its owning client before sending the preview.');return;}if(!window.confirm('Approve this exact build and make its preview available in '+(clients.find(c=>c.id===clientId)?.company||'the selected client')+' private workspace?'))return;const response=await fetch('/api/admin/websites/'+site.id+'/builds/'+build.id+'/internal-approve',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:clientId})});const data=await response.json();if(!response.ok){setWebsiteMessage(data.message||'Internal approval failed');return;}setWebsiteMessage('Approved and sent to '+(clients.find(c=>c.id===clientId)?.company||'the selected client')+'. The preview is now visible in that client’s private workspace.');await fetchAllData();}} className="rounded bg-emerald-700 px-3 py-2 text-xs font-semibold text-white">Approve & send to client</button></div>}</div>)}</td></tr>)}
+                {prospectPreviewRecords.map(preview => <tr key={preview.id} className="border-t border-dashed border-indigo-200 bg-indigo-50/40 dark:border-indigo-900 dark:bg-indigo-950/20">
+                  <td className="py-3 px-3 font-semibold">{preview.website}<div className="mt-1 text-[10px] font-medium uppercase tracking-wide text-indigo-600">Concept website</div></td>
+                  <td className="py-3 px-3">{preview.company}</td>
+                  <td className="py-3 px-3 font-mono text-slate-500">{preview.path}</td>
+                  <td className="py-3 px-3"><span className="rounded-full bg-indigo-100 px-2 py-1 text-[10px] font-semibold text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">Front-end preview only</span></td>
+                  <td className="py-3 px-3 min-w-64"><a href={preview.path} target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 underline dark:text-indigo-400">Open concept website</a><p className="mt-1 text-[10px] text-slate-500">Standalone preview route · no production build or client portal linkage</p></td>
+                </tr>)}
               </tbody>
             </table>
           </div>
