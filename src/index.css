@@ -328,3 +328,33 @@ html{scroll-behavior:smooth;scroll-padding-top:88px}
  [data-reveal]{opacity:1!important;transform:none!important;transition:none!important}
  .nr-browser-card,.nr-dashboard-mock,.nr-service-card,.nr-process-step,.nr-btn{transition:none!important}
 }
+
+
+/* Header/footer are part of the new editorial visual system, not legacy green UI. */
+.nwa-site-header{background:#f8f6f0ed;border-bottom:1px solid #d8d3c8;backdrop-filter:blur(18px)}
+.nwa-header-inner{width:min(1320px,calc(100% - 70px));height:82px}
+.nwa-header-mark{background:#263d32;color:#d6b47d;border-radius:0;box-shadow:none}
+.nwa-header-name{font-family:'DM Sans',sans-serif;color:#20251f;letter-spacing:.12em}
+.nwa-header-name b{color:#bd7654}
+.nwa-header-name small{color:#858276;letter-spacing:.17em}
+.nwa-header-nav{gap:34px}
+.nwa-header-nav button,.nwa-header-nav a{font-size:10px;letter-spacing:.035em;color:#6e7167}
+.nwa-header-nav button:hover,.nwa-header-nav a:hover,.nwa-header-nav .is-active{color:#bd7654}
+.nwa-header-nav button:after,.nwa-header-nav a:after{background:#bd7654}
+.nwa-header-theme{border-radius:0;border-color:#d8d3c8;background:transparent;color:#4a574c}
+.nwa-header-login{border-radius:0;background:#263d32;border-color:#263d32;color:#f8f4ea}
+.nwa-header-login:hover{background:#365442}
+.nwa-header-user{color:#6e7167}
+.nwa-site-footer{background:#263d32;border:0;color:#f3eee3}
+.nwa-footer-main{width:min(1220px,calc(100% - 70px));padding:65px 0 50px}
+.nwa-footer-brand>div b{color:#f3eee3;letter-spacing:.12em}
+.nwa-footer-brand>div small{color:#aeb8a9}
+.nwa-footer-brand p{color:#c0c4b8}
+.nwa-footer-links>b{color:#d6b47d}
+.nwa-footer-links a{color:#d5d5c9}
+.nwa-footer-links a:hover{color:#e6bd91}
+.nwa-footer-secure{border-radius:0;border-color:#ffffff2b;background:#ffffff0a;color:#f3eee3}
+.nwa-footer-secure b{color:#f3eee3}.nwa-footer-secure span{color:#c0c4b8}.nwa-footer-secure svg{color:#d6b47d}
+.nwa-footer-bottom{border-color:#ffffff26;color:#aeb8a9}
+@media(max-width:800px){.nwa-header-inner{width:calc(100% - 30px)}.nwa-footer-main{width:calc(100% - 38px)}}
+@media(max-width:480px){.nwa-header-inner{width:calc(100% - 24px)}.nwa-footer-main{width:calc(100% - 34px)}}
