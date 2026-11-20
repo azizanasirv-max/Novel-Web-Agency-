@@ -10,6 +10,7 @@ import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
 import { ClientDashboardPage } from './pages/ClientDashboardPage';
 import { ClientLoginPage } from './pages/ClientLoginPage';
 import { BrandLoader } from './components/BrandLoader';
+import { YouTubeStudioPage } from './pages/YouTubeStudioPage';
 
 export default function App() {
   const initialPath=window.location.pathname || '/';
@@ -165,7 +166,7 @@ export default function App() {
 
   return (
     <div className={currentPath === '/welcome' ? "min-h-screen flex flex-col bg-white text-slate-950" : "min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"}>
-      {!['/welcome','/admin','/portal','/portal/legacy'].includes(currentPath) && !prospectRoutes[currentPath] && <Header
+      {!['/welcome','/admin','/portal','/portal/legacy','/youtube-studio'].includes(currentPath) && !prospectRoutes[currentPath] && <Header
         currentPath={currentPath}
         navigate={navigate}
         user={user}
@@ -176,7 +177,9 @@ export default function App() {
 
       <a href="#main-content" className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:rounded-lg focus:bg-white focus:px-4 focus:py-2 focus:text-sm focus:font-semibold focus:text-slate-900">Skip to main content</a>
       <main id="main-content" tabIndex={-1} className="flex-1 outline-none">
-        {loadingSession ? (
+        {currentPath === '/youtube-studio' ? (
+          <YouTubeStudioPage />
+        ) : loadingSession ? (
           <BrandLoader label="Securing your workspace" fullScreen/>
          ) : currentPath === '/admin-login' ? (
           user?.role==='admin' ? <AdminPage navigate={navigate} user={user} onLogout={handleLogout}/> : <LoginPage navigate={navigate} onLoginSuccess={(u) => setUser(u)} />
@@ -199,7 +202,7 @@ export default function App() {
         )}
       </main>
 
-      {!user && currentPath !== '/welcome' && !prospectRoutes[currentPath] && <Footer />}
+      {!user && currentPath !== '/welcome' && currentPath !== '/youtube-studio' && !prospectRoutes[currentPath] && <Footer />}
     </div>
   );
 }
