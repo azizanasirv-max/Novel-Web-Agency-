@@ -18,7 +18,6 @@ export default function App() {
     '/preview/ps-plumbing': 'ps-plumbing',
     '/preview/mike-fish-plumbing': 'mike-fish-plumbing'
   };
-  const isProspectPreview = Boolean(prospectRoutes[initialPath]);
   const [currentPath, setCurrentPath] = useState(initialPath==='/login'?'/client-login':initialPath);
   const [user, setUser] = useState<any | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
