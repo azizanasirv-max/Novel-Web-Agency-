@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Header } from './components/Header';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
+import { ProspectPreviewPage } from './pages/ProspectPreviewPage';
 import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
 import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
@@ -12,6 +13,12 @@ import { BrandLoader } from './components/BrandLoader';
 
 export default function App() {
   const initialPath=window.location.pathname || '/';
+  const prospectRoutes: Record<string, 'ea-sewer' | 'ps-plumbing' | 'mike-fish-plumbing'> = {
+    '/preview/ea-sewer': 'ea-sewer',
+    '/preview/ps-plumbing': 'ps-plumbing',
+    '/preview/mike-fish-plumbing': 'mike-fish-plumbing'
+  };
+  const isProspectPreview = Boolean(prospectRoutes[initialPath]);
   const [currentPath, setCurrentPath] = useState(initialPath==='/login'?'/client-login':initialPath);
   const [user, setUser] = useState<any | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
@@ -159,7 +166,7 @@ export default function App() {
 
   return (
     <div className={currentPath === '/welcome' ? "min-h-screen flex flex-col bg-white text-slate-950" : "min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"}>
-      {!['/welcome','/admin','/portal','/portal/legacy'].includes(currentPath) && <Header
+      {!['/welcome','/admin','/portal','/portal/legacy'].includes(currentPath) && !prospectRoutes[currentPath] && <Header
         currentPath={currentPath}
         navigate={navigate}
         user={user}
@@ -186,12 +193,14 @@ export default function App() {
           <ClientDashboardPage navigate={navigate} user={user} />
             ) : currentPath === '/website-editor' && user ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
+        ) : prospectRoutes[currentPath] ? (
+          <ProspectPreviewPage prospect={prospectRoutes[currentPath]} />
         ) : (
           <HomePage navigate={navigate} user={user} />
         )}
       </main>
 
-      {!user && currentPath !== '/welcome' && <Footer />}
+      {!user && currentPath !== '/welcome' && !prospectRoutes[currentPath] && <Footer />}
     </div>
   );
 }
