@@ -89,7 +89,7 @@ export const ProspectPreviewPage: React.FC<{ prospect: ProspectKey }> = ({ prosp
       requestType === 'appointment' ? `Preferred time: ${time}` : '',
       details ? `Details: ${details}` : '',
       'Please contact me to confirm availability and next steps.'
-    ].filter(Boolean).join('\\n');
+    ].filter(Boolean).join('\n');
     setRequestPrepared(true);
     window.location.href = `sms:${data.smsNumber}?body=${encodeURIComponent(message)}`;
   };
