@@ -61,8 +61,8 @@ jobs:
           }
           EOF
           PREVIEW_TOKEN="$(openssl rand -hex 32)"
-          printf '%s' "$PREVIEW_TOKEN" | bunx wrangler secret put PREVIEW_TOKEN --config .github/preview/wrangler.jsonc
           bunx wrangler deploy --config .github/preview/wrangler.jsonc
+          printf '%s' "$PREVIEW_TOKEN" | bunx wrangler secret put PREVIEW_TOKEN --config .github/preview/wrangler.jsonc
           SUBDOMAIN="$(curl --fail --silent --show-error -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/subdomain" | jq -r '.result.subdomain // empty')"
           test -n "$SUBDOMAIN" || (echo "Cloudflare Workers subdomain is not enabled" && exit 1)
           PREVIEW_URL="https://nwa-agency-review-preview.$SUBDOMAIN.workers.dev/?preview_key=$PREVIEW_TOKEN"
