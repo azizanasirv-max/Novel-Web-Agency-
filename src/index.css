@@ -108,3 +108,40 @@ h1,h2,.nwa-workspace h1,.nwa-public h1,.nwa-public h2{font-family:'Playfair Disp
 .nwa-site-footer{background:#f7f5ef;border-color:#e7e2d7}
 .nwa-footer-secure{background:#fffdf8;border-color:#e7e2d7}
 @media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.nwa-button,.nwa-nav button{transition:none}}
+
+
+/* Motion and interaction layer — restrained, performant and accessible. */
+html{scroll-behavior:smooth;scroll-padding-top:88px}
+.nwa-public{overflow:clip}
+.nwa-scroll-progress{position:fixed;inset:0 auto auto 0;z-index:90;width:100%;height:3px;pointer-events:none;background:linear-gradient(90deg,#d7b77a,#f0dfb8);transform:scaleX(0);transform-origin:left;animation:nwa-reading-progress linear both;animation-timeline:scroll(root)}
+@keyframes nwa-reading-progress{to{transform:scaleX(1)}}
+.nwa-reveal{opacity:0;transform:translate3d(0,28px,0);transition:opacity .72s cubic-bezier(.2,.7,.2,1),transform .72s cubic-bezier(.2,.7,.2,1)}
+.nwa-reveal.is-visible{opacity:1;transform:translate3d(0,0,0)}
+.nwa-service-card.nwa-reveal:nth-child(2){transition-delay:90ms}
+.nwa-service-card.nwa-reveal:nth-child(3){transition-delay:180ms}
+.nwa-hero-copy{animation:nwa-hero-enter .85s cubic-bezier(.2,.7,.2,1) both}
+.nwa-hero-visual{animation:nwa-visual-enter 1s .12s cubic-bezier(.2,.7,.2,1) both}
+@keyframes nwa-hero-enter{from{opacity:0;transform:translate3d(0,22px,0)}to{opacity:1;transform:translate3d(0,0,0)}}
+@keyframes nwa-visual-enter{from{opacity:0;transform:translate3d(0,18px,0) scale(.975)}to{opacity:1;transform:translate3d(0,0,0) scale(1)}}
+.nwa-orbit-one{animation:nwa-orbit-drift 18s ease-in-out infinite alternate}
+.nwa-orbit-two{animation:nwa-orbit-drift 23s ease-in-out infinite alternate-reverse}
+@keyframes nwa-orbit-drift{from{translate:-7px 4px;rotate:-2deg}to{translate:8px -8px;rotate:3deg}}
+.nwa-float-card-top{animation:nwa-float 5.5s ease-in-out infinite}
+.nwa-float-card-bottom{animation:nwa-float 6.5s 1s ease-in-out infinite}
+@keyframes nwa-float{0%,100%{translate:0 0}50%{translate:0 -9px}}
+.nwa-browser{transition:transform .45s cubic-bezier(.2,.7,.2,1),box-shadow .45s}
+.nwa-hero-visual:hover .nwa-browser{transform:rotate(0) translateY(-5px);box-shadow:0 45px 100px #07180f70}
+.nwa-service-card{transform-style:preserve-3d}
+.nwa-service-card:hover{transform:translateY(-8px) scale(1.012);box-shadow:0 25px 55px rgba(20,42,31,.11)}
+.nwa-button,.nwa-header-login,.nwa-header-theme,.nwa-text-link{transition:transform .22s cubic-bezier(.2,.7,.2,1),box-shadow .22s,background-color .22s,border-color .22s,color .22s}
+.nwa-button:active,.nwa-header-login:active{transform:translateY(1px) scale(.985)}
+.nwa-button:focus-visible,.nwa-header-nav a:focus-visible,.nwa-header-nav button:focus-visible,.nwa-header-theme:focus-visible{outline:3px solid #d7b77a;outline-offset:4px}
+.nwa-step{transition:padding .25s,background-color .25s}
+.nwa-step:hover{padding-left:12px;padding-right:12px;background:rgba(255,255,255,.48)}
+.nwa-promo-preview{transition:transform .45s cubic-bezier(.2,.7,.2,1),box-shadow .45s}
+.nwa-promo-card:hover .nwa-promo-preview{transform:rotate(0) translateY(-5px);box-shadow:0 32px 70px #07180f66}
+.nwa-header-nav button,.nwa-header-nav a{position:relative}
+.nwa-header-nav button:after,.nwa-header-nav a:after{position:absolute;right:0;bottom:1px;left:0;height:1px;background:#d7b77a;content:"";transform:scaleX(0);transform-origin:left;transition:transform .22s}
+.nwa-header-nav button:hover:after,.nwa-header-nav a:hover:after,.nwa-header-nav .is-active:after{transform:scaleX(1)}
+@media(max-width:760px){.nwa-service-card:hover{transform:translateY(-3px)}.nwa-step:hover{padding-left:0;padding-right:0}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.nwa-reveal,.nwa-hero-copy,.nwa-hero-visual,.nwa-orbit-one,.nwa-orbit-two,.nwa-float-card-top,.nwa-float-card-bottom{animation:none!important;transition:none!important;opacity:1!important;transform:none!important}.nwa-scroll-progress{display:none}}
