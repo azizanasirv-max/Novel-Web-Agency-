@@ -35,7 +35,7 @@ export const CallPage:React.FC<Props>=({user})=>{
     socket.send(JSON.stringify({type:'session.update',session:{type:'realtime',model:'higgs-realtime',output_modalities:['text'],instructions:BOSON_SYSTEM_PROMPT,max_output_tokens:120,audio:{input:{format:{type:'audio/pcm',rate:24000},turn_detection:{type:'server_vad',threshold:0.5,prefix_padding_ms:250,silence_duration_ms:300,create_response:true,interrupt_response:true}}}}}));
    };
    socket.onmessage=event=>{let message:any;try{message=JSON.parse(event.data);}catch{return;}
-    if(message.type==='session.updated'&&!bosonCaptureStarted.current){
+    if((message.type==='session.updated'||message.type==='session.created')&&!bosonCaptureStarted.current){
      bosonCaptureStarted.current=true;
      void (async()=>{
       try{
