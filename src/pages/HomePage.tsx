@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { ArrowRight, ArrowUpRight, Check, CheckCircle2, Globe2, Layers3, MessageSquareText, ShieldCheck, Sparkles, Workflow, Zap } from 'lucide-react';
 
 interface HomePageProps {
@@ -18,11 +18,11 @@ const steps = [
   { number: '03', title: 'Review and launch', body: 'You follow progress, share feedback and keep your project details in one secure place.' }
 ];
 
-export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
+export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {\n  useEffect(() => {\n    const nodes = document.querySelectorAll<HTMLElement>('.nwa-reveal');\n    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { nodes.forEach(node => node.classList.add('is-visible')); return; }\n    const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); } }), { threshold: 0.12, rootMargin: '0px 0px -35px 0px' });\n    nodes.forEach(node => observer.observe(node));\n    return () => observer.disconnect();\n  }, []);
   const dashboardPath = user?.role === 'admin' ? '/admin' : user?.role === 'client' ? '/portal' : '/client-login';
 
   return (
-    <div className="nwa-public">
+    <div className="nwa-public"><div className="nwa-scroll-progress" aria-hidden="true" />
       <section className="nwa-hero">
         <div className="nwa-hero-glow nwa-hero-glow-one" />
         <div className="nwa-hero-glow nwa-hero-glow-two" />
@@ -64,25 +64,25 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
         <div className="nwa-hero-bottom"><div className="nwa-public-container nwa-hero-bottom-inner"><span>DESIGNED FOR REAL BUSINESSES</span><div><span><Check size={14}/> Clear communication</span><span><Check size={14}/> Practical delivery</span><span><Check size={14}/> Professional presence</span></div></div></div>
       </section>
 
-      <section id="services" className="nwa-public-section nwa-services-section">
+      <section id="services" className="nwa-public-section nwa-services-section nwa-reveal">
         <div className="nwa-public-container">
           <div className="nwa-section-heading"><div><div className="nwa-eyebrow"><span/> WHAT WE DO</div><h2>Everything you need to show up <em>professionally.</em></h2></div><p>From the first conversation to the final review, we keep the work focused, the process understandable and your project easy to follow.</p></div>
-          <div className="nwa-service-grid">{services.map(item=>{const Icon=item.icon;return <article className="nwa-service-card" key={item.number}><div className="nwa-service-top"><span className="nwa-service-icon"><Icon size={20}/></span><span>{item.number}</span></div><h3>{item.title}</h3><p>{item.body}</p><div className="nwa-service-rule"/></article>;})}</div>
+          <div className="nwa-service-grid">{services.map(item=>{const Icon=item.icon;return <article className="nwa-service-card nwa-reveal" key={item.number}><div className="nwa-service-top"><span className="nwa-service-icon"><Icon size={20}/></span><span>{item.number}</span></div><h3>{item.title}</h3><p>{item.body}</p><div className="nwa-service-rule"/></article>;})}</div>
         </div>
       </section>
 
-      <section className="nwa-process-section">
+      <section className="nwa-process-section nwa-reveal">
         <div className="nwa-public-container nwa-process-grid">
           <div className="nwa-process-intro"><div className="nwa-eyebrow"><span/> A STRAIGHTFORWARD PROCESS</div><h2>Good work.<br/><em>Clear steps.</em></h2><p>You always know what stage your project is at and where to go when you need something.</p><button onClick={()=>navigate(dashboardPath)} className="nwa-text-link">{user?'Go to your workspace':'Client workspace'} <ArrowUpRight size={16}/></button></div>
           <div className="nwa-steps">{steps.map((step,index)=><article className="nwa-step" key={step.number}><div className="nwa-step-number">{step.number}</div><div className="nwa-step-content"><h3>{step.title}</h3><p>{step.body}</p></div><div className="nwa-step-check"><Check size={16}/></div></article>)}</div>
         </div>
       </section>
 
-      <section className="nwa-workspace-promo">
+      <section className="nwa-workspace-promo nwa-reveal">
         <div className="nwa-public-container"><div className="nwa-promo-card"><div className="nwa-promo-decoration"/><div className="nwa-promo-copy"><div className="nwa-eyebrow nwa-eyebrow-light"><Layers3 size={14}/> YOUR PROJECT, ORGANIZED</div><h2>Your work deserves a workspace as clear as the result.</h2><p>Clients can review website progress, follow projects, check payment records and send requests through one private portal.</p><button onClick={()=>navigate(dashboardPath)} className="nwa-button nwa-button-lime">{user?'Open my workspace':'Client sign in'} <ArrowRight size={16}/></button></div><div className="nwa-promo-preview"><div className="nwa-preview-top"><span>CLIENT WORKSPACE</span><span className="nwa-preview-status"><i/> PRIVATE</span></div><div className="nwa-preview-welcome">Your project overview</div><div className="nwa-preview-cards"><div><span>PROJECT STATUS</span><b>In progress</b><i className="nwa-preview-progress"><i/></i></div><div><span>YOUR WEBSITE</span><b>Design review</b><small>Preview available</small></div></div><div className="nwa-preview-row"><span><MessageSquareText size={14}/> Project communication</span><span>Workspace <ArrowUpRight size={12}/></span></div></div></div></div>
       </section>
 
-      <section className="nwa-final-cta"><div className="nwa-public-container"><div><div className="nwa-eyebrow"><span/> READY WHEN YOU ARE</div><h2>Make your next online impression count.</h2><p>Explore our services or return to your private workspace.</p></div><div className="nwa-final-actions"><a href="#services" className="nwa-button nwa-button-dark">Explore services <ArrowRight size={16}/></a><button onClick={()=>navigate(dashboardPath)} className="nwa-button nwa-button-outline">{user?'Open workspace':'Client sign in'} <ArrowUpRight size={16}/></button></div></div></section>
+      <section className="nwa-final-cta nwa-reveal"><div className="nwa-public-container"><div><div className="nwa-eyebrow"><span/> READY WHEN YOU ARE</div><h2>Make your next online impression count.</h2><p>Explore our services or return to your private workspace.</p></div><div className="nwa-final-actions"><a href="#services" className="nwa-button nwa-button-dark">Explore services <ArrowRight size={16}/></a><button onClick={()=>navigate(dashboardPath)} className="nwa-button nwa-button-outline">{user?'Open workspace':'Client sign in'} <ArrowUpRight size={16}/></button></div></div></section>
     </div>
   );
 };
