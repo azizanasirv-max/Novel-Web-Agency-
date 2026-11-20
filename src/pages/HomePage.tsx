@@ -19,7 +19,13 @@ const steps = [
 ];
 
 export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
-  useEffect(() => {\n    const nodes = document.querySelectorAll<HTMLElement>('.nwa-reveal');\n    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { nodes.forEach(node => node.classList.add('is-visible')); return; }\n    const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); } }), { threshold: 0.12, rootMargin: '0px 0px -35px 0px' });\n    nodes.forEach(node => observer.observe(node));\n    return () => observer.disconnect();\n  }, []);
+  useEffect(() => {
+    const nodes = document.querySelectorAll<HTMLElement>('.nwa-reveal');
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) { nodes.forEach(node => node.classList.add('is-visible')); return; }
+    const observer = new IntersectionObserver(entries => entries.forEach(entry => { if (entry.isIntersecting) { entry.target.classList.add('is-visible'); observer.unobserve(entry.target); } }), { threshold: 0.12, rootMargin: '0px 0px -35px 0px' });
+    nodes.forEach(node => observer.observe(node));
+    return () => observer.disconnect();
+  }, []);
   const dashboardPath = user?.role === 'admin' ? '/admin' : user?.role === 'client' ? '/portal' : '/client-login';
 
   return (
