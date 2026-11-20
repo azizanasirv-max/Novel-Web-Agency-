@@ -553,3 +553,92 @@ html{scroll-behavior:smooth;scroll-padding-top:88px}
  .prospect-footer .prospect-brand{width:100%}
 }
 @media(prefers-reduced-motion:reduce){.prospect-site *{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+
+/* Conversion-focused prospect preview refinement */
+.prospect-site{--p-muted:#414b46;color:#18231e}
+.prospect-site p,.prospect-site small,.prospect-site .prospect-eyebrow,.prospect-site .prospect-proof-strip span,.prospect-site .prospect-service-card p,.prospect-site .prospect-footer>span{color:#46524b}
+.prospect-site .prospect-preview-ribbon{font-size:10px;color:#fff}
+.prospect-site .prospect-header nav>a{font-size:12px;color:#34423a}
+.prospect-site .prospect-brand b{font-size:15px;color:#17251d}
+.prospect-site .prospect-brand small{font-size:9px;color:#4d5a51}
+.prospect-site .prospect-hero-copy>p{font-size:16px;line-height:1.85;color:#35443b}
+.prospect-site .prospect-eyebrow{font-size:10px;color:#34463b}
+.prospect-site .prospect-response{font-size:11px;color:#34443a}
+.prospect-site .prospect-promise-chip{font-size:12px;color:#1b3025}
+.prospect-site .prospect-proof-strip b{font-size:22px;color:#17291f}
+.prospect-site .prospect-proof-strip span{font-size:11px}
+.prospect-site .prospect-section-heading>p,.prospect-site .prospect-contact>div:first-child>p{font-size:14px;color:#3e4a42;line-height:1.85}
+.prospect-site .prospect-service-card>small{font-size:10px}
+.prospect-site .prospect-service-card h3{font-size:21px;color:#1b2921}
+.prospect-site .prospect-service-card p{font-size:13px;line-height:1.75;color:#414d45}
+.prospect-site .prospect-service-card>a{font-size:11px;color:#172f23}
+.prospect-site .prospect-promise-section p{font-size:13px;color:#e0e8e1}
+.prospect-site .prospect-promise-section .prospect-eyebrow{color:#e1e9e2}
+.prospect-site .prospect-contact-card>span{font-size:10px;color:#46534b}
+.prospect-site .prospect-phone{font-size:clamp(23px,3vw,36px);color:#17271e}
+.prospect-site .prospect-email{font-size:12px;color:#34483b}
+.prospect-site .prospect-contact-card>small{font-size:11px;color:#3e4a42}
+.prospect-site .prospect-footer>span,.prospect-site .prospect-footer>a:last-child{font-size:11px;color:#354239}
+.prospect-site .prospect-preview-disclaimer{font-size:10px;color:#424c44}
+.prospect-site .prospect-secondary{font-size:12px;color:#24372b;border-color:#b9c5bc}
+.prospect-site .prospect-cta{font-size:13px;min-height:56px}
+.prospect-request-section{width:min(1240px,calc(100% - 64px));margin:0 auto;padding:100px 0;display:grid;grid-template-columns:.85fr 1.15fr;gap:65px;align-items:center;scroll-margin-top:95px}
+.prospect-request-intro h2{font:800 clamp(43px,5vw,64px)/1.04 Manrope;letter-spacing:-.055em;margin:22px 0 17px}
+.prospect-request-intro h2 em{font-style:normal;color:var(--p-accent)}
+.prospect-request-intro>p{font-size:15px;line-height:1.9;color:#3d4941}
+.prospect-request-benefits{display:grid;gap:14px;margin:30px 0}
+.prospect-request-benefits span{display:flex;align-items:center;gap:10px;font-size:12px;font-weight:700;color:#24362b}
+.prospect-request-benefits svg{color:var(--p-accent)}
+.prospect-request-call{display:inline-flex;align-items:center;gap:10px;border-bottom:1px solid var(--p-accent);padding:10px 0;font-size:12px;font-weight:800;color:#1d3026}
+.prospect-request-form{padding:32px;border-radius:28px;background:#fff;border:1px solid var(--p-line);box-shadow:0 24px 65px #17281b13;display:grid;gap:18px;color:#17241d}
+.prospect-form-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.prospect-form-top>span{font:800 11px Manrope;letter-spacing:.16em;color:#1d3026}
+.prospect-form-top>small{display:flex;align-items:center;gap:7px;font-size:10px;color:#3f4d43}
+.prospect-form-top>small i{width:7px;height:7px;background:#43875d;border-radius:50%}
+.prospect-request-switch{display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:5px;background:#f1f3ef;border-radius:14px}
+.prospect-request-switch button{min-height:47px;border:0;border-radius:10px;background:transparent;display:flex;align-items:center;justify-content:center;gap:8px;font-size:11px;font-weight:800;color:#455148;cursor:pointer}
+.prospect-request-switch button.active{background:#fff;color:var(--p-deep);box-shadow:0 2px 9px #1b2a1b13}
+.prospect-request-form label{display:grid;gap:8px;font-size:11px;font-weight:800;color:#202e25}
+.prospect-request-form label .prospect-optional{font-weight:500;color:#59665d}
+.prospect-request-form input,.prospect-request-form select,.prospect-request-form textarea{width:100%;min-width:0;border:1px solid #cbd4cc;border-radius:11px;background:#fff;color:#17251d;padding:13px 14px;font:500 13px 'DM Sans',sans-serif;outline:none;transition:border-color .2s,box-shadow .2s}
+.prospect-request-form input::placeholder,.prospect-request-form textarea::placeholder{color:#707c73;opacity:1}
+.prospect-request-form input:focus,.prospect-request-form select:focus,.prospect-request-form textarea:focus{border-color:var(--p-accent);box-shadow:0 0 0 3px color-mix(in srgb,var(--p-accent) 20%,transparent)}
+.prospect-request-form textarea{resize:vertical;min-height:90px;line-height:1.6}
+.prospect-form-row{display:grid;grid-template-columns:1fr 1fr;gap:13px}
+.prospect-form-submit{min-height:56px;width:100%;border:0;border-radius:999px;background:var(--p-deep);color:#fff;display:flex;align-items:center;justify-content:center;gap:11px;font-size:13px;font-weight:800;cursor:pointer;transition:transform .2s,filter .2s}
+.prospect-form-submit:hover{transform:translateY(-2px);filter:brightness(1.12)}
+.prospect-form-note{margin:0;color:#47544b;font-size:10px;line-height:1.7}
+.prospect-form-status{margin:0;padding:12px 14px;border-radius:11px;background:#edf4eb;color:#21432b;font-size:11px;font-weight:700}
+.prospect-next-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:15px;width:min(1240px,calc(100% - 64px));margin:0 auto 95px}
+.prospect-next-steps>div{padding:23px;border:1px solid var(--p-line);border-radius:18px;background:#fff}
+.prospect-next-steps>div>span{font:800 11px Manrope;color:var(--p-accent);letter-spacing:.14em}
+.prospect-next-steps b{display:block;margin:12px 0 7px;font:800 16px Manrope;color:#17251d}
+.prospect-next-steps p{margin:0;font-size:12px;line-height:1.7;color:#47534b}
+.prospect-trust-photo-real{isolation:isolate;background:#263b32}
+.prospect-trust-photo-real>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;z-index:-2}
+.prospect-photo-shade{position:absolute;inset:0;background:linear-gradient(0deg,#0e211bd9 0%,#0e211b25 48%,#0e211b00 100%);z-index:-1}
+.prospect-trust-photo-real .prospect-photo-caption{left:26px;bottom:28px;color:#fff;font-size:11px;text-shadow:0 1px 4px #0008}
+.prospect-photo-tag{position:absolute;top:25px;left:25px;display:flex;align-items:center;gap:9px;padding:12px 15px;border-radius:99px;background:#ffffffed;color:#1b3026;font-size:9px;font-weight:800;letter-spacing:.06em;box-shadow:0 8px 22px #0002}
+.prospect-ps .prospect-request-form{box-shadow:0 24px 65px #183b5915}
+.prospect-ps .prospect-form-submit{background:#183b59}
+.prospect-mike .prospect-form-submit{background:#302c27}
+.prospect-ea .prospect-form-submit{background:#142c29;color:#fff}
+@media(max-width:900px){.prospect-request-section{gap:35px;grid-template-columns:.8fr 1.2fr;padding:75px 0}.prospect-request-form{padding:25px}}
+@media(max-width:650px){
+ .prospect-site .prospect-hero-copy>p{font-size:14px}
+ .prospect-site .prospect-proof-strip b{font-size:19px}
+ .prospect-site .prospect-service-card h3{font-size:20px}
+ .prospect-site .prospect-service-card p{font-size:13px}
+ .prospect-request-section{width:calc(100% - 34px);grid-template-columns:1fr;gap:30px;padding:75px 0}
+ .prospect-request-intro h2{font-size:49px}
+ .prospect-request-form{padding:22px 17px;border-radius:22px;gap:15px}
+ .prospect-form-row{grid-template-columns:1fr;gap:15px}
+ .prospect-form-top{align-items:flex-start;flex-direction:column}
+ .prospect-request-switch button{font-size:10px;gap:6px}
+ .prospect-next-steps{width:calc(100% - 34px);grid-template-columns:1fr;margin-bottom:65px}
+ .prospect-next-steps>div{padding:20px}
+ .prospect-photo-tag{top:15px;left:15px;font-size:8px;padding:10px 12px}
+ .prospect-trust-photo-real .prospect-photo-caption{left:17px;bottom:20px}
+}
+@media(prefers-reduced-motion:reduce){.prospect-request-form *,.prospect-form-submit{transition:none!important}}
