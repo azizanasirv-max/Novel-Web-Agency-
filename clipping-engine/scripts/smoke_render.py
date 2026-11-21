@@ -82,8 +82,13 @@ _, raw = request(BASE + "/v1/jobs", "POST",
                  {"campaign_id": campaign["campaign_id"], "source_url": SOURCE}, headers)
 job = json.loads(raw)["job_id"]
 print("Created job:", job, flush=True)
-_, raw = request(BASE + f"/v1/jobs/{job}/run", "POST", {}, headers, timeout=2400)
-run_response = json.loads(raw)
+try:
+    _, raw = request(BASE + f"/v1/jobs/{job}/run", "POST", {}, headers, timeout=2400)
+    run_response = json.loads(raw)
+except HTTPError as exc:
+    _, state_raw = request(BASE + f"/v1/jobs/{job}", headers=headers)
+    failed_state = json.loads(state_raw)
+    raise RuntimeError("render endpoint failed: " + str(failed_state.get("error") or exc.read().decode(errors="replace"))) from exc
 _, raw = request(BASE + f"/v1/jobs/{job}", headers=headers)
 job_state = json.loads(raw)
 result = job_state.get("result") or run_response.get("result")

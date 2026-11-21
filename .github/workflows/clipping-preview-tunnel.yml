@@ -89,7 +89,7 @@ jobs:
           echo "Tunnel active for up to 45 minutes. Stop the workflow when finished."
       - name: Verify public preview access and render Big Buck Bunny
         run: |
-          python scripts/smoke_render.py
+          python scripts/smoke_render.py || { echo "API log follows:"; tail -n 160 /tmp/clipper-api.log; exit 1; }
       - name: Upload rendered MP4 previews
         uses: actions/upload-artifact@v4
         with:
@@ -118,6 +118,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: clipping-preview-output
-          path: /tmp/novel-clipping-preview/
+          path: |
+            /tmp/novel-clipping-preview/
+            /tmp/clipper-api.log
+            /tmp/cloudflared.log
           if-no-files-found: ignore
           retention-days: 1
