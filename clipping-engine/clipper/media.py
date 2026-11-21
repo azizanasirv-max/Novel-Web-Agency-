@@ -9,6 +9,13 @@ def run(command: list[str], timeout=3600):
         raise MediaError(result.stderr[-3000:] or "media command failed")
     return result.stdout
 
+def run_bytes(command: list[str], timeout=3600) -> bytes:
+    result = subprocess.run(command, capture_output=True, timeout=timeout)
+    if result.returncode:
+        error=result.stderr.decode("utf-8", errors="replace")
+        raise MediaError(error[-3000:] or "media command failed")
+    return result.stdout
+
 def probe(path: Path) -> dict:
     raw = run(["ffprobe","-v","error","-show_format","-show_streams","-of","json",str(path)], timeout=120)
     data = json.loads(raw)

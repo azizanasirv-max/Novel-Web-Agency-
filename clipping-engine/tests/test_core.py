@@ -45,3 +45,9 @@ def test_layout_never_destructively_crops():
     assert result["crop_allowed"] is False
     assert result["mode"]=="fit_blurred_background"
     assert result["policy"]=="preserve_full_source"
+
+def test_energy_candidates_returns_valid_windows():
+    from clipper.highlights import energy_candidates
+    result=energy_candidates([(0,.1),(5,.8),(40,.6)],100,10,30)
+    assert result
+    assert all(item.end-item.start >= 10 for item in result)

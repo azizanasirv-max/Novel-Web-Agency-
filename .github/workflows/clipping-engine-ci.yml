@@ -1,0 +1,42 @@
+name: Clipping Engine CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [clipping]
+    paths: ['clipping-engine/**', '.github/workflows/clipping-engine-ci.yml']
+  pull_request:
+    branches: [clipping]
+    paths: ['clipping-engine/**', '.github/workflows/clipping-engine-ci.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/clipping' || github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: clipping-engine
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: clipping
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: clipping-engine/requirements*.txt
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+      - name: Unit tests
+        run: pytest -q
+      - name: Validate API imports
+        run: python -c "from clipper.api import app; print(app.title)"

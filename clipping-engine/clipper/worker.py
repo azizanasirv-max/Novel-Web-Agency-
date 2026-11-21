@@ -3,26 +3,46 @@ from pathlib import Path
 from . import db
 from .config import WORK_DIR
 from .storage import LocalObjectStore
-from .media import probe, run, MediaError
+from .media import probe, run, run_bytes, MediaError
 from .highlights import transcript_candidates, energy_candidates, Candidate
 from .layout import choose_layout
 
 def _download(url: str, target: Path):
     import httpx
-    with httpx.stream("GET",url,follow_redirects=True,timeout=60) as response:
-        response.raise_for_status()
+    from urllib.parse import urlparse, urljoin
+    import ipaddress, socket
+    current=url
+    for _ in range(6):
+        parsed=urlparse(current)
+        if parsed.scheme not in {"http","https"} or not parsed.hostname:
+            raise ValueError("source URL must use public HTTP(S)")
+        try:
+            addresses={item[4][0] for item in socket.getaddrinfo(parsed.hostname,None)}
+            if not addresses or any(not ipaddress.ip_address(addr).is_global for addr in addresses):
+                raise ValueError("source URL resolves to a non-public address")
+        except socket.gaierror as exc:
+            raise ValueError("source hostname could not be resolved") from exc
+        with httpx.stream("GET",current,follow_redirects=False,timeout=60) as response:
+            if response.is_redirect:
+                location=response.headers.get("location")
+                if not location: raise ValueError("redirect has no location")
+                current=urljoin(current,location)
+                continue
+            response.raise_for_status()
         ctype=response.headers.get("content-type","")
-        if "video" not in ctype and "octet-stream" not in ctype:
+        if "video" not in ctype and "octet-stream" not in ctype and "application/mp4" not in ctype:
             raise ValueError(f"source URL did not return video/octet-stream content ({ctype})")
         with target.open("wb") as out:
             for chunk in response.iter_bytes():
                 out.write(chunk)
+            return
+    raise ValueError("too many redirects while fetching source video")
 
 def _energy(path: Path, duration: float, minimum: float, maximum: float):
     # FFmpeg extracts a low-rate mono PCM signal; RMS is calculated in fixed 1s bins.
-    raw=run(["ffmpeg","-v","error","-i",str(path),"-vn","-ac","1","-ar","8000","-f","s16le","-"],timeout=600)
+    raw=run_bytes(["ffmpeg","-v","error","-i",str(path),"-vn","-ac","1","-ar","8000","-f","s16le","-"],timeout=600)
     import array
-    pcm=array.array("h"); pcm.frombytes(raw.encode("latin1") if isinstance(raw,str) else raw)
+    pcm=array.array("h"); pcm.frombytes(raw)
     step=8000
     values=[]
     for offset in range(0,len(pcm),step):

@@ -1,0 +1,21 @@
+{
+  "schema_version": "1.0",
+  "campaign_id": "sample-campaign",
+  "name": "Sample campaign",
+  "niche": "general",
+  "source_rights_confirmed": true,
+  "platforms": [
+    "youtube_shorts",
+    "tiktok",
+    "instagram_reels"
+  ],
+  "aspect_ratio": "9:16",
+  "width": 1080,
+  "height": 1920,
+  "min_clip_seconds": 15,
+  "max_clip_seconds": 45,
+  "output_count": 5,
+  "caption_style": "basic",
+  "required_hashtags": [],
+  "forbidden_terms": []
+}
