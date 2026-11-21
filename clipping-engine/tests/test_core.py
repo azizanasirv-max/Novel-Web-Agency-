@@ -51,3 +51,24 @@ def test_energy_candidates_returns_valid_windows():
     result=energy_candidates([(0,.1),(5,.8),(40,.6)],100,10,30)
     assert result
     assert all(item.end-item.start >= 10 for item in result)
+
+def test_ffmpeg_render_preserves_full_frame_in_vertical_output(tmp_path):
+    import subprocess
+    from clipper.media import probe
+    from clipper.worker import render_clip
+    source=tmp_path/"source.mp4"
+    target=tmp_path/"vertical.mp4"
+    subprocess.run([
+        "ffmpeg","-y","-v","error",
+        "-f","lavfi","-i","testsrc2=size=640x360:rate=24:duration=16",
+        "-f","lavfi","-i","sine=frequency=440:duration=16",
+        "-shortest","-c:v","libx264","-pix_fmt","yuv420p","-c:a","aac",str(source)
+    ],check=True)
+    metadata=probe(source)
+    campaign={"width":360,"height":640}
+    render_clip(source,target,1,13,campaign,metadata)
+    result=probe(target)
+    assert result["width"]==360
+    assert result["height"]==640
+    assert result["has_audio"] is True
+    assert 11.5 <= result["duration"] <= 12.5
