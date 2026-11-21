@@ -3,7 +3,7 @@ import json
 import os
 import time
 from pathlib import Path
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit, parse_qs
 from urllib.request import Request, urlopen
 
@@ -23,25 +23,36 @@ def request(url, method="GET", payload=None, headers=None, timeout=120):
         raw = response.read()
         return response.status, raw
 
-# Prove the public tunnel is reachable and the access key resolves the 401 gate.
+# Wait for the trycloudflare hostname to propagate through public DNS.
 public_url = Path("/tmp/novel-clipping-preview-url.txt").read_text().strip()
 parts = urlsplit(public_url)
 public_base = f"{parts.scheme}://{parts.netloc}"
 query_token = parse_qs(parts.query).get("access", [""])[0]
 if query_token != TOKEN:
     raise RuntimeError("Preview URL access key does not match the API process")
+
+last_error = None
+for attempt in range(24):
+    try:
+        status, health = request(public_base + "/health", timeout=15)
+        if status == 200:
+            break
+        last_error = RuntimeError(f"public health returned HTTP {status}")
+    except (URLError, TimeoutError, OSError) as exc:
+        last_error = exc
+    time.sleep(5)
+else:
+    raise RuntimeError(f"public tunnel did not become reachable after 120 seconds: {last_error}")
+
 try:
-    request(public_base + "/", timeout=30)
+    request(public_base + "/", timeout=20)
     raise RuntimeError("Private preview unexpectedly allowed unauthenticated access")
 except HTTPError as exc:
     if exc.code != 401:
         raise
-status, page = request(public_url, timeout=60)
+status, page = request(public_url, timeout=45)
 if status != 200 or b"Unified Clipping Engine" not in page or b"Render test clips" not in page:
     raise RuntimeError("Public preview returned an unexpected page or permission response")
-status, health = request(public_base + "/health", timeout=30)
-if status != 200:
-    raise RuntimeError("Public health check failed")
 
 headers = {"Authorization": "Bearer " + TOKEN}
 campaign = {
