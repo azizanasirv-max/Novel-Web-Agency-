@@ -9,7 +9,7 @@ def select_composition(metadata,vision,requested="auto"):
         if not aa or not bb: return False
         return max(min(x["time"] for x in aa),min(x["time"] for x in bb)) <= min(max(x["time"] for x in aa),max(x["time"] for x in bb))
     paired=any(overlaps(tracks[i],tracks[j]) for i in range(len(tracks)) for j in range(i+1,len(tracks)))
-    if not paired: tracks=tracks[:1]
+    if not paired and len(tracks)>1: tracks=[]
     if requested=="auto":
         if len(tracks)>=2 and paired and not protected: mode="split_vertical"
         elif len(tracks)==1 and tracks[0]["confidence"]>=.78 and not protected: mode="active_speaker"
