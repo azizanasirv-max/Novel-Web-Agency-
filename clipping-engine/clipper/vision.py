@@ -38,9 +38,10 @@ def analyze_video(path, sample_interval=1.5, max_samples=180):
                     word=word.strip()
                     if word and int(data["conf"][i])>=45:
                         x,y,w,h=[int(data[k][i]) for k in ("left","top","width","height")]
-                        # Text near borders is likely scoreboard, HUD, subtitles or UI content.
                         if y<height*.18 or y>height*.78 or x<width*.08 or x>width*.82:
                             protected.append({"time":round(t,3),"x":x,"y":y,"width":w,"height":h,"text":word,"kind":"edge_text"})
+            except Exception:
+                pass
         samples.append(t); t+=interval
     cap.release()
     # Greedy temporal grouping produces stable track IDs; this is tracking, not biometric identity.
