@@ -113,7 +113,7 @@ footer{margin-top:26px;font-size:12px;color:#7f90aa}
 <div class="panel">
 <div class="eyebrow">01 / Source video</div>
 <label for="source">Direct public video URL</label>
-<input id="source" type="url" value="https://upload.wikimedia.org/wikipedia/commons/4/41/Big_Buck_Bunny_medium.ogv" placeholder="https://.../video.mp4">
+<input id="source" type="url" value="https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4" placeholder="https://.../video.mp4">
 <div class="actions"><button class="secondary" id="sample">Use 9:56 test film</button></div>
 <p class="note">Test source: Big Buck Bunny (Blender Foundation), 9 min 56 sec, CC BY 3.0. Credit: © copyright 2008, Blender Foundation / www.bigbuckbunny.org. <a href="https://peach.blender.org/about/" target="_blank" rel="noreferrer">License details</a>.</p>
 <label for="count">Number of clips</label><select id="count"><option value="2">2 clips</option><option value="3" selected>3 clips</option><option value="5">5 clips</option></select>
@@ -128,7 +128,7 @@ footer{margin-top:26px;font-size:12px;color:#7f90aa}
 <script>
 const key="__ACCESS_KEY__",headers={"Content-Type":"application/json","Authorization":"Bearer "+key};
 const $=id=>document.getElementById(id),status=(s,p)=>{$("status").textContent=s;if(p!==undefined)$("bar").style.width=p+"%"};
-$("sample").onclick=()=>{$("source").value="https://upload.wikimedia.org/wikipedia/commons/4/41/Big_Buck_Bunny_medium.ogv";status("Test video selected: Big Buck Bunny · 9:56 · CC BY 3.0",0)};
+$("sample").onclick=()=>{$("source").value="https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4";status("Test video selected: Big Buck Bunny · 9:56 · CC BY 3.0",0)};
 $("render").onclick=async()=>{
  if(!$("rights").checked){status("Please confirm source permission before rendering.");return}
  const url=$("source").value.trim();if(!url){status("Enter a public video URL.");return}

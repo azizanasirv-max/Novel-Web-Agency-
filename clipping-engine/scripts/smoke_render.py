@@ -9,7 +9,7 @@ from urllib.request import Request, urlopen
 
 TOKEN = os.environ["CLIPPER_API_TOKEN"]
 BASE = "http://127.0.0.1:8787"
-SOURCE = "https://upload.wikimedia.org/wikipedia/commons/4/41/Big_Buck_Bunny_medium.ogv"
+SOURCE = "https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4"
 OUT = Path("/tmp/novel-clipping-preview")
 OUT.mkdir(parents=True, exist_ok=True)
 
