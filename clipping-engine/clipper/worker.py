@@ -91,7 +91,7 @@ def process_job(job_id: str,db_path=None,store=None):
         if transcript and diarization.get("available"): transcript=attach_speakers(transcript,diarization)
         vision=analyze_video(source,sample_interval=manifest.get("vision_sample_interval",1.5),max_samples=manifest.get("vision_max_samples",180)) if manifest.get("visual_analysis",True) else {"available":False,"reason":"disabled","scene_cuts":[],"faces":[],"protected_regions":[]}
         if transcript:
-            candidates=semantic_candidates(transcript,metadata["duration"],manifest["min_clip_seconds"],manifest["max_clip_seconds"]); method="semantic_transcript"
+            candidates=semantic_candidates(transcript,metadata["duration"],manifest["min_clip_seconds"],manifest["max_clip_seconds"],scene_cuts=vision.get("scene_cuts",[])); method="semantic_transcript"
         else:
             candidates=_energy(source,metadata["duration"],manifest["min_clip_seconds"],manifest["max_clip_seconds"]); method="audio_energy_fallback"
         if not candidates: raise ValueError("no candidate segments found; source may be shorter than campaign minimum")

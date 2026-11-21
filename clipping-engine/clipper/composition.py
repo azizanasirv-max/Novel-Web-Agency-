@@ -4,8 +4,14 @@ def select_composition(metadata,vision,requested="auto"):
     faces=vision.get("faces",[]) if vision.get("available") else []
     tracks=[f for f in faces if len(f.get("observations",[]))>=2]
     protected=vision.get("protected_regions",[])
+    def overlaps(a,b):
+        aa=a.get("observations",[]); bb=b.get("observations",[])
+        if not aa or not bb: return False
+        return max(min(x["time"] for x in aa),min(x["time"] for x in bb)) <= min(max(x["time"] for x in aa),max(x["time"] for x in bb))
+    paired=any(overlaps(tracks[i],tracks[j]) for i in range(len(tracks)) for j in range(i+1,len(tracks)))
+    if not paired: tracks=tracks[:1]
     if requested=="auto":
-        if len(tracks)>=2 and not protected: mode="split_vertical"
+        if len(tracks)>=2 and paired and not protected: mode="split_vertical"
         elif len(tracks)==1 and tracks[0]["confidence"]>=.78 and not protected: mode="active_speaker"
         else: mode="fit"
     else: mode=requested

@@ -23,7 +23,7 @@ def _signal(text):
     return min(1.0,0.22*min(1,len(words)/18)+0.18*unique+0.17*hook+0.18*payoff+
                0.08*min(1,emotion/2)+0.05*question+0.04*exclaim+0.08*numeric-
                0.07*min(1,filler/3))
-def semantic_candidates(segments, duration, minimum, maximum, limit=100):
+def semantic_candidates(segments, duration, minimum, maximum, limit=100, scene_cuts=None):
     """Rank complete transcript windows using hook/context/payoff, pace, novelty and speaker turns."""
     clean=[]
     for s in segments:
@@ -53,8 +53,11 @@ def semantic_candidates(segments, duration, minimum, maximum, limit=100):
             completeness=0.15 if re.search(r"[.!?][\"')\]]?$",selected[-1]["text"]) else 0
             # A coherent opening plus a later payoff is stronger than a dense arbitrary window.
             payoff=0.2 if any(t in text.lower() for t in PAYOFF_TERMS) else 0
-            score=min(1.0,0.42*whole+0.18*first+0.12*last+0.10*pace+payoff+completeness+min(.08,turns*.04))
-            candidates.append(Candidate(max(0,start-0.6),min(duration,end+0.45),score,
-                "semantic_hook_payoff" + (f";speakers={len(speakers)}" if speakers else "")))
+            cuts=scene_cuts or []
+            boundary=min([abs(c-start) for c in cuts]+[abs(c-end) for c in cuts]+[99])
+            scene_bonus=.05 if boundary<1.25 else 0
+            score=min(1.0,0.40*whole+0.18*first+0.12*last+0.10*pace+payoff+completeness+min(.08,turns*.04)+scene_bonus)
+            reason="semantic_hook_payoff" + (";scene_boundary" if scene_bonus else "") + (f";speakers={len(speakers)}" if speakers else "")
+            candidates.append(Candidate(max(0,start-0.6),min(duration,end+0.45),score,reason))
             break
     return rank_candidates(candidates,limit=limit)

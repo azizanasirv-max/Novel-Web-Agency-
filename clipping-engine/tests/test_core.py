@@ -111,3 +111,24 @@ def test_campaign_exposes_composition_and_caption_presets():
     data=manifest(composition="split_vertical",caption_theme="gaming",caption_position="top")
     assert data.composition=="split_vertical"
     assert data.caption_theme=="gaming"
+
+def test_scene_boundary_is_used_as_a_semantic_signal():
+    from clipper.semantic import semantic_candidates
+    rows=[
+      {"start":1,"end":4,"text":"This is a surprising thing you need to know."},
+      {"start":4,"end":9,"text":"The reason is that the system works differently."},
+      {"start":9,"end":15,"text":"And this is the result that matters most."},
+      {"start":15,"end":20,"text":"That is the final takeaway."}
+    ]
+    result=semantic_candidates(rows,30,12,25,scene_cuts=[1.0,15.0])
+    assert result
+    assert any("scene_boundary" in c.reason for c in result)
+
+def test_split_screen_requires_simultaneous_face_tracks():
+    from clipper.composition import select_composition
+    vision={"available":True,"protected_regions":[],"faces":[
+      {"confidence":.9,"center":{"x":300,"y":400},"observations":[{"time":0},{"time":1},{"time":2}]},
+      {"confidence":.9,"center":{"x":1300,"y":400},"observations":[{"time":5},{"time":6},{"time":7}]}
+    ]}
+    result=select_composition({"width":1920,"height":1080},vision)
+    assert result["mode"]=="fit"
