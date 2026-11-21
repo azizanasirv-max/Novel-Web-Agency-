@@ -97,10 +97,20 @@ jobs:
         working-directory: openshorts
         run: docker compose build backend
 
+      - name: Configure Docker-to-host Ollama access
+        working-directory: openshorts
+        run: |
+          cat > docker-compose.ollama.yml <<'EOF'
+          services:
+            backend:
+              extra_hosts:
+                - "host.docker.internal:host-gateway"
+          EOF
+
       - name: Start OpenShorts backend
         working-directory: openshorts
         run: |
-          docker compose up -d backend
+          docker compose -f docker-compose.yml -f docker-compose.ollama.yml up -d backend
           for i in $(seq 1 90); do
             if curl -fsS http://127.0.0.1:8000/health/ready >/dev/null; then
               echo "OpenShorts backend is ready"
@@ -257,8 +267,8 @@ jobs:
           cp ollama.log test-results/diagnostics/ 2>/dev/null || true
           cp openshorts-version.txt openshorts-license.txt test-results/diagnostics/ 2>/dev/null || true
           docker logs openshorts-backend > test-results/diagnostics/openshorts-backend.log 2>&1 || true
-          docker compose -f openshorts/docker-compose.yml logs backend > test-results/diagnostics/docker-compose.log 2>&1 || true
-          docker compose -f openshorts/docker-compose.yml down --remove-orphans || true
+          docker compose -f openshorts/docker-compose.yml -f openshorts/docker-compose.ollama.yml logs backend > test-results/diagnostics/docker-compose.log 2>&1 || true
+          docker compose -f openshorts/docker-compose.yml -f openshorts/docker-compose.ollama.yml down --remove-orphans || true
 
       - name: Upload test outputs and logs
         if: always()
