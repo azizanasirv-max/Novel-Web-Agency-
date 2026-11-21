@@ -16,17 +16,17 @@ on:
         description: "Podcast test video URL"
         required: true
         type: string
-        default: "https://www.youtube.com/watch?v=tuACnZ83YKk"
+        default: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Burnie_Burns_interview_with_TSTV.webm"
       gaming_url:
         description: "Gaming test video URL"
         required: true
         type: string
-        default: "https://www.youtube.com/watch?v=d_aqGjt1Hwg"
+        default: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Oroboro%E2%80%99s_Dark_Souls_II_Parry_Tips.webm"
       tutorial_url:
         description: "Educational screen-tutorial test video URL"
         required: true
         type: string
-        default: "https://www.youtube.com/watch?v=UYYrZnRHVHI"
+        default: "https://commons.wikimedia.org/wiki/Special:Redirect/file/Wikimedia_Commons_media_upload_guide_%28screen_recording%29.webm"
 
 permissions:
   contents: read
@@ -144,90 +144,117 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8000/health/ready
 
-      - name: Install yt-dlp on the runner for source preflight
-        run: |
-          sudo curl -fsSL --retry 3 --retry-delay 2 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
-          sudo chmod 0755 /usr/local/bin/yt-dlp
-          yt-dlp --version
-
-      - name: Verify source URLs and capture metadata
+      - name: Download source files and verify media
+        working-directory: openshorts
         env:
-          PODCAST_URL: ${{ inputs.podcast_url || 'https://www.youtube.com/watch?v=tuACnZ83YKk' }}
-          GAMING_URL: ${{ inputs.gaming_url || 'https://www.youtube.com/watch?v=d_aqGjt1Hwg' }}
-          TUTORIAL_URL: ${{ inputs.tutorial_url || 'https://www.youtube.com/watch?v=UYYrZnRHVHI' }}
+          PODCAST_URL: ${{ inputs.podcast_url || 'https://commons.wikimedia.org/wiki/Special:Redirect/file/Burnie_Burns_interview_with_TSTV.webm' }}
+          GAMING_URL: ${{ inputs.gaming_url || 'https://commons.wikimedia.org/wiki/Special:Redirect/file/Oroboro%E2%80%99s_Dark_Souls_II_Parry_Tips.webm' }}
+          TUTORIAL_URL: ${{ inputs.tutorial_url || 'https://commons.wikimedia.org/wiki/Special:Redirect/file/Wikimedia_Commons_media_upload_guide_%28screen_recording%29.webm' }}
         run: |
+          mkdir -p test-inputs ../test-results
+          chmod -R a+rwX test-inputs
           python - <<'PY'
-          import json, os, subprocess
+          import json, os, pathlib, subprocess
+          cases = [
+              ("podcast", os.environ["PODCAST_URL"], "Burnie Burns interview with TSTV",
+               "Texas Student Television", "CC BY 3.0",
+               "https://creativecommons.org/licenses/by/3.0/"),
+              ("gaming", os.environ["GAMING_URL"], "Oroboro's Dark Souls II Parry Tips",
+               "Bandai Namco Entertainment America", "CC BY 3.0",
+               "https://creativecommons.org/licenses/by/3.0/"),
+              ("tutorial", os.environ["TUTORIAL_URL"], "Wikimedia Commons media upload guide",
+               "Status 401", "CC BY 4.0",
+               "https://creativecommons.org/licenses/by/4.0/"),
+          ]
           rows = []
-          for label, url in [
-              ("podcast", os.environ["PODCAST_URL"]),
-              ("gaming", os.environ["GAMING_URL"]),
-              ("tutorial", os.environ["TUTORIAL_URL"]),
-          ]:
-              p = subprocess.run(
-                  ["yt-dlp", "--dump-single-json", "--no-download", url],
-                  text=True, capture_output=True, timeout=120
-              )
+          for label, url, title, author, license_name, license_url in cases:
+              target = pathlib.Path("test-inputs") / f"{label}.webm"
+              print(f"Downloading {label}: {title}", flush=True)
+              p = subprocess.run([
+                  "curl", "--fail", "--location", "--retry", "3", "--retry-delay", "3",
+                  "--connect-timeout", "30", "--max-time", "1200",
+                  "--user-agent", "Mozilla/5.0 (compatible; OpenShortsTest/1.0)",
+                  "--referer", "https://commons.wikimedia.org/",
+                  url, "--output", str(target)
+              ], text=True, capture_output=True, timeout=1250)
               if p.returncode:
-                  rows.append({"type": label, "url": url, "preflight": "failed",
-                               "error": (p.stderr or p.stdout)[-1500:]})
-              else:
-                  d = json.loads(p.stdout)
-                  rows.append({"type": label, "url": url, "preflight": "ok",
-                               "title": d.get("title"), "duration_seconds": d.get("duration"),
-                               "uploader": d.get("uploader")})
-          os.makedirs("test-results", exist_ok=True)
-          with open("test-results/source-metadata.json", "w") as f:
-              json.dump(rows, f, indent=2)
-          for row in rows:
-              print(json.dumps(row))
-          if any(r["preflight"] != "ok" for r in rows):
-              raise SystemExit("One or more source URLs failed yt-dlp preflight.")
+                  raise RuntimeError(f"{label} download failed: {(p.stderr or p.stdout)[-2000:]}")
+              if not target.exists() or target.stat().st_size < 1_000_000:
+                  raise RuntimeError(f"{label} download is missing or unexpectedly small")
+              probe = subprocess.run([
+                  "docker", "compose", "exec", "-T", "backend", "ffprobe",
+                  "-v", "error", "-show_entries", "format=duration,size",
+                  "-of", "json", f"/app/test-inputs/{target.name}"
+              ], text=True, capture_output=True, timeout=90)
+              if probe.returncode:
+                  raise RuntimeError(f"{label} ffprobe failed: {(probe.stderr or probe.stdout)[-2000:]}")
+              media = json.loads(probe.stdout)
+              duration = float(media["format"]["duration"])
+              if duration < 90:
+                  raise RuntimeError(f"{label} source is too short: {duration:.1f}s")
+              row = {"type": label, "url": url, "title": title, "author": author,
+                     "license": license_name, "license_url": license_url,
+                     "file": target.name, "size_bytes": target.stat().st_size,
+                     "duration_seconds": duration, "preflight": "ok"}
+              rows.append(row)
+              print(json.dumps(row), flush=True)
+          pathlib.Path("../test-results/source-metadata.json").write_text(json.dumps(rows, indent=2))
           PY
 
       - name: Process three videos sequentially
         working-directory: openshorts
-        env:
-          PODCAST_URL: ${{ inputs.podcast_url || 'https://www.youtube.com/watch?v=tuACnZ83YKk' }}
-          GAMING_URL: ${{ inputs.gaming_url || 'https://www.youtube.com/watch?v=d_aqGjt1Hwg' }}
-          TUTORIAL_URL: ${{ inputs.tutorial_url || 'https://www.youtube.com/watch?v=UYYrZnRHVHI' }}
         run: |
           mkdir -p ../test-results
           python - <<'PY'
-          import json, os, pathlib, shutil, time, urllib.request, urllib.error
+          import json, pathlib, shutil, time, urllib.request
 
           base = "http://127.0.0.1:8000"
-          cases = [
-              ("podcast", os.environ["PODCAST_URL"]),
-              ("gaming", os.environ["GAMING_URL"]),
-              ("tutorial", os.environ["TUTORIAL_URL"]),
-          ]
+          cases = [("podcast", "test-inputs/podcast.webm"),
+                   ("gaming", "test-inputs/gaming.webm"),
+                   ("tutorial", "test-inputs/tutorial.webm")]
           report = []
-          def request(path, payload=None):
+
+          def json_request(path, payload=None):
               data = None if payload is None else json.dumps(payload).encode()
-              req = urllib.request.Request(
-                  base + path, data=data,
-                  headers={"Content-Type": "application/json"} if data else {},
-                  method="POST" if data else "GET")
-              with urllib.request.urlopen(req, timeout=120) as res:
+              headers = {"Content-Type": "application/json"} if data is not None else {}
+              req = urllib.request.Request(base + path, data=data, headers=headers,
+                                           method="POST" if data is not None else "GET")
+              with urllib.request.urlopen(req, timeout=180) as res:
                   return json.loads(res.read())
 
-          for label, url in cases:
-              print(f"\n=== {label}: submitting ===", flush=True)
+          def upload_video(path):
+              created = json_request("/api/uploads", {"filename": path.name})
+              upload_id = created.get("upload_id")
+              if not upload_id:
+                  raise RuntimeError(f"Upload initialization returned no upload_id: {created}")
+              data = path.read_bytes()
+              req = urllib.request.Request(
+                  f"{base}/api/uploads/{upload_id}", data=data,
+                  headers={"Content-Type": "application/octet-stream"}, method="PUT")
+              with urllib.request.urlopen(req, timeout=900) as res:
+                  uploaded = json.loads(res.read())
+              if not uploaded.get("success", True):
+                  raise RuntimeError(f"Upload failed: {uploaded}")
+              return upload_id
+
+          for label, filename in cases:
+              print(f"\n=== {label}: uploading ===", flush=True)
               try:
-                  submitted = request("/api/process", {
-                      "url": url, "acknowledged": True,
-                      "output_format": "vertical", "target_clips": "3",
-                      "clip_min_seconds": "20", "clip_max_seconds": "45",
-                      "captions": True, "auto_hook": False,
-                      "force_low_quality": True
+                  source = pathlib.Path(filename)
+                  upload_id = upload_video(source)
+                  print(f"{label} upload_id={upload_id}", flush=True)
+                  submitted = json_request("/api/process", {
+                      "upload_id": upload_id, "acknowledged": True,
+                      "output_format": "vertical", "target_clips": 3,
+                      "clip_min_seconds": 20, "clip_max_seconds": 45,
+                      "captions": True, "auto_hook": False
                   })
                   job_id = submitted["job_id"]
                   print(f"{label} job_id={job_id}", flush=True)
                   deadline = time.time() + 10000
                   last_status = None
                   while time.time() < deadline:
-                      status = request(f"/api/status/{job_id}")
+                      status = json_request(f"/api/status/{job_id}")
                       state = status.get("status")
                       if state != last_status:
                           print(f"{label}: {state}", flush=True)
@@ -244,10 +271,9 @@ jobs:
                   dest.mkdir(parents=True, exist_ok=True)
                   for clip in clips:
                       shutil.copy2(clip, dest / clip.name)
-                  meta = list(job_dir.glob("*_metadata.json"))
-                  for item in meta:
+                  for item in job_dir.glob("*_metadata.json"):
                       shutil.copy2(item, dest / item.name)
-                  entry = {"type": label, "url": url, "job_id": job_id,
+                  entry = {"type": label, "upload_id": upload_id, "job_id": job_id,
                            "status": state, "clip_files": [p.name for p in clips],
                            "logs": status.get("logs", [])[-100:]}
                   if state == "completed" and not clips:
@@ -256,8 +282,7 @@ jobs:
                   (dest / "job-status.json").write_text(json.dumps(entry, indent=2))
                   print(json.dumps({k:v for k,v in entry.items() if k != "logs"}), flush=True)
               except Exception as e:
-                  entry = {"type": label, "url": url, "status": "submission_or_poll_error",
-                           "error": repr(e)}
+                  entry = {"type": label, "status": "submission_or_poll_error", "error": repr(e)}
                   report.append(entry)
                   print(json.dumps(entry), flush=True)
 
