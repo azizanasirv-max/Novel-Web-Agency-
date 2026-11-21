@@ -38,10 +38,14 @@ jobs:
           python-version: '3.11'
           cache: pip
           cache-dependency-path: clipping-engine/requirements*.txt
-      - name: Install FFmpeg and OCR
+      - name: Verify FFmpeg
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg tesseract-ocr
+          if command -v ffmpeg >/dev/null 2>&1; then
+            ffmpeg -version | head -1
+          else
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
       - name: Install clipping engine
         run: |
           python -m pip install --upgrade pip
