@@ -97,9 +97,25 @@ jobs:
           EOF
           mkdir -p output uploads .cache/huggingface
 
+      - name: Reclaim runner disk space for the CPU image
+        run: |
+          echo "Disk before cleanup:"
+          df -h /
+          # GitHub's hosted Ubuntu image includes large SDKs that this isolated
+          # Docker build does not use. Keep Ollama and the checked-out sources.
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc \
+            /usr/local/share/boost /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          docker builder prune -af || true
+          docker image prune -af || true
+          echo "Disk after cleanup:"
+          df -h /
+
       - name: Build OpenShorts backend
         working-directory: openshorts
-        run: docker compose build backend
+        shell: bash
+        run: |
+          set -o pipefail
+          docker compose build --progress=plain backend 2>&1 | tee ../test-results-build.log
 
       - name: Configure Docker-to-host Ollama access
         working-directory: openshorts
