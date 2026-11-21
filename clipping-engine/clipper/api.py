@@ -150,8 +150,7 @@ $("render").onclick=async()=>{
    if(data.status==="completed"){
     done=true;const result=data.result;status("Completed · "+result.clips.length+" clips rendered · "+result.selection_method,100);
     $("clips").innerHTML=result.clips.map((clip,i)=>{const src="/v1/clips/"+encodeURIComponent(clip.object_key)+"?access="+encodeURIComponent(key);return '<div class="clip"><video controls playsinline preload="metadata" src="'+src+'"></video><h3>Clip '+(i+1)+' · '+Math.round(clip.end-clip.start)+' sec</h3><p class="note">Score '+clip.score.toFixed(2)+' · '+(clip.composition.mode||clip.composition)+'</p><a href="'+src+'" download="novel-clip-'+(i+1)+'.mp4">Download MP4</a></div>'}).join("");
-    if(result.warning)status($("status").textContent+"
-"+result.warning,100);
+    if(result.warning)status($("status").textContent+"\\n"+result.warning,100);
    }else if(data.status==="failed"){done=true;throw Error(data.error||"Rendering failed")}
   }
   const runResponse=await runPromise;if(!runResponse.ok)throw Error(await runResponse.text());

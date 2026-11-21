@@ -87,6 +87,16 @@ jobs:
           echo "$PREVIEW_URL" > /tmp/novel-clipping-preview-url.txt
           echo "Preview URL: $PREVIEW_URL"
           echo "Tunnel active for up to 45 minutes. Stop the workflow when finished."
+      - name: Verify public preview access and render Big Buck Bunny
+        run: |
+          python scripts/smoke_render.py
+      - name: Upload rendered MP4 previews
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipping-rendered-mp4
+          path: /tmp/novel-clipping-preview/
+          if-no-files-found: error
+          retention-days: 1
       - name: Publish preview URL artifact
         uses: actions/upload-artifact@v4
         with:
