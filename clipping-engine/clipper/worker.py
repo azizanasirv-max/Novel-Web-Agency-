@@ -22,7 +22,7 @@ def _download(url: str, target: Path):
             addresses={item[4][0] for item in socket.getaddrinfo(parsed.hostname,None)}
             if not addresses or any(not ipaddress.ip_address(addr).is_global for addr in addresses): raise ValueError("source URL resolves to a non-public address")
         except socket.gaierror as exc: raise ValueError("source hostname could not be resolved") from exc
-        with httpx.stream("GET",current,follow_redirects=False,timeout=60) as response:
+        with httpx.stream("GET",current,follow_redirects=False,timeout=60,headers={"User-Agent":"Mozilla/5.0 (compatible; NovelClipper/1.0; +https://github.com/azizanasirv-max/Novel-Web-Agency-)","Accept":"*/*"}) as response:
             if response.is_redirect:
                 location=response.headers.get("location")
                 if not location: raise ValueError("redirect has no location")
