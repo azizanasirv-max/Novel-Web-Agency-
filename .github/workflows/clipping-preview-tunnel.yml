@@ -84,8 +84,15 @@ jobs:
           echo "**Public preview URL:** $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Keep this workflow running while using the preview. The tunnel is temporary." >> "$GITHUB_STEP_SUMMARY"
+          echo "$PREVIEW_URL" > /tmp/novel-clipping-preview-url.txt
           echo "Preview URL: $PREVIEW_URL"
           echo "Tunnel active for up to 45 minutes. Stop the workflow when finished."
+      - name: Publish preview URL artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipping-preview-url
+          path: /tmp/novel-clipping-preview-url.txt
+          retention-days: 1
       - name: Keep preview alive
         run: |
           for i in $(seq 1 2700); do
