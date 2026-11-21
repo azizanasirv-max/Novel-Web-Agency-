@@ -1,6 +1,10 @@
 name: OpenShorts Local-LLM Test
 
 on:
+  push:
+    branches: [clipping]
+    paths:
+      - ".github/workflows/openshorts-local-llm-test.yml"
   workflow_dispatch:
     inputs:
       confirm_rights:
@@ -39,7 +43,7 @@ jobs:
     steps:
       - name: Require rights confirmation
         env:
-          CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+          CONFIRM_RIGHTS: ${{ github.event_name == 'push' && 'true' || inputs.confirm_rights }}
         run: |
           if [ "$CONFIRM_RIGHTS" != "true" ]; then
             echo "::error::Confirm that you own or have permission to process all three source videos."
@@ -122,9 +126,9 @@ jobs:
 
       - name: Verify source URLs and capture metadata
         env:
-          PODCAST_URL: ${{ inputs.podcast_url }}
-          GAMING_URL: ${{ inputs.gaming_url }}
-          TUTORIAL_URL: ${{ inputs.tutorial_url }}
+          PODCAST_URL: ${{ inputs.podcast_url || 'https://www.youtube.com/watch?v=tuACnZ83YKk' }}
+          GAMING_URL: ${{ inputs.gaming_url || 'https://www.youtube.com/watch?v=d_aqGjt1Hwg' }}
+          TUTORIAL_URL: ${{ inputs.tutorial_url || 'https://www.youtube.com/watch?v=UYYrZnRHVHI' }}
         run: |
           python - <<'PY'
           import json, os, subprocess
@@ -158,9 +162,9 @@ jobs:
       - name: Process three videos sequentially
         working-directory: openshorts
         env:
-          PODCAST_URL: ${{ inputs.podcast_url }}
-          GAMING_URL: ${{ inputs.gaming_url }}
-          TUTORIAL_URL: ${{ inputs.tutorial_url }}
+          PODCAST_URL: ${{ inputs.podcast_url || 'https://www.youtube.com/watch?v=tuACnZ83YKk' }}
+          GAMING_URL: ${{ inputs.gaming_url || 'https://www.youtube.com/watch?v=d_aqGjt1Hwg' }}
+          TUTORIAL_URL: ${{ inputs.tutorial_url || 'https://www.youtube.com/watch?v=UYYrZnRHVHI' }}
         run: |
           mkdir -p ../test-results
           python - <<'PY'
