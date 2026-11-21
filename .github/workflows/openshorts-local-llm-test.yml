@@ -144,6 +144,12 @@ jobs:
           done
           curl -fsS http://127.0.0.1:8000/health/ready
 
+      - name: Install yt-dlp on the runner for source preflight
+        run: |
+          sudo curl -fsSL --retry 3 --retry-delay 2 https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp -o /usr/local/bin/yt-dlp
+          sudo chmod 0755 /usr/local/bin/yt-dlp
+          yt-dlp --version
+
       - name: Verify source URLs and capture metadata
         env:
           PODCAST_URL: ${{ inputs.podcast_url || 'https://www.youtube.com/watch?v=tuACnZ83YKk' }}
