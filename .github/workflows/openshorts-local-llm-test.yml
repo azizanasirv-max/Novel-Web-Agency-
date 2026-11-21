@@ -96,6 +96,10 @@ jobs:
           AUTO_LAYOUT=0
           EOF
           mkdir -p output uploads .cache/huggingface
+          # The Dockerfile runs as appuser, while this bind mount exposes the
+          # runner-owned checkout. Make only the mounted runtime data dirs
+          # writable so FastAPI can create output/thumbnails and job files.
+          chmod -R a+rwX output uploads .cache/huggingface
 
       - name: Reclaim runner disk space for the CPU image
         run: |
