@@ -1,0 +1,272 @@
+name: OpenShorts Local-LLM Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      confirm_rights:
+        description: "I own these videos or have permission to process them"
+        required: true
+        type: boolean
+        default: false
+      podcast_url:
+        description: "Podcast test video URL"
+        required: true
+        type: string
+        default: "https://www.youtube.com/watch?v=tuACnZ83YKk"
+      gaming_url:
+        description: "Gaming test video URL"
+        required: true
+        type: string
+        default: "https://www.youtube.com/watch?v=d_aqGjt1Hwg"
+      tutorial_url:
+        description: "Educational screen-tutorial test video URL"
+        required: true
+        type: string
+        default: "https://www.youtube.com/watch?v=UYYrZnRHVHI"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openshorts-local-llm-test
+  cancel-in-progress: false
+
+jobs:
+  test:
+    if: github.ref == 'refs/heads/clipping'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Require rights confirmation
+        env:
+          CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+        run: |
+          if [ "$CONFIRM_RIGHTS" != "true" ]; then
+            echo "::error::Confirm that you own or have permission to process all three source videos."
+            exit 1
+          fi
+
+      - name: Checkout clipping branch
+        uses: actions/checkout@v4
+        with:
+          ref: clipping
+          path: project
+
+      - name: Clone OpenShorts upstream
+        run: |
+          git clone --depth 1 https://github.com/mutonby/openshorts.git openshorts
+          git -C openshorts log -1 --format='OpenShorts commit: %H%nSubject: %s' | tee openshorts-version.txt
+          cp openshorts/LICENSE openshorts-license.txt
+
+      - name: Install Ollama and load local Qwen model
+        env:
+          OLLAMA_HOST: 0.0.0.0:11434
+          OLLAMA_CONTEXT_LENGTH: "16384"
+        run: |
+          curl -fsSL https://ollama.com/install.sh | sh
+          (OLLAMA_HOST=0.0.0.0:11434 OLLAMA_CONTEXT_LENGTH=16384 ollama serve > ollama.log 2>&1 &)
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:11434/api/tags >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:11434/api/tags >/dev/null
+          ollama pull qwen2.5:7b
+          ollama list
+
+      - name: Configure OpenShorts for local-only AI
+        working-directory: openshorts
+        run: |
+          cat > .env <<'EOF'
+          LLM_PROVIDER=openai
+          LLM_BASE_URL=http://host.docker.internal:11434/v1
+          LLM_MODEL=qwen2.5:7b
+          LLM_API_KEY=ollama
+          LLM_TIMEOUT=900
+          LLM_SCORE_BATCH=3
+          WHISPER_MODEL=base
+          WHISPER_DEVICE=cpu
+          WHISPER_COMPUTE=int8
+          FFMPEG_ENCODER=x264
+          MAX_CONCURRENT_JOBS=1
+          DEBUG_LOGS=true
+          AUTO_LAYOUT=0
+          EOF
+          mkdir -p output uploads .cache/huggingface
+
+      - name: Build OpenShorts backend
+        working-directory: openshorts
+        run: docker compose build backend
+
+      - name: Start OpenShorts backend
+        working-directory: openshorts
+        run: |
+          docker compose up -d backend
+          for i in $(seq 1 90); do
+            if curl -fsS http://127.0.0.1:8000/health/ready >/dev/null; then
+              echo "OpenShorts backend is ready"
+              break
+            fi
+            sleep 5
+          done
+          curl -fsS http://127.0.0.1:8000/health/ready
+
+      - name: Verify source URLs and capture metadata
+        env:
+          PODCAST_URL: ${{ inputs.podcast_url }}
+          GAMING_URL: ${{ inputs.gaming_url }}
+          TUTORIAL_URL: ${{ inputs.tutorial_url }}
+        run: |
+          python - <<'PY'
+          import json, os, subprocess
+          rows = []
+          for label, url in [
+              ("podcast", os.environ["PODCAST_URL"]),
+              ("gaming", os.environ["GAMING_URL"]),
+              ("tutorial", os.environ["TUTORIAL_URL"]),
+          ]:
+              p = subprocess.run(
+                  ["yt-dlp", "--dump-single-json", "--no-download", url],
+                  text=True, capture_output=True, timeout=120
+              )
+              if p.returncode:
+                  rows.append({"type": label, "url": url, "preflight": "failed",
+                               "error": (p.stderr or p.stdout)[-1500:]})
+              else:
+                  d = json.loads(p.stdout)
+                  rows.append({"type": label, "url": url, "preflight": "ok",
+                               "title": d.get("title"), "duration_seconds": d.get("duration"),
+                               "uploader": d.get("uploader")})
+          os.makedirs("test-results", exist_ok=True)
+          with open("test-results/source-metadata.json", "w") as f:
+              json.dump(rows, f, indent=2)
+          for row in rows:
+              print(json.dumps(row))
+          if any(r["preflight"] != "ok" for r in rows):
+              raise SystemExit("One or more source URLs failed yt-dlp preflight.")
+          PY
+
+      - name: Process three videos sequentially
+        working-directory: openshorts
+        env:
+          PODCAST_URL: ${{ inputs.podcast_url }}
+          GAMING_URL: ${{ inputs.gaming_url }}
+          TUTORIAL_URL: ${{ inputs.tutorial_url }}
+        run: |
+          mkdir -p ../test-results
+          python - <<'PY'
+          import json, os, pathlib, shutil, time, urllib.request, urllib.error
+
+          base = "http://127.0.0.1:8000"
+          cases = [
+              ("podcast", os.environ["PODCAST_URL"]),
+              ("gaming", os.environ["GAMING_URL"]),
+              ("tutorial", os.environ["TUTORIAL_URL"]),
+          ]
+          report = []
+          def request(path, payload=None):
+              data = None if payload is None else json.dumps(payload).encode()
+              req = urllib.request.Request(
+                  base + path, data=data,
+                  headers={"Content-Type": "application/json"} if data else {},
+                  method="POST" if data else "GET")
+              with urllib.request.urlopen(req, timeout=120) as res:
+                  return json.loads(res.read())
+
+          for label, url in cases:
+              print(f"\n=== {label}: submitting ===", flush=True)
+              try:
+                  submitted = request("/api/process", {
+                      "url": url, "acknowledged": True,
+                      "output_format": "vertical", "target_clips": "3",
+                      "clip_min_seconds": "20", "clip_max_seconds": "45",
+                      "captions": True, "auto_hook": False,
+                      "force_low_quality": True
+                  })
+                  job_id = submitted["job_id"]
+                  print(f"{label} job_id={job_id}", flush=True)
+                  deadline = time.time() + 10000
+                  last_status = None
+                  while time.time() < deadline:
+                      status = request(f"/api/status/{job_id}")
+                      state = status.get("status")
+                      if state != last_status:
+                          print(f"{label}: {state}", flush=True)
+                          last_status = state
+                      if state in ("completed", "failed"):
+                          break
+                      time.sleep(20)
+                  else:
+                      state = "timeout"
+                      status = {"status": state, "logs": ["Polling deadline reached"]}
+                  job_dir = pathlib.Path("output") / job_id
+                  clips = list(job_dir.glob("*.mp4"))
+                  dest = pathlib.Path("../test-results") / label
+                  dest.mkdir(parents=True, exist_ok=True)
+                  for clip in clips:
+                      shutil.copy2(clip, dest / clip.name)
+                  meta = list(job_dir.glob("*_metadata.json"))
+                  for item in meta:
+                      shutil.copy2(item, dest / item.name)
+                  entry = {"type": label, "url": url, "job_id": job_id,
+                           "status": state, "clip_files": [p.name for p in clips],
+                           "logs": status.get("logs", [])[-100:]}
+                  if state == "completed" and not clips:
+                      entry["warning"] = "Completed job returned no local MP4 files."
+                  report.append(entry)
+                  (dest / "job-status.json").write_text(json.dumps(entry, indent=2))
+                  print(json.dumps({k:v for k,v in entry.items() if k != "logs"}), flush=True)
+              except Exception as e:
+                  entry = {"type": label, "url": url, "status": "submission_or_poll_error",
+                           "error": repr(e)}
+                  report.append(entry)
+                  print(json.dumps(entry), flush=True)
+
+          pathlib.Path("../test-results/report.json").write_text(json.dumps(report, indent=2))
+          if not report or any(x["status"] != "completed" for x in report):
+              raise SystemExit("At least one OpenShorts test did not complete successfully.")
+          PY
+
+      - name: Verify MP4 outputs
+        working-directory: openshorts
+        run: |
+          mkdir -p ../test-results/verification
+          find ../test-results -type f -name '*.mp4' -print0 | while IFS= read -r -d '' f; do
+            ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -show_entries format=duration -of json "$f" > "../test-results/verification/$(basename "$f").json"
+          done
+          python - <<'PY'
+          import json, pathlib, sys
+          files = list(pathlib.Path("../test-results/verification").glob("*.json"))
+          if not files:
+              raise SystemExit("No MP4s were rendered.")
+          failed = []
+          for p in files:
+              d = json.loads(p.read_text())
+              v = (d.get("streams") or [{}])[0]
+              h, w = v.get("height"), v.get("width")
+              ok = v.get("codec_name") == "h264" and h and w and h > w
+              print(p.name, "codec=", v.get("codec_name"), "size=", w, "x", h,
+                    "duration=", (d.get("format") or {}).get("duration"), "vertical=", ok)
+              if not ok: failed.append(p.name)
+          if failed: raise SystemExit("Invalid/non-vertical MP4s: " + ", ".join(failed))
+          PY
+
+      - name: Collect diagnostics
+        if: always()
+        run: |
+          mkdir -p test-results/diagnostics
+          cp ollama.log test-results/diagnostics/ 2>/dev/null || true
+          cp openshorts-version.txt openshorts-license.txt test-results/diagnostics/ 2>/dev/null || true
+          docker logs openshorts-backend > test-results/diagnostics/openshorts-backend.log 2>&1 || true
+          docker compose -f openshorts/docker-compose.yml logs backend > test-results/diagnostics/docker-compose.log 2>&1 || true
+          docker compose -f openshorts/docker-compose.yml down --remove-orphans || true
+
+      - name: Upload test outputs and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshorts-local-llm-test
+          path: |
+            test-results/
+            openshorts/output/
+          if-no-files-found: warn
+          retention-days: 14
