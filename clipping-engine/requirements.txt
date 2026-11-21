@@ -1,4 +1,10 @@
-# Core API and rendering dependencies are defined in pyproject.toml.
-# Install default: pip install -e .
-# Install token-free ASR and vision extras: pip install -e ".[asr,vision]"
-# Gated pyannote diarization is intentionally not offered; no Hugging Face token is required.
+fastapi==0.115.12
+uvicorn[standard]==0.34.2
+pydantic==2.11.4
+python-multipart==0.0.20
+httpx==0.28.1
+
+# Optional extras (not required for the API):
+# ASR + token-free CPU transcription: pip install -e ".[asr]"
+# Face/scene/OCR analysis: pip install -e ".[vision]"
+# Gated pyannote speaker diarization intentionally removed.
