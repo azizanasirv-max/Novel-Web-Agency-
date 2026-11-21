@@ -20,6 +20,14 @@ class CampaignManifest(BaseModel):
     required_hashtags: list[str] = Field(default_factory=list)
     forbidden_terms: list[str] = Field(default_factory=list)
     caption_style: Literal["none", "basic"] = "basic"
+    caption_theme: Literal["bold_pop", "minimal", "podcast", "gaming", "clean"] = "bold_pop"
+    caption_position: Literal["top", "middle", "bottom"] = "bottom"
+    speaker_labels: bool = True
+    speaker_identification: bool = True
+    visual_analysis: bool = True
+    composition: Literal["auto", "fit", "active_speaker", "split_vertical", "split_horizontal", "picture_in_picture"] = "auto"
+    vision_sample_interval: float = Field(default=1.5, ge=0.25, le=10)
+    vision_max_samples: int = Field(default=180, ge=10, le=1000)
     @field_validator("campaign_id")
     @classmethod
     def safe_id(cls, value: str) -> str:

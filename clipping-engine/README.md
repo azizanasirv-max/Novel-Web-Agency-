@@ -22,7 +22,7 @@ The API uses its own SQLite database and local filesystem object store. Configur
 - `POST /v1/jobs/{job_id}/run` run a queued job synchronously (prototype execution path).
 - `GET /health` health check.
 
-The worker is deliberately conservative. It probes media with ffprobe, optionally transcribes with faster-whisper when installed/configured, scores speech windows, and falls back to audio-energy windows. It renders a vertical canvas with the complete source fitted over a blurred background; it does not center-crop away faces, HUDs, slides, or gameplay. This first implementation is a tested baseline, not a claim of production-grade diarization or perfect highlight selection.
+Analysis and rendering now include semantic hook/context/payoff scoring from ASR transcript windows; optional pyannote speaker diarization; optional OpenCV sampled scene-cut detection, face tracking and OCR edge-text/HUD protection; adaptive fit, active-speaker, split-screen and picture-in-picture compositions; and word-timed ASS karaoke captions with bold_pop, minimal, podcast, gaming and clean themes. Install optional modules with pip install -e .[asr,vision,diarization]. Pyannote requires a Hugging Face token and access to its gated model. OpenCV/Tesseract and ASR are optional. Face tracks are not biometric identities. Visual analysis is sampled and heuristic, not a guarantee of correct speaker mapping or HUD preservation. Review rendered clips before publishing. Auto split-screen is only selected when two face tracks are sufficiently confident and no OCR-protected regions were detected.
 
 ## Run tests
 

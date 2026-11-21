@@ -72,3 +72,42 @@ def test_ffmpeg_render_preserves_full_frame_in_vertical_output(tmp_path):
     assert result["height"]==640
     assert result["has_audio"] is True
     assert 11.5 <= result["duration"] <= 12.5
+
+def test_semantic_highlights_reward_hook_and_payoff():
+    from clipper.semantic import semantic_candidates
+    rows=[
+      {"start":0,"end":5,"text":"You won't believe the mistake people make."},
+      {"start":5,"end":12,"text":"The reason is actually very simple."},
+      {"start":12,"end":20,"text":"And here's the result that changes everything!"},
+      {"start":20,"end":28,"text":"This is the final explanation."}
+    ]
+    result=semantic_candidates(rows,40,15,35)
+    assert result
+    assert all(0<=r.start<r.end<=40 for r in result)
+    assert any("semantic_hook_payoff" in r.reason for r in result)
+
+def test_speaker_assignment_matches_diarization_segments():
+    from clipper.diarization import attach_speakers
+    rows=[{"start":1,"end":3,"text":"hello"},{"start":3,"end":5,"text":"there"}]
+    diar={"segments":[{"start":0,"end":2.9,"speaker_id":"SPEAKER_00"},{"start":3,"end":6,"speaker_id":"SPEAKER_01"}]}
+    result=attach_speakers(rows,diar)
+    assert [x["speaker_id"] for x in result]==["SPEAKER_00","SPEAKER_01"]
+
+def test_caption_file_contains_karaoke_events(tmp_path):
+    from clipper.captions import write_ass
+    target=tmp_path/"captions.ass"
+    write_ass(target,[{"start":1,"end":4,"text":"This is an important caption!","speaker_id":"SPEAKER_00"}],0,5,1080,1920,style="gaming")
+    content=target.read_text()
+    assert "[Events]" in content
+    assert "\\k" in content
+    assert "SPEAKER_00" in content
+
+def test_composition_falls_back_when_faces_not_confident_or_hud_detected():
+    from clipper.composition import select_composition
+    result=select_composition({"width":1920,"height":1080},{"available":True,"faces":[{"confidence":.5,"observations":[{"time":0},{"time":1}]}],"protected_regions":[{"x":1,"y":1,"width":20,"height":10}]})
+    assert result["mode"]=="fit"
+
+def test_campaign_exposes_composition_and_caption_presets():
+    data=manifest(composition="split_vertical",caption_theme="gaming",caption_position="top")
+    assert data.composition=="split_vertical"
+    assert data.caption_theme=="gaming"
