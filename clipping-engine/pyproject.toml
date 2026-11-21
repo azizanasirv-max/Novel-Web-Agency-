@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "novel-universal-clipper"
-version = "0.2.0"
+version = "0.2.1"
 description = "Campaign-driven, niche-independent video clipping engine"
 requires-python = ">=3.11"
 dependencies = ["fastapi==0.115.12", "uvicorn[standard]==0.34.2", "pydantic==2.11.4", "python-multipart==0.0.20", "httpx==0.28.1"]
@@ -12,7 +12,6 @@ dependencies = ["fastapi==0.115.12", "uvicorn[standard]==0.34.2", "pydantic==2.1
 [project.optional-dependencies]
 asr = ["faster-whisper>=1.1,<2"]
 vision = ["opencv-python-headless>=4.10,<5", "pytesseract>=0.3.13"]
-diarization = ["pyannote.audio>=3.3,<5"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

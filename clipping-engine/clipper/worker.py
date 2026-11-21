@@ -87,7 +87,7 @@ def process_job(job_id: str,db_path=None,store=None):
         else: _download(job["source_url"],source)
         metadata=probe(source); db.update_job(job_id,status="running",stage="analyzing",progress=.15,path=db_path)
         transcript=_transcribe(source,manifest.get("language"))
-        diarization=diarize(source) if manifest.get("speaker_identification",True) else {"available":False,"reason":"disabled","segments":[],"speakers":[]}
+        diarization=diarize(source) if manifest.get("speaker_identification",False) else {"available":False,"reason":"disabled_no_token_required","segments":[],"speakers":[]}
         if transcript and diarization.get("available"): transcript=attach_speakers(transcript,diarization)
         vision=analyze_video(source,sample_interval=manifest.get("vision_sample_interval",1.5),max_samples=manifest.get("vision_max_samples",180)) if manifest.get("visual_analysis",True) else {"available":False,"reason":"disabled","scene_cuts":[],"faces":[],"protected_regions":[]}
         if transcript:

@@ -1,10 +1,4 @@
-fastapi==0.115.12
-uvicorn[standard]==0.34.2
-pydantic==2.11.4
-python-multipart==0.0.20
-httpx==0.28.1
-
-# Optional stacks (install via pyproject extras):
-# ASR: faster-whisper
-# Vision/OCR: opencv-python-headless, pytesseract, system tesseract-ocr
-# Speaker diarization: pyannote.audio + accepted Hugging Face model access
+# Core API and rendering dependencies are defined in pyproject.toml.
+# Install default: pip install -e .
+# Install token-free ASR and vision extras: pip install -e ".[asr,vision]"
+# Gated pyannote diarization is intentionally not offered; no Hugging Face token is required.

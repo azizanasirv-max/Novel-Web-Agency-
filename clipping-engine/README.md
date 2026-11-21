@@ -38,3 +38,14 @@ pytest -q
 - The current execution path is synchronous per-job and suitable for local tests and a single-process prototype. A continuously running queue consumer, retry scheduler, cancellation, and multi-instance coordination remain to be implemented.
 - SQLite is the independent initial database. Postgres support is a later deployment adapter, not a hidden dependency on the agency database.
 - GitHub Actions artifacts are temporary test outputs, not permanent video storage.
+
+
+## Temporary Cloudflare Tunnel preview
+
+The `Clipping Preview Tunnel` workflow runs this isolated FastAPI app on a GitHub Actions runner and exposes it through a temporary Cloudflare Quick Tunnel. The workflow prints a private preview URL containing a random access key in its run summary. Keep the workflow running while using the app; the tunnel is temporary (45-minute maximum), and generated files are stored on the ephemeral runner. Download rendered MP4 files before the workflow ends. A one-day Actions artifact is uploaded as a fallback.
+
+The preview page includes a prefilled 9:56 Big Buck Bunny test source from Wikimedia Commons. It is licensed CC BY 3.0; attribution is required: `(c) copyright Blender Foundation | www.bigbuckbunny.org`. Source page: https://commons.wikimedia.org/wiki/File:Big_Buck_Bunny_medium.ogv . License: https://creativecommons.org/licenses/by/3.0/ .
+
+The preview uses CPU inference with the public faster-whisper tiny model (no Hugging Face token required), OpenCV/Tesseract where available, FFmpeg and the existing unified renderer. Gated pyannote diarization has been removed. Speaker identification is disabled in this test profile; no HF_TOKEN or HUGGINGFACE_TOKEN is needed or read.
+
+No ImageKit, D1, R2, Cloudflare Stream, or main-application backend is used. The tunnel exposes the test runner only; it is not a permanent hosted deployment or permanent media library.

@@ -132,3 +132,13 @@ def test_split_screen_requires_simultaneous_face_tracks():
     ]}
     result=select_composition({"width":1920,"height":1080},vision)
     assert result["mode"]=="fit"
+
+def test_speaker_diarization_never_requires_huggingface_token(monkeypatch,tmp_path):
+    from clipper.diarization import diarize, attach_speakers
+    monkeypatch.delenv("HF_TOKEN",raising=False)
+    monkeypatch.delenv("HUGGINGFACE_TOKEN",raising=False)
+    result=diarize(tmp_path/"not-needed.mp4")
+    assert result["available"] is False
+    assert "token" in result["reason"].lower()
+    words=attach_speakers([{"start":0,"end":1,"text":"hello"}],result)
+    assert words[0]["speaker_id"] is None

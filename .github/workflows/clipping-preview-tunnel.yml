@@ -1,0 +1,102 @@
+name: Clipping Preview Tunnel
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [clipping]
+    paths:
+      - 'clipping-engine/**'
+      - '.github/workflows/clipping-preview-tunnel.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clipping-preview-tunnel
+  cancel-in-progress: true
+
+jobs:
+  preview:
+    if: github.ref == 'refs/heads/clipping'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: clipping-engine
+    env:
+      PYTHONPATH: .
+      CLIPPER_DATA_DIR: /tmp/novel-clipping-preview
+      CLIPPER_WHISPER_MODEL: tiny
+      CLIPPER_WHISPER_DEVICE: cpu
+      CLIPPER_WHISPER_COMPUTE: int8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: clipping
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+          cache-dependency-path: clipping-engine/requirements*.txt
+      - name: Install FFmpeg and OCR
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg tesseract-ocr
+      - name: Install clipping engine
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-dev.txt
+          pip install -e ".[asr,vision]"
+      - name: Install cloudflared
+        run: |
+          curl -fsSL https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-linux-amd64.deb -o /tmp/cloudflared.deb
+          sudo dpkg -i /tmp/cloudflared.deb
+          cloudflared --version
+      - name: Start isolated API and public Cloudflare Tunnel
+        run: |
+          set -euo pipefail
+          TOKEN="$(python -c 'import secrets; print(secrets.token_urlsafe(32))')"
+          echo "::add-mask::$TOKEN"
+          echo "CLIPPER_API_TOKEN=$TOKEN" >> "$GITHUB_ENV"
+          export CLIPPER_API_TOKEN="$TOKEN"
+          uvicorn clipper.api:app --host 127.0.0.1 --port 8787 > /tmp/clipper-api.log 2>&1 &
+          echo $! > /tmp/clipper-api.pid
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:8787/health >/dev/null; then break; fi
+            sleep 2
+          done
+          curl -fsS http://127.0.0.1:8787/health
+          cloudflared tunnel --url http://127.0.0.1:8787 --no-autoupdate > /tmp/cloudflared.log 2>&1 &
+          echo $! > /tmp/cloudflared.pid
+          for i in $(seq 1 60); do
+            URL="$(grep -Eo 'https://[a-z0-9-]+.trycloudflare.com' /tmp/cloudflared.log | head -1 || true)"
+            if [ -n "$URL" ]; then break; fi
+            sleep 2
+          done
+          if [ -z "${URL:-}" ]; then cat /tmp/cloudflared.log; exit 1; fi
+          PREVIEW_URL="$URL/?access=$TOKEN"
+          echo "## Novel Clipping Lab is ready" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "**Public preview URL:** $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          echo "Keep this workflow running while using the preview. The tunnel is temporary." >> "$GITHUB_STEP_SUMMARY"
+          echo "Preview URL: $PREVIEW_URL"
+          echo "Tunnel active for up to 45 minutes. Stop the workflow when finished."
+      - name: Keep preview alive
+        run: |
+          for i in $(seq 1 2700); do
+            if ! kill -0 "$(cat /tmp/cloudflared.pid)" 2>/dev/null; then
+              echo "Cloudflare Tunnel stopped unexpectedly"
+              cat /tmp/cloudflared.log
+              exit 1
+            fi
+            sleep 1
+          done
+      - name: Upload preview output as fallback artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipping-preview-output
+          path: /tmp/novel-clipping-preview/
+          if-no-files-found: ignore
+          retention-days: 1
