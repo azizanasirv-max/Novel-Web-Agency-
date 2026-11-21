@@ -8,9 +8,8 @@ from .highlights import transcript_candidates, energy_candidates, Candidate
 from .layout import choose_layout
 
 def _download(url: str, target: Path):
-    import httpx
+    import httpx, ipaddress, socket
     from urllib.parse import urlparse, urljoin
-    import ipaddress, socket
     current=url
     for _ in range(6):
         parsed=urlparse(current)
@@ -29,13 +28,13 @@ def _download(url: str, target: Path):
                 current=urljoin(current,location)
                 continue
             response.raise_for_status()
-        ctype=response.headers.get("content-type","")
-        if "video" not in ctype and "octet-stream" not in ctype and "application/mp4" not in ctype:
-            raise ValueError(f"source URL did not return video/octet-stream content ({ctype})")
-        with target.open("wb") as out:
-            for chunk in response.iter_bytes():
-                out.write(chunk)
-            return
+            ctype=response.headers.get("content-type","")
+            if "video" not in ctype and "octet-stream" not in ctype and "application/mp4" not in ctype:
+                raise ValueError(f"source URL did not return video/octet-stream content ({ctype})")
+            with target.open("wb") as out:
+                for chunk in response.iter_bytes():
+                    out.write(chunk)
+        return
     raise ValueError("too many redirects while fetching source video")
 
 def _energy(path: Path, duration: float, minimum: float, maximum: float):
