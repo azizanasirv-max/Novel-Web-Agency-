@@ -285,6 +285,7 @@ jobs:
         run: |
           mkdir -p test-results/diagnostics
           cp ollama.log test-results/diagnostics/ 2>/dev/null || true
+          cp test-results-build.log test-results/diagnostics/ 2>/dev/null || true
           cp openshorts-version.txt openshorts-license.txt test-results/diagnostics/ 2>/dev/null || true
           docker logs openshorts-backend > test-results/diagnostics/openshorts-backend.log 2>&1 || true
           docker compose -f openshorts/docker-compose.yml -f openshorts/docker-compose.ollama.yml logs backend > test-results/diagnostics/docker-compose.log 2>&1 || true
