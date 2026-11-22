@@ -208,7 +208,7 @@ jobs:
           pathlib.Path("../test-results/source-metadata.json").write_text(json.dumps(rows, indent=2))
           PY
 
-      - name: Process three videos sequentially
+      - name: Process three videos one at a time with live heartbeat
         working-directory: openshorts
         run: |
           mkdir -p ../test-results
@@ -220,6 +220,9 @@ jobs:
                    ("gaming", "test-inputs/gaming.webm"),
                    ("tutorial", "test-inputs/tutorial.webm")]
           report = []
+          VIDEO_TIMEOUT_SECONDS = 30 * 60
+          HEARTBEAT_SECONDS = 60
+          POLL_SECONDS = 20
 
           def json_request(path, payload=None):
               data = None if payload is None else json.dumps(payload).encode()
@@ -244,12 +247,21 @@ jobs:
                   raise RuntimeError(f"Upload failed: {uploaded}")
               return upload_id
 
-          for label, filename in cases:
-              print(f"\n=== {label}: uploading ===", flush=True)
+          def compact_status(status):
+              # Preserve useful API progress fields without dumping huge response payloads.
+              keys = ("status", "progress", "progress_percent", "stage", "message",
+                      "current_step", "completed_steps", "total_steps", "error")
+              return {k: status[k] for k in keys if k in status}
+
+          for index, (label, filename) in enumerate(cases, start=1):
+              print(f"\n=== VIDEO {index}/3: {label} ===", flush=True)
+              started = time.monotonic()
+              job_id = None
+              upload_id = None
               try:
                   source = pathlib.Path(filename)
                   upload_id = upload_video(source)
-                  print(f"{label} upload_id={upload_id}", flush=True)
+                  print(f"[{label}] upload complete; upload_id={upload_id}", flush=True)
                   submitted = json_request("/api/process", {
                       "upload_id": upload_id, "acknowledged": True,
                       "output_format": "vertical", "target_clips": 3,
@@ -257,45 +269,88 @@ jobs:
                       "captions": True, "auto_hook": False
                   })
                   job_id = submitted["job_id"]
-                  print(f"{label} job_id={job_id}", flush=True)
-                  deadline = time.time() + 10000
-                  last_status = None
-                  while time.time() < deadline:
-                      status = json_request(f"/api/status/{job_id}")
-                      state = status.get("status")
-                      if state != last_status:
-                          print(f"{label}: {state}", flush=True)
-                          last_status = state
-                      if state in ("completed", "failed"):
-                          break
-                      time.sleep(20)
+                  print(f"[{label}] submitted; job_id={job_id}; timeout=30m", flush=True)
+
+                  deadline = time.monotonic() + VIDEO_TIMEOUT_SECONDS
+                  next_heartbeat = 0
+                  last_state = None
+                  last_status = {}
+                  while time.monotonic() < deadline:
+                      try:
+                          status = json_request(f"/api/status/{job_id}")
+                          last_status = status
+                          state = status.get("status", "unknown")
+                          if state != last_state:
+                              print(f"[{label}] API state changed: {state}; "
+                                    f"job_id={job_id}; elapsed={int(time.monotonic()-started)}s; "
+                                    f"details={json.dumps(compact_status(status), ensure_ascii=False)}",
+                                    flush=True)
+                              last_state = state
+                          now = time.monotonic()
+                          if now >= next_heartbeat:
+                              elapsed = int(now - started)
+                              print(f"HEARTBEAT video={label} ({index}/3) "
+                                    f"elapsed={elapsed}s/{VIDEO_TIMEOUT_SECONDS}s "
+                                    f"job_id={job_id} api_status={state} "
+                                    f"api_details={json.dumps(compact_status(status), ensure_ascii=False)}",
+                                    flush=True)
+                              next_heartbeat = now + HEARTBEAT_SECONDS
+                          if state in ("completed", "failed"):
+                              break
+                      except Exception as poll_error:
+                          now = time.monotonic()
+                          if now >= next_heartbeat:
+                              print(f"HEARTBEAT video={label} ({index}/3) "
+                                    f"elapsed={int(now-started)}s/{VIDEO_TIMEOUT_SECONDS}s "
+                                    f"job_id={job_id} api_status=STATUS_REQUEST_ERROR "
+                                    f"error={poll_error!r}", flush=True)
+                              next_heartbeat = now + HEARTBEAT_SECONDS
+                      time.sleep(POLL_SECONDS)
                   else:
                       state = "timeout"
-                      status = {"status": state, "logs": ["Polling deadline reached"]}
-                  job_dir = pathlib.Path("output") / job_id
-                  clips = list(job_dir.glob("*.mp4"))
+                      last_status = {"status": "timeout",
+                                     "error": "30-minute per-video processing deadline reached"}
+                      print(f"TIMEOUT video={label} job_id={job_id} "
+                            f"elapsed={int(time.monotonic()-started)}s; continuing to next video",
+                            flush=True)
+
+                  state = last_status.get("status", state if "state" in locals() else "unknown")
+                  if state not in ("completed", "failed", "timeout"):
+                      state = "timeout" if time.monotonic() >= deadline else state
+                  job_dir = pathlib.Path("output") / str(job_id)
+                  clips = list(job_dir.glob("*.mp4")) if job_id else []
                   dest = pathlib.Path("../test-results") / label
                   dest.mkdir(parents=True, exist_ok=True)
                   for clip in clips:
                       shutil.copy2(clip, dest / clip.name)
-                  for item in job_dir.glob("*_metadata.json"):
+                  for item in job_dir.glob("*_metadata.json") if job_id else []:
                       shutil.copy2(item, dest / item.name)
                   entry = {"type": label, "upload_id": upload_id, "job_id": job_id,
-                           "status": state, "clip_files": [p.name for p in clips],
-                           "logs": status.get("logs", [])[-100:]}
+                           "status": state, "elapsed_seconds": int(time.monotonic()-started),
+                           "clip_files": [p.name for p in clips],
+                           "api_status": compact_status(last_status),
+                           "logs": last_status.get("logs", [])[-100:]}
                   if state == "completed" and not clips:
                       entry["warning"] = "Completed job returned no local MP4 files."
                   report.append(entry)
                   (dest / "job-status.json").write_text(json.dumps(entry, indent=2))
-                  print(json.dumps({k:v for k,v in entry.items() if k != "logs"}), flush=True)
+                  print("VIDEO_RESULT " + json.dumps(
+                      {k:v for k,v in entry.items() if k != "logs"}, ensure_ascii=False),
+                      flush=True)
               except Exception as e:
-                  entry = {"type": label, "status": "submission_or_poll_error", "error": repr(e)}
+                  entry = {"type": label, "upload_id": upload_id, "job_id": job_id,
+                           "status": "submission_or_poll_error", "error": repr(e),
+                           "elapsed_seconds": int(time.monotonic()-started)}
                   report.append(entry)
-                  print(json.dumps(entry), flush=True)
+                  print("VIDEO_ERROR " + json.dumps(entry), flush=True)
 
           pathlib.Path("../test-results/report.json").write_text(json.dumps(report, indent=2))
-          if not report or any(x["status"] != "completed" for x in report):
-              raise SystemExit("At least one OpenShorts test did not complete successfully.")
+          print("\n=== THREE-VIDEO WORKFLOW SUMMARY ===", flush=True)
+          for item in report:
+              print(f"{item['type']}: status={item['status']} job_id={item.get('job_id')} "
+                    f"elapsed={item.get('elapsed_seconds')}s", flush=True)
+          if len(report) != 3 or any(x["status"] != "completed" for x in report):
+              raise SystemExit("At least one OpenShorts video did not complete successfully.")
           PY
 
       - name: Verify MP4 outputs
