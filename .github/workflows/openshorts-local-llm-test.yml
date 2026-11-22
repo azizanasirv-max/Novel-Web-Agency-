@@ -33,7 +33,7 @@ permissions:
 
 concurrency:
   group: openshorts-local-llm-test
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   test:
