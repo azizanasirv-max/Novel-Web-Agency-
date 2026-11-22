@@ -94,6 +94,13 @@ jobs:
           MAX_CONCURRENT_JOBS=1
           DEBUG_LOGS=true
           AUTO_LAYOUT=0
+          # docker-compose bind-mounts the cloned repository over /app. That
+          # hides the YOLO weights baked into the image, and the checkout is
+          # owned by the runner (not appuser). Keep all runtime caches in /tmp.
+          YOLO_MODEL_PATH=/tmp/Ultralytics/yolov8n.pt
+          HOME=/tmp
+          XDG_CACHE_HOME=/tmp/.cache
+          MPLCONFIGDIR=/tmp/matplotlib
           EOF
           mkdir -p output uploads .cache/huggingface
           # The Dockerfile runs as appuser, while this bind mount exposes the
