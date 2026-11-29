@@ -94,6 +94,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [clientPreferredLanguage,setClientPreferredLanguage]=useState('English');
   const [clientDomainPreference,setClientDomainPreference]=useState('');
   const [clientBrandColor,setClientBrandColor]=useState('#164e3b');
+  const [clientAgreedPriceEtb,setClientAgreedPriceEtb]=useState('');
+  const [clientAgreementStatus,setClientAgreementStatus]=useState('signed_externally');
+  const [clientDepositStatus,setClientDepositStatus]=useState('verified');
+  const [clientInternalNotes,setClientInternalNotes]=useState('');
   const [clientServiceScope,setClientServiceScope]=useState<'website_only'|'website_gbp'>('website_only');
   const [creatingClient, setCreatingClient] = useState(false);
   const [clientActionMessage, setClientActionMessage] = useState<string | null>(null);
@@ -310,13 +314,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
       const res = await fetch('/api/admin/clients', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail, service_scope: clientServiceScope, onboarding: { phone:clientPhone, template:clientWebsiteType, business_description:clientBusinessDescription, address:clientBusinessAddress, services:clientServicesOffered.split(',').map(x=>x.trim()).filter(Boolean), preferred_language:clientPreferredLanguage, domain_preference:clientDomainPreference, brand_color:clientBrandColor } })
+        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail, service_scope: clientServiceScope, onboarding: { phone:clientPhone, template:clientWebsiteType, business_description:clientBusinessDescription, address:clientBusinessAddress, services:clientServicesOffered.split(',').map(x=>x.trim()).filter(Boolean), preferred_language:clientPreferredLanguage, domain_preference:clientDomainPreference, brand_color:clientBrandColor, agreed_price_etb:clientAgreedPriceEtb?Number(clientAgreedPriceEtb):null, agreement_status:clientAgreementStatus, deposit_status:clientDepositStatus, internal_notes:clientInternalNotes } })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to create client');
       setClientName('');
       setClientCompany('');
-      setClientEmail('');setClientPhone('');setClientBusinessDescription('');setClientBusinessAddress('');setClientServicesOffered('');setClientDomainPreference('');setClientWebsiteType('professional');setClientPreferredLanguage('English');setClientBrandColor('#164e3b');setClientServiceScope('website_only');
+      setClientEmail('');setClientPhone('');setClientBusinessDescription('');setClientBusinessAddress('');setClientServicesOffered('');setClientDomainPreference('');setClientWebsiteType('professional');setClientPreferredLanguage('English');setClientBrandColor('#164e3b');setClientAgreedPriceEtb('');setClientAgreementStatus('signed_externally');setClientDepositStatus('verified');setClientInternalNotes('');setClientServiceScope('website_only');
       setClientActionMessage(`Client account and agency onboarding profile created for ${clientEmail}. Next, send the agreement and deposit instructions externally; then create the portal link for media uploads.`);
       await fetchAllData();
     } catch (err: any) {
@@ -725,7 +729,13 @@ Novel Web Agency`;
               <label className="flex items-center gap-2 rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900">Brand color <input type="color" value={clientBrandColor} onChange={e=>setClientBrandColor(e.target.value)} className="h-7 w-10"/></label>
               <input value={clientServicesOffered} onChange={e=>setClientServicesOffered(e.target.value)} placeholder="Services / products (comma separated)" className="md:col-span-2 rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
             </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <input type="number" min="0" step="1" value={clientAgreedPriceEtb} onChange={e=>setClientAgreedPriceEtb(e.target.value)} placeholder="Agreed project price (ETB)" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+              <select value={clientAgreementStatus} onChange={e=>setClientAgreementStatus(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option value="not_sent">Agreement not sent</option><option value="sent">Agreement sent</option><option value="signed_externally">Signed externally</option></select>
+              <select value={clientDepositStatus} onChange={e=>setClientDepositStatus(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option value="not_requested">Deposit not requested</option><option value="invoice_sent">50% deposit instructions sent</option><option value="verified">50% deposit manually verified</option></select>
+            </div>
             <textarea value={clientBusinessDescription} onChange={e=>setClientBusinessDescription(e.target.value)} rows={3} placeholder="Business description, target customers, differentiators and website requirements gathered during your conversation" className="w-full rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+            <textarea value={clientInternalNotes} onChange={e=>setClientInternalNotes(e.target.value)} rows={2} placeholder="Private agency onboarding notes (never shown to client)" className="w-full rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
             <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-[11px] text-slate-500">You can refine the website content and branding later. Do not send this internal form to the client.</p><button disabled={creatingClient} type="submit" className="rounded bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{creatingClient ? 'Saving onboarding…' : 'Create client & save onboarding'}</button></div>
           </form>
           {clientActionMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">{clientActionMessage}</div>}
