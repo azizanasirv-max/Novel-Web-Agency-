@@ -28,7 +28,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'websites' | 'media' | 'projects' | 'payments' | 'requests' | 'settings' | 'gbp'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'websites' | 'media' | 'projects' | 'payments' | 'requests' | 'gbp'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -455,7 +455,6 @@ Novel Web Agency`;
         { id: 'gbp', label: 'GBP & reputation', icon: Globe, count: gbpData.profiles?.length||0 },
         { id: 'payments', label: 'Payments', icon: DollarSign, count: payments.length },
         { id: 'requests', label: 'Requests', icon: Send, count: requests.length },
-        { id: 'settings', label: 'Settings', icon: Settings }
       ]}>
       <div className="flex flex-wrap items-end justify-between gap-4 mb-7">
         <div><div className="flex items-center gap-2 text-[10px] font-bold text-emerald-700 uppercase tracking-[.16em]"><Shield className="w-4 h-4"/> Agency operations</div>
@@ -787,29 +786,6 @@ Novel Web Agency`;
               </tbody>
             </table>
           </div>
-        </div>
-      )}
-
-      {activeTab === 'settings' && (
-        <div className="max-w-3xl rounded-xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900 space-y-5">
-          <div>
-            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Legacy Whop checkout links</h3>
-            <p className="mt-1 text-sm text-slate-500">Legacy links only. New managed-hosting subscriptions use the four verified Whop plans and order-specific checkout configurations; do not use this section to change their prices.</p>
-          </div>
-          <form onSubmit={saveWhopCheckoutLinks} className="space-y-4">
-            {([
-              ['setup', 'Website Launch', '$499.99 · one-time'],
-              ['growth', 'Growth Care', '$89 · every 30 days'],
-              ['essential', 'Essential Care', '$49 · every 30 days']
-            ] as const).map(([key, label, price]) => (
-              <label key={key} className="block text-sm font-medium text-slate-700 dark:text-slate-200">
-                <span className="flex items-center justify-between gap-3"><span>{label}</span><span className="text-xs font-normal text-slate-500">{price}</span></span>
-                <input type="url" required value={whopCheckoutLinks[key]} onChange={e => setWhopCheckoutLinks(v => ({ ...v, [key]: e.target.value }))} placeholder="https://whop.com/checkout/plan_…" className="mt-2 w-full rounded-lg border border-slate-300 bg-white px-3 py-3 text-sm font-normal text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white" />
-              </label>
-            ))}
-            <button type="submit" disabled={savingWhopLinks} className="rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50">{savingWhopLinks ? 'Saving…' : 'Save checkout links'}</button>
-          </form>
-          {whopLinksMessage && <p role="status" className="rounded-lg bg-slate-100 p-3 text-sm dark:bg-slate-800">{whopLinksMessage}</p>}
         </div>
       )}
 
