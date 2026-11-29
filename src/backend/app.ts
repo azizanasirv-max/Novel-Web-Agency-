@@ -1845,7 +1845,7 @@ app.post('/api/admin/domains/:id/provision', requireAdmin, async (c) => {
     });
     if (!hostname?.id) throw new Error('Cloudflare did not return a custom hostname ID.');
 
-    const cnameTarget = (c.env?.CF_SAAS_TARGET || origin).trim().toLowerCase().replace(/\.$/, '');
+    const cnameTarget = (c.env?.CF_SAAS_TARGET || origin).trim().toLowerCase().replace(/\\.$/, '');
     const records = [
       { type: 'CNAME', name: domain.domain_name, content: cnameTarget, proxied: false },
       ...(hostname.ownership_verification ? [{ type: 'TXT', name: hostname.ownership_verification.name, content: hostname.ownership_verification.value, proxied: false }] : [])
