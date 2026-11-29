@@ -101,11 +101,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
 
 
 
-  // New Project Modal
-  const [showAddProject, setShowAddProject] = useState(false);
-  const [projClientId, setProjClientId] = useState('');
-  const [projName, setProjName] = useState('');
-
   const fetchAllData = async () => {
     setLoading(true);
     setError(null);
@@ -269,7 +264,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const addGbpTask = async (clientId:string) => {
     const title=window.prompt('Task for this GBP client:');if(!title?.trim())return;
     const r=await fetch('/api/admin/gbp/'+encodeURIComponent(clientId)+'/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title})});
-    const d=await r.json();if(!r.ok){setOrderMessage(d.message||'Could not add task.');return;}await fetchAllData();
+    const d=await r.json();if(!r.ok){setError(d.message||'Could not add task.');return;}await fetchAllData();
   };
   const handleCreateClientLoginLink = async (client: any) => {
     setClientActionMessage(null);
@@ -381,29 +376,6 @@ Novel Web Agency`;
       alert(err.message);
     }
   };
-
-  const handleCreateProject = async (e: React.FormEvent) => {
-    e.preventDefault();
-    try {
-      const res = await fetch('/api/admin/projects', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          client_id: projClientId || clients[0]?.id,
-          name: projName,
-          status: 'development',
-          setup_payment_status: 'pending'
-        })
-      });
-      if (!res.ok) throw new Error('Failed to create project');
-      setShowAddProject(false);
-      setProjName('');
-      await fetchAllData();
-    } catch (err: any) {
-      alert(err.message);
-    }
-  };
-
 
   const loadProjectOperations = async (projectId: string) => {
     setSelectedProjectId(projectId); setProjectOperationsMessage(null);
@@ -722,12 +694,6 @@ Novel Web Agency`;
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <div className="flex items-center justify-between">
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Delivery dates & project schedule</h3>
-            <button
-              onClick={() => setShowAddProject(true)}
-              className="px-3 py-1.5 text-xs font-semibold text-white bg-indigo-600 hover:bg-indigo-700 rounded-lg flex items-center gap-1.5"
-            >
-              <Plus className="w-4 h-4" /> New Project
-            </button>
           </div>
 
           <div className="overflow-x-auto">
@@ -935,55 +901,6 @@ Novel Web Agency`;
                   className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
                 >
                   Create Prospect
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* Add Project Modal */}
-      {showAddProject && (
-        <div className="fixed inset-0 z-50 bg-slate-900/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl max-w-md w-full p-6 space-y-6 border border-slate-200 dark:border-slate-800 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900 dark:text-white">Create Client Delivery Project</h3>
-            <form onSubmit={handleCreateProject} className="space-y-4 text-xs">
-              <div>
-                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Select Client Tenant</label>
-                <select
-                  value={projClientId}
-                  onChange={e => setProjClientId(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
-                >
-                  {clients.map(c => (
-                    <option key={c.id} value={c.id}>{c.company} ({c.contact_email})</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label className="block font-medium text-slate-700 dark:text-slate-300 mb-1">Project Name</label>
-                <input
-                  type="text"
-                  required
-                  value={projName}
-                  onChange={e => setProjName(e.target.value)}
-                  className="w-full px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-slate-900 dark:text-white"
-                  placeholder="Enterprise Redesign & Portal Setup"
-                />
-              </div>
-              <div className="flex justify-end gap-3 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setShowAddProject(false)}
-                  className="px-4 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded-lg bg-indigo-600 text-white font-medium hover:bg-indigo-700"
-                >
-                  Create Project
                 </button>
               </div>
             </form>
