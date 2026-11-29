@@ -449,7 +449,7 @@ app.get('/api/portal/gbp/reports',requireAuth,async c=>{
   return c.json({reports:await db.query<any>('SELECT id,report_month,summary,work_completed,next_steps,created_at FROM client_gbp_monthly_reports WHERE client_id=? ORDER BY report_month DESC',[user.client_id])});
 });
 app.post('/api/admin/gbp/:clientId/reports',requireAdmin,async c=>{
-  const clientId=c.req.param('clientId'),db=getDb(c.env?.DB);
+  const clientId=c.req.param('clientId')||'',db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>("SELECT id FROM clients WHERE id=? AND service_scope='website_gbp'",[clientId]);
   if(!client)return c.json({error:'Not Found',message:'GBP client not found.'},404);
   const b=await c.req.json().catch(()=>({}));
