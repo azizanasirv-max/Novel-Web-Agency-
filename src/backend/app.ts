@@ -1209,7 +1209,40 @@ app.get('/api/admin/payments', requireAdmin, async (c) => {
 });
 
 app.post('/api/admin/payments', requireAdmin, async (c) => {
-  return c.json({error:'Deprecated',message:'Manual payment records are disabled. Agency project payments are recorded only after a verified Whop webhook.'},410);
+  const body=await c.req.json().catch(()=>({}));
+  const clientId=String(body.client_id||''),amount=Number(body.amount_cents);
+  const type=String(body.payment_type||'setup'),method=String(body.payment_method||'cbe');
+  if(!Number.isSafeInteger(amount)||amount<=0)return c.json({error:'Validation Error',message:'Enter a positive payment amount in cents.'},400);
+  if(!['setup','maintenance_subscription'].includes(type)||!['cbe','telebirr','bank_transfer','cash','other'].includes(method))return c.json({error:'Validation Error',message:'Invalid payment type or method.'},400);
+  const db=getDb(c.env?.DB),client=await db.queryFirst<any>('SELECT id FROM clients WHERE id=?',[clientId]);
+  if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
+  const now=new Date().toISOString(),id='payment-'+crypto.randomUUID();
+  const reference=text(body.invoice_reference,100)||null,transaction=text(body.transaction_reference,160)||null;
+  await db.execute('INSERT INTO payments(id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at,payment_method,transaction_reference,invoice_reference) VALUES(?,?,NULL,?,?,?,?,NULL,?,?,?,?,?)',
+    [id,clientId,amount,String(body.currency||'ETB').toUpperCase(),type,'pending',now,now,method,transaction,reference]);
+  await logAuditEvent(db,c.get('user').id,clientId,'EXTERNAL_PAYMENT_RECORDED','PAYMENT',id,{amount_cents:amount,currency:String(body.currency||'ETB').toUpperCase(),payment_method:method,payment_type:type},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,payment:await db.queryFirst<any>('SELECT * FROM payments WHERE id=?',[id])},201);
+});
+
+app.patch('/api/admin/payments/:id/verify', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),id=c.req.param('id');
+  const payment=await db.queryFirst<any>('SELECT * FROM payments WHERE id=?',[id]);
+  if(!payment)return c.json({error:'Not Found',message:'Payment record not found.'},404);
+  if(payment.status==='succeeded')return c.json({success:true,message:'Payment was already confirmed.'});
+  if(payment.status!=='pending')return c.json({error:'Conflict',message:'Only pending payments can be confirmed.'},409);
+  const now=new Date().toISOString(),reference=text((await c.req.json().catch(()=>({}))).transaction_reference,160)||payment.transaction_reference||null;
+  await db.execute("UPDATE payments SET status='succeeded',transaction_reference=?,verified_by=?,verified_at=?,updated_at=? WHERE id=? AND status='pending'",[reference,c.get('user').id,now,now,id]);
+  await logAuditEvent(db,c.get('user').id,payment.client_id,'EXTERNAL_PAYMENT_CONFIRMED','PAYMENT',id,{amount_cents:payment.amount_cents,currency:payment.currency,payment_method:payment.payment_method},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,message:'Payment manually confirmed after checking the bank or TeleBirr transaction.'});
+});
+
+app.patch('/api/admin/payments/:id/reject', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),id=c.req.param('id');
+  const payment=await db.queryFirst<any>('SELECT * FROM payments WHERE id=?',[id]);
+  if(!payment)return c.json({error:'Not Found'},404);
+  if(payment.status!=='pending')return c.json({error:'Conflict',message:'Only pending payments can be rejected.'},409);
+  await db.execute("UPDATE payments SET status='failed',verified_by=?,verified_at=?,updated_at=? WHERE id=?",[c.get('user').id,new Date().toISOString(),new Date().toISOString(),id]);
+  return c.json({success:true});
 });
 
 app.get('/api/portal/payments', requireAuth, async (c) => {
