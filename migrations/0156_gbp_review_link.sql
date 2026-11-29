@@ -1,0 +1,1 @@
+ALTER TABLE client_gbp_profiles ADD COLUMN review_link TEXT;
