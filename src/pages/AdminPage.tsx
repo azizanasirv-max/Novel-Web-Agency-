@@ -14,12 +14,11 @@ import {
   Briefcase,
   CheckCircle,
   Clock,
-  Send,
   Trash2,
   ArrowRight,
   Settings
 } from 'lucide-react';
-import { Prospect, Project, Payment, ClientRequest, ProjectUpdate } from '../shared/types';
+import { Prospect, Project, Payment, ProjectUpdate } from '../shared/types';
 import { AdminMediaPage } from './AdminMediaPage';
 import { DirectMessages } from '../components/DirectMessages';
 
@@ -121,13 +120,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
         const d = await webRes.json();
         const websiteList = d.websites || [];
         setWebsites(websiteList);
-        const buildEntries = await Promise.all(websiteList.map(async (site: any) => {
-          const response = await fetch('/api/admin/websites/' + encodeURIComponent(site.id) + '/builds');
-          if (!response.ok) return [site.id, []] as const;
-          const payload = await response.json();
-          return [site.id, payload.builds || []] as const;
-        }));
-        setWebsiteBuilds(Object.fromEntries(buildEntries));
       }
       if (prosRes.ok) {
         const d = await prosRes.json();
@@ -154,6 +146,22 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
       fetchAllData();
     }
   }, [user]);
+
+  useEffect(() => {
+    if (user?.role !== 'admin' || activeTab !== 'websites' || websites.length === 0) return;
+    let cancelled=false;
+    Promise.all(websites.map(async (site:any) => {
+      try {
+        const response=await fetch('/api/admin/websites/'+encodeURIComponent(site.id)+'/builds');
+        if(!response.ok)return [site.id,[]] as const;
+        const payload=await response.json();
+        return [site.id,payload.builds||[]] as const;
+      } catch { return [site.id,[]] as const; }
+    })).then(entries=>{if(!cancelled)setWebsiteBuilds(Object.fromEntries(entries));});
+    return()=>{cancelled=true;};
+  },[user,activeTab,websites]);
+
+
 
 
   const assignContractLink = async (e: React.FormEvent) => {
