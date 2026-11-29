@@ -2,7 +2,6 @@ import React,{useEffect,useState} from 'react';
 import {Globe,ArrowUpRight,RefreshCw,CheckCircle2,Briefcase,MessageCircle,FileText,LayoutDashboard,Activity,CreditCard,MessageSquareText,Settings2,Plus} from 'lucide-react';
 import {BrandLoader} from '../components/BrandLoader';
 import {WorkspaceShell} from '../components/WorkspaceShell';
-import {CallPage} from './CallPage';
 
 export const ClientDashboardPage:React.FC<{navigate:(path:string)=>void;user:any;onLogout?:()=>void}> = ({navigate,user,onLogout})=>{
  const [client,setClient]=useState<any>(null),[websites,setWebsites]=useState<any[]>([]),[services,setServices]=useState<any[]>([]),[projects,setProjects]=useState<any[]>([]),[payments,setPayments]=useState<any[]>([]),[requests,setRequests]=useState<any[]>([]);
