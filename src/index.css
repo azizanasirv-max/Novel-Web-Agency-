@@ -744,3 +744,17 @@ html{scroll-behavior:smooth;scroll-padding-top:88px}
 @keyframes dm-pulse{0%,80%,100%{opacity:.3;transform:translateY(0)}40%{opacity:1;transform:translateY(-4px)}}
 @media(max-width:760px){.dm-shell{padding:15px;border-radius:18px}.dm-layout{grid-template-columns:minmax(0,1fr)}.dm-people{max-height:180px;border-right:0;border-bottom:1px solid #e7ece7}.dm-people-list{display:flex;gap:7px;overflow-x:auto;max-height:none}.dm-person{min-width:190px;max-width:230px}.dm-chat{min-height:430px}.dm-stream{min-height:260px}.dm-bubble{max-width:88%}.dm-compose{padding:10px}.dm-compose button{padding:0 12px}.dm-compose button span{display:none}.dm-heading{flex-direction:column}}
 @media(prefers-reduced-motion:reduce){.dm-loading span{animation:none}.nwa-nav button,.nwa-content .rounded-2xl.border,.nwa-content .rounded-xl.border{transition:none}}
+
+/* Lift dashboard data surfaces into a subtle 3D plane. */
+.nwa-content .grid>article{
+ transform:perspective(1100px) rotateX(1.15deg) translateZ(0);
+ transform-style:preserve-3d;
+ transition:transform .28s cubic-bezier(.2,.7,.2,1),box-shadow .28s ease;
+}
+.nwa-content .grid>article:hover{
+ transform:perspective(1100px) rotateX(0deg) translateY(-5px) translateZ(7px);
+}
+.nwa-content .grid>article>svg{filter:drop-shadow(0 3px 4px rgba(23,74,45,.18));transform:translateZ(9px)}
+.nwa-content .rounded-2xl.border{background:linear-gradient(145deg,rgba(255,255,255,.99),rgba(247,250,246,.96))}
+.nwa-content .rounded-xl.border{background:linear-gradient(145deg,#fff,#f9fbf8)}
+@media(max-width:700px){.nwa-content .grid>article{transform:none}.nwa-content .grid>article:hover{transform:translateY(-2px)}}
