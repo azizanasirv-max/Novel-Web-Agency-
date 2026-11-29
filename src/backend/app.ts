@@ -568,6 +568,8 @@ app.post('/api/admin/websites', requireAdmin, async (c) => {
     let transferred=0;
     for(const asset of pending){
       try{
+        const alreadyAttached=await db.queryFirst<any>('SELECT id FROM website_assets WHERE website_id=? AND imagekit_file_id=?',[existingWebsite.id,asset.imagekit_file_id]);
+        if(alreadyAttached){await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);transferred++;continue;}
         await db.execute(
           'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
           ['asset-'+crypto.randomUUID(),existingWebsite.id,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
@@ -614,6 +616,8 @@ app.post('/api/admin/websites', requireAdmin, async (c) => {
   let transferred=0,mediaTransferFailures=0;
   for(const asset of incomingAssets){
     try{
+      const alreadyAttached=await db.queryFirst<any>('SELECT id FROM website_assets WHERE website_id=? AND imagekit_file_id=?',[websiteId,asset.imagekit_file_id]);
+      if(alreadyAttached){await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);transferred++;continue;}
       await db.execute(
         'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
         ['asset-'+crypto.randomUUID(),websiteId,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
