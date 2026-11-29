@@ -182,7 +182,7 @@ export default function App() {
           <ClientDashboardPage navigate={navigate} user={user} onLogout={handleLogout} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
           <ClientDashboardPage navigate={navigate} user={user} />
-            ) : currentPath === '/website-editor' && user ? (
+            ) : currentPath === '/website-editor' && user?.role === 'admin' ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
         ) : prospectRoutes[currentPath] ? (
           <ProspectPreviewPage prospect={prospectRoutes[currentPath]} />
