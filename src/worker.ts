@@ -16,6 +16,7 @@ function renderWebsite(website: any): Response {
  const mapUrl='https://www.google.com/maps/search/?api=1&query='+query, mapEmbed='https://www.google.com/maps?q='+query+'&output=embed';
  const media=(id:string)=>'/media/'+encodeURIComponent(id);
  const preview=website.preview_build_id&&website.preview_key?'<input type="hidden" name="preview_build_id" value="'+e(website.preview_build_id)+'"><input type="hidden" name="preview_key" value="'+e(website.preview_key)+'">':'';
+ const staffOptions=list(c.team||c.doctors).filter((p:any)=>p&&p.staff_id).slice(0,16).map((p:any)=>'<option value="'+e(p.staff_id)+'">'+e(p.name)+'</option>').join('');
  const services=list(c.services).slice(0,24).map((s:any)=>'<article class="card"><h3>'+e(s.name)+'</h3><p>'+e(s.description)+'</p>'+(s.price?'<b>'+e(s.price)+'</b>':'')+'</article>').join('');
  const team=list(c.team||c.doctors).slice(0,16).map((p:any)=>'<article class="person">'+(p.image_asset_id?'<img src="'+media(p.image_asset_id)+'" alt="'+e(p.name)+'">':'')+'<div><h3>'+e(p.name)+'</h3><p>'+e(p.role||p.specialty||'')+'</p><p>'+e(p.bio||'')+'</p></div></article>').join('');
  const gallery=list(c.gallery).slice(0,18).map((g:any)=>{const id=typeof g==='string'?g:g.asset_id;return id?'<img loading="lazy" src="'+media(id)+'" alt="'+e(g.alt||name)+'">':''}).join('');
