@@ -15,22 +15,25 @@ export const DirectMessages:React.FC<{mode:'admin'|'client'}>=({mode})=>{
  const [error,setError]=useState('');
  const [filter,setFilter]=useState('');
  const bottomRef=useRef<HTMLDivElement>(null);
+ const requestSequence=useRef(0);
+ const apiFetch=async(url:string,init?:RequestInit)=>{try{const response=await fetch(url,{...init,credentials:'same-origin',cache:'no-store'});const payload=await response.json().catch(()=>({}));if(!response.ok)throw new Error(payload.message||payload.error||('Request failed with HTTP '+response.status+'.'));return payload;}catch(error:any){if(error instanceof TypeError||error?.message==='Failed to fetch')throw new Error('Could not reach the agency server. Check your connection and refresh.');throw error;}};
  const admin=mode==='admin';
  const loadConversations=useCallback(async()=>{
   if(!admin)return;
-  try{const r=await fetch('/api/admin/messages');const d=await r.json();if(!r.ok)throw new Error(d.message||'Unable to load conversations.');setConversations(d.conversations||[]);setActiveClientId(current=>current||d.conversations?.[0]?.client_id||'');}
+  try{const d=await apiFetch('/api/admin/messages');setConversations(d.conversations||[]);setActiveClientId(current=>current||d.conversations?.[0]?.client_id||'');}
   catch(e:any){setError(e.message||'Unable to load conversations.');}
  },[admin]);
  const loadMessages=useCallback(async(id:string)=>{
   if(admin&&!id)return;
+  const sequence=++requestSequence.current;
   try{
-   const r=await fetch(admin?'/api/admin/messages/'+encodeURIComponent(id):'/api/portal/messages');
-   const d=await r.json();if(!r.ok)throw new Error(d.message||'Unable to load messages.');
+   const d=await apiFetch(admin?'/api/admin/messages/'+encodeURIComponent(id):'/api/portal/messages');
+   if(sequence!==requestSequence.current)return;
    setMessages(d.messages||[]);if(d.client)setActiveClient(d.client);
    if(admin)await loadConversations();
    setError('');
-  }catch(e:any){setError(e.message||'Unable to load messages.');}
-  finally{setLoading(false);}
+  }catch(e:any){if(sequence===requestSequence.current)setError(e.message||'Unable to load messages.');}
+  finally{if(sequence===requestSequence.current)setLoading(false);}
  },[admin,loadConversations]);
  useEffect(()=>{setLoading(true);if(admin){void loadConversations();}else{void loadMessages('');}},[admin,loadConversations,loadMessages]);
  useEffect(()=>{if(admin&&activeClientId){setLoading(true);void loadMessages(activeClientId);}},[admin,activeClientId,loadMessages]);
@@ -40,8 +43,7 @@ export const DirectMessages:React.FC<{mode:'admin'|'client'}>=({mode})=>{
   const body=draft.trim();if(!body||sending|| (admin&&!activeClientId))return;
   setSending(true);setError('');
   try{
-   const r=await fetch(admin?'/api/admin/messages/'+encodeURIComponent(activeClientId):'/api/portal/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:body})});
-   const d=await r.json();if(!r.ok)throw new Error(d.message||'Message could not be sent.');
+   const d=await apiFetch(admin?'/api/admin/messages/'+encodeURIComponent(activeClientId):'/api/portal/messages',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({message:body})});
    setDraft('');setMessages(old=>[...old,d.message]);if(admin)void loadConversations();
   }catch(e:any){setError(e.message||'Message could not be sent.');}
   finally{setSending(false);}
