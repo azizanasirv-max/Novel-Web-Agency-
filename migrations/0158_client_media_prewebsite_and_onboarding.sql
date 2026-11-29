@@ -1,6 +1,4 @@
 -- Persist agency-collected business onboarding details and allow media uploads before website creation.
-ALTER TABLE clients ADD COLUMN onboarding_json TEXT NOT NULL DEFAULT '{}';
-
 CREATE TABLE IF NOT EXISTS client_media_assets (
   id TEXT PRIMARY KEY,
   client_id TEXT NOT NULL REFERENCES clients(id) ON DELETE CASCADE,
