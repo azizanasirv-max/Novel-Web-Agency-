@@ -2,8 +2,12 @@ name: Novel Web Agency - Verify & Deploy
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
+    inputs:
+      deploy_live:
+        description: 'Deploy the production website to Cloudflare (leave false for CI-only runs)'
+        required: true
+        type: boolean
+        default: false
   pull_request:
     branches: [main]
 
@@ -46,7 +50,7 @@ jobs:
 
   deploy:
     needs: verify
-    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.deploy_live == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -67,10 +71,9 @@ jobs:
       - name: Build production assets for deployment
         run: bun run build
 
-      - name: Verify hosted checkout redirect is included and embedded loader is removed
+      - name: Verify no live payment provider checkout is embedded
         run: |
-          grep -q 'checkout-intent' src/backend/app.ts
-          ! grep -R -q 'js.whop.com/static/checkout/loader.js' dist/assets
+          ! grep -R -E -q 'api.whop.com|js.whop.com/static/checkout/loader.js|api.resend.com' dist
 
       - name: Verify deployment and administrator secrets
         run: |
