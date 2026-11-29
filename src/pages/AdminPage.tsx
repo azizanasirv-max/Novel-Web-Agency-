@@ -18,7 +18,7 @@ import {
   ArrowRight,
   Settings
 } from 'lucide-react';
-import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
+import { Prospect, Project, Payment, ClientRequest, ProjectUpdate } from '../shared/types';
 import { AdminMediaPage } from './AdminMediaPage';
 
 const prospectPreviewRecords = [
@@ -34,7 +34,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings' | 'calls' | 'gbp'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'websites' | 'media' | 'projects' | 'payments' | 'requests' | 'settings' | 'gbp'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -689,18 +689,6 @@ Novel Web Agency`;
                     <td className="py-3 px-3"><button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create reusable portal link</button></td>
                   </tr>
                 ))}
-                {prospectPreviewRecords.map(preview => (
-                  <tr key={preview.id} className="border-t border-dashed border-indigo-200 bg-indigo-50/40 dark:border-indigo-900 dark:bg-indigo-950/20">
-                    <td className="py-3 px-3 font-semibold text-slate-900 dark:text-white">{preview.company}<div className="mt-1 text-[10px] font-medium uppercase tracking-wide text-indigo-600">Front-end preview</div></td>
-                    <td className="py-3 px-3 text-slate-700 dark:text-slate-300">{preview.name}<div className="text-[10px] text-slate-500">{preview.phone}</div></td>
-                    <td className="py-3 px-3 font-mono text-slate-500">{preview.email}</td>
-                    <td className="py-3 px-3 font-mono">1 concept</td>
-                    <td className="py-3 px-3"><span className="rounded-full bg-indigo-100 px-2 py-1 text-[10px] font-semibold text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200">Preview only</span></td>
-                    <td className="py-3 px-3 text-[11px] font-semibold text-amber-700">Not converted</td>
-                    <td className="py-3 px-3 text-[11px] text-slate-500">No portal account</td>
-                    <td className="py-3 px-3"><a href={preview.path} target="_blank" rel="noreferrer" className="font-semibold text-indigo-600 underline dark:text-indigo-400">Open concept</a></td>
-                  </tr>
-                ))}
               </tbody>
             </table>
           </div>
@@ -713,9 +701,9 @@ Novel Web Agency`;
 
       {activeTab === 'websites' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-          <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Websites & Concept Previews</h3><p className="text-xs text-slate-500 mt-1">The three concept websites below are front-end-only previews. They are not production website records, are not published to client domains and do not create client portal access.</p></div>
+          <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client websites</h3><p className="text-xs text-slate-500 mt-1">Create one managed website per client. Existing websites are reopened instead of duplicated; client media is attached automatically.</p></div>
           <form onSubmit={handleCreateWebsite} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
-            <select required value={websiteClientId} onChange={e => setWebsiteClientId(e.target.value)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+            <select required value={websiteClientId} onChange={e => {const id=e.target.value;setWebsiteClientId(id);const client=clients.find(x=>x.id===id);if(client){setWebsiteName(client.company+' Website');setWebsiteSlug(String(client.company||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,55));}}} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
               <option value="">Select client</option>
               {clients.map(client => <option key={client.id} value={client.id}>{client.company}</option>)}
             </select>
