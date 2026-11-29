@@ -381,20 +381,12 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
 
   // Create the delivery record at onboarding, so the client has one clear ETA
   // instead of an empty progress tracker. The admin sets working days from scope/budget.
-  const requestedDays=Number((onboarding as any)?.estimated_delivery_days);
-  const deliveryDays=Number.isInteger(requestedDays)&&requestedDays>=1&&requestedDays<=90?requestedDays:null;
-  let dueDate:string|null=null;
-  if(deliveryDays){
-    const cursor=new Date(now);
-    let remaining=deliveryDays;
-    while(remaining>0){cursor.setUTCDate(cursor.getUTCDate()+1);const weekday=cursor.getUTCDay();if(weekday!==0&&weekday!==6)remaining--;}
-    dueDate=cursor.toISOString().slice(0,10);
-  }
+  // Create one delivery record at onboarding. The delivery clock starts only
+  // after the agency confirms the real 50% deposit in the Payments workspace.
   const projectId='project-'+crypto.randomUUID();
-  const depositVerified=String((onboarding as any)?.deposit_status||'')==='verified';
   await db.execute(
     'INSERT INTO projects (id,client_id,website_id,name,status,setup_payment_status,due_date,created_at,updated_at) VALUES (?,?,NULL,?,?,?,?,?,?)',
-    [projectId,clientId,company+' website', 'onboarding',depositVerified?'paid':'pending',dueDate,now,now]
+    [projectId,clientId,company+' website','onboarding','pending',null,now,now]
   );
 
   const adminUser = c.get('user');
@@ -1246,7 +1238,17 @@ app.patch('/api/admin/payments/:id/verify', requireAdmin, async c => {
   const now=new Date().toISOString(),reference=boundedText((await c.req.json().catch(()=>({}))).transaction_reference,160)||payment.transaction_reference||null;
   if(reference){const duplicate=await db.queryFirst<any>("SELECT id FROM payments WHERE transaction_reference=? AND id<>? AND status='succeeded'",[reference,id]);if(duplicate)return c.json({error:'Conflict',message:'This transaction reference is already attached to another confirmed payment.'},409);}
   await db.execute("UPDATE payments SET status='succeeded',transaction_reference=?,verified_by=?,verified_at=?,updated_at=? WHERE id=? AND status='pending'",[reference,c.get('user').id,now,now,id]);
-  await logAuditEvent(db,c.get('user').id,payment.client_id,'EXTERNAL_PAYMENT_CONFIRMED','PAYMENT',id,{amount_cents:payment.amount_cents,currency:payment.currency,payment_method:payment.payment_method},c.req.header('cf-connecting-ip')||null);
+  if(payment.invoice_stage==='deposit'){
+    const client=await db.queryFirst<any>('SELECT business_profile_json FROM clients WHERE id=?',[payment.client_id]);
+    let profile:any={};try{profile=JSON.parse(client?.business_profile_json||'{}')}catch{}
+    const requestedDays=Number(profile.estimated_delivery_days),deliveryDays=Number.isInteger(requestedDays)&&requestedDays>=1&&requestedDays<=90?requestedDays:10;
+    const cursor=new Date(now);let remaining=deliveryDays;
+    while(remaining>0){cursor.setUTCDate(cursor.getUTCDate()+1);const weekday=cursor.getUTCDay();if(weekday!==0&&weekday!==6)remaining--;}
+    const dueDate=cursor.toISOString().slice(0,10);
+    await db.execute("UPDATE projects SET due_date=COALESCE(due_date,?),updated_at=? WHERE client_id=?",[dueDate,now,payment.client_id]);
+    await db.execute("UPDATE projects SET setup_payment_status='paid',updated_at=? WHERE client_id=?",[now,payment.client_id]);
+  }
+  await logAuditEvent(db,c.get('user').id,payment.client_id,'EXTERNAL_PAYMENT_CONFIRMED','PAYMENT',id,{amount_cents:payment.amount_cents,currency:payment.currency,payment_method:payment.payment_method,invoice_stage:payment.invoice_stage},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,message:'Payment manually confirmed after checking the bank or TeleBirr transaction.'});
 });
 
