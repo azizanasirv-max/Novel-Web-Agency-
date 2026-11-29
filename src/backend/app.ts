@@ -356,7 +356,7 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
 
   const db = getDb(c.env?.DB);
-  const { name, company, contact_email } = parse.data;
+  const { name, company, contact_email, service_scope } = parse.data;
   const email = contact_email.trim().toLowerCase();
   const existingUser = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
   if (existingUser && (existingUser.role !== 'client' || existingUser.client_id)) {
@@ -370,8 +370,8 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   const clientId = 'client-' + crypto.randomUUID();
   const userId = existingUser?.id || 'user-client-' + crypto.randomUUID();
   await db.execute(
-    'INSERT INTO clients (id, name, company, contact_email, status, onboarding_stage, payment_stage, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [clientId, name, company, email, 'active', 'invited', 'not_started', now, now]
+    'INSERT INTO clients (id, name, company, contact_email, status, onboarding_stage, payment_stage, service_scope, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [clientId, name, company, email, 'active', 'onboarding', 'not_started', service_scope, now, now]
   );
   if (existingUser) {
     await db.execute('UPDATE users SET name = ?, client_id = ?, updated_at = ? WHERE id = ? AND role = ? AND client_id IS NULL',
@@ -387,6 +387,94 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   await logAuditEvent(db, adminUser.id, clientId, 'CLIENT_CREATED', 'CLIENT', clientId, { company, contact_email: email }, c.req.header('cf-connecting-ip') || null);
   const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   return c.json({ success: true, client, login_link_available: true }, 201);
+});
+
+// Agency assigns service scope during its own onboarding call; clients cannot change this.
+app.patch('/api/admin/clients/:id/service-scope', requireAdmin, async c => {
+  const db=getDb(c.env?.DB), id=c.req.param('id');
+  const body=await c.req.json().catch(()=>({}));
+  const scope=String(body.service_scope||'');
+  if(!['website_only','website_gbp'].includes(scope))return c.json({error:'Validation Error',message:'Choose Website only or Website + GBP.'},400);
+  const client=await db.queryFirst<any>('SELECT id FROM clients WHERE id=?',[id]);
+  if(!client)return c.json({error:'Not Found'},404);
+  const now=new Date().toISOString();
+  await db.execute('UPDATE clients SET service_scope=?,updated_at=? WHERE id=?',[scope,now,id]);
+  if(scope==='website_gbp'){
+    await db.execute("INSERT INTO client_gbp_profiles(client_id,created_at,updated_at) VALUES(?,?,?) ON CONFLICT(client_id) DO UPDATE SET updated_at=excluded.updated_at",[id,now,now]);
+  }
+  await logAuditEvent(db,c.get('user').id,id,'CLIENT_SERVICE_SCOPE_UPDATED','CLIENT',id,{service_scope:scope},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,service_scope:scope});
+});
+
+app.get('/api/admin/gbp', requireAdmin, async c => {
+  const db=getDb(c.env?.DB);
+  const rows=await db.query<any>(`SELECT cl.id AS client_id,cl.company,cl.name,cl.contact_email,cl.service_scope,
+    p.profile_url,p.location_name,p.access_status,p.optimization_status,p.audit_json,p.last_audit_at,p.notes
+    FROM clients cl LEFT JOIN client_gbp_profiles p ON p.client_id=cl.id
+    WHERE cl.service_scope='website_gbp' ORDER BY cl.company`);
+  const tasks=await db.query<any>('SELECT * FROM client_gbp_tasks ORDER BY due_at IS NULL,due_at');
+  const reviews=await db.query<any>('SELECT * FROM client_review_activity ORDER BY review_date DESC,created_at DESC LIMIT 300');
+  return c.json({profiles:rows,tasks,reviews});
+});
+
+app.put('/api/admin/gbp/:clientId', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),id=c.req.param('clientId');
+  const client=await db.queryFirst<any>('SELECT id,service_scope FROM clients WHERE id=?',[id]);
+  if(!client)return c.json({error:'Not Found'},404);
+  if(client.service_scope!=='website_gbp')return c.json({error:'Service Not Included',message:'GBP management is not included in this client package.'},409);
+  const b=await c.req.json().catch(()=>({}));
+  const access=String(b.access_status||'not_requested'),status=String(b.optimization_status||'not_started');
+  if(!['not_requested','requested','granted','restricted','not_applicable'].includes(access)||!['not_started','audit','in_progress','completed','paused'].includes(status))return c.json({error:'Validation Error',message:'Invalid GBP status.'},400);
+  const url=typeof b.profile_url==='string'?b.profile_url.trim().slice(0,1000):'';
+  if(url){try{const u=new URL(url);if(u.protocol!=='https:')throw new Error();}catch{return c.json({error:'Validation Error',message:'Profile URL must be a valid HTTPS URL.'},400);}}
+  const now=new Date().toISOString();
+  await db.execute(`INSERT INTO client_gbp_profiles(client_id,profile_url,location_name,access_status,optimization_status,audit_json,last_audit_at,notes,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET profile_url=excluded.profile_url,location_name=excluded.location_name,access_status=excluded.access_status,optimization_status=excluded.optimization_status,audit_json=excluded.audit_json,last_audit_at=excluded.last_audit_at,notes=excluded.notes,updated_at=excluded.updated_at`,
+    [id,url||null,String(b.location_name||'').slice(0,200)||null,access,status,JSON.stringify(b.audit&&typeof b.audit==='object'?b.audit:{}),b.last_audit_at||null,String(b.notes||'').slice(0,4000)||null,now,now]);
+  await logAuditEvent(db,c.get('user').id,id,'GBP_PROFILE_UPDATED','GBP_PROFILE',id,{access_status:access,optimization_status:status},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true});
+});
+
+app.post('/api/admin/gbp/:clientId/tasks', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),id=c.req.param('clientId');
+  const client=await db.queryFirst<any>("SELECT id FROM clients WHERE id=? AND service_scope='website_gbp'",[id]);
+  if(!client)return c.json({error:'Not Found'},404);
+  const b=await c.req.json().catch(()=>({})),title=String(b.title||'').trim().slice(0,180);
+  if(title.length<3)return c.json({error:'Validation Error',message:'Task title is required.'},400);
+  const now=new Date().toISOString(),taskId='gbp-task-'+crypto.randomUUID();
+  await db.execute('INSERT INTO client_gbp_tasks(id,client_id,task_type,title,description,status,due_at,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',[taskId,id,String(b.task_type||'general').slice(0,40),title,String(b.description||'').slice(0,1000)||null,'pending',b.due_at||null,now,now]);
+  return c.json({success:true,id:taskId},201);
+});
+
+app.patch('/api/admin/gbp/tasks/:id', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),id=c.req.param('id'),b=await c.req.json().catch(()=>({}));
+  const status=String(b.status||'');
+  if(!['pending','in_progress','completed','blocked'].includes(status))return c.json({error:'Validation Error'},400);
+  const now=new Date().toISOString(),done=status==='completed'?now:null;
+  const result=await db.execute('UPDATE client_gbp_tasks SET status=?,completed_at=?,updated_at=? WHERE id=?',[status,done,now,id]);
+  if(!result.changes)return c.json({error:'Not Found'},404);
+  return c.json({success:true});
+});
+
+app.post('/api/admin/clients/:id/reviews', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),id=c.req.param('id');
+  const client=await db.queryFirst<any>("SELECT id FROM clients WHERE id=? AND service_scope='website_gbp'",[id]);
+  if(!client)return c.json({error:'Not Found'},404);
+  const b=await c.req.json().catch(()=>({})),rating=Number(b.rating);
+  if(!Number.isInteger(rating)||rating<1||rating>5)return c.json({error:'Validation Error',message:'Rating must be between 1 and 5.'},400);
+  const reviewId='review-'+crypto.randomUUID(),now=new Date().toISOString();
+  await db.execute('INSERT INTO client_review_activity(id,client_id,review_date,rating,review_text,response_status,response_text,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)',[reviewId,id,b.review_date||null,rating,String(b.review_text||'').slice(0,3000)||null,'needs_response',null,now,now]);
+  return c.json({success:true,id:reviewId},201);
+});
+
+app.patch('/api/admin/reviews/:id', requireAdmin, async c => {
+  const db=getDb(c.env?.DB),id=c.req.param('id'),b=await c.req.json().catch(()=>({}));
+  const status=String(b.response_status||'');
+  if(!['needs_response','drafted','responded','flagged'].includes(status))return c.json({error:'Validation Error'},400);
+  const now=new Date().toISOString();
+  const result=await db.execute('UPDATE client_review_activity SET response_status=?,response_text=?,responded_at=?,updated_at=? WHERE id=?',[status,String(b.response_text||'').slice(0,3000)||null,status==='responded'?now:null,now,id]);
+  if(!result.changes)return c.json({error:'Not Found'},404);
+  return c.json({success:true});
 });
 
 // Admin creates a reusable client portal link. It has no expiry and can be revoked by rotating it.
