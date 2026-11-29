@@ -8,6 +8,7 @@ export const ClientDashboardPage:React.FC<{navigate:(path:string)=>void;user:any
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[section,setSection]=useState('media'),[mediaWebsiteId,setMediaWebsiteId]=useState(''),[mediaAssets,setMediaAssets]=useState<any[]>([]),[bookings,setBookings]=useState<any[]>([]),[enquiries,setEnquiries]=useState<any[]>([]),[mediaFiles,setMediaFiles]=useState<File[]>([]),[mediaBusy,setMediaBusy]=useState(false),[requestTitle,setRequestTitle]=useState(''),[requestDescription,setRequestDescription]=useState(''),[savingRequest,setSavingRequest]=useState(false),[notice,setNotice]=useState(''),[monitoring,setMonitoring]=useState<any>(null),[monitorWebsiteId,setMonitorWebsiteId]=useState(''),[monitorBusy,setMonitorBusy]=useState(false),[requestThreads,setRequestThreads]=useState<Record<string,any[]>>({}),[requestDrafts,setRequestDrafts]=useState<Record<string,string>>({}),[requestThreadBusy,setRequestThreadBusy]=useState<string>(''),[mediaPurpose,setMediaPurpose]=useState('general'),[gbp,setGbp]=useState<any>(null),[loadedSections,setLoadedSections]=useState<Record<string,boolean>>({});
  const load=async()=>{
   setLoading(true);setError('');
+  setLoadedSections({});setProjects([]);setPayments([]);setRequests([]);setGbp(null);
   try{
    // Keep first-entry fast: fetch only the client, assigned website and service scope.
    // Progress, billing and GBP details are loaded only when the client opens those sections.
