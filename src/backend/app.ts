@@ -1225,7 +1225,7 @@ app.post('/api/admin/payments', requireAdmin, async (c) => {
   const clientId=String(body.client_id||''),amount=Number(body.amount_cents);
   const type=String(body.payment_type||'setup'),method=String(body.payment_method||'cbe');
   if(!Number.isSafeInteger(amount)||amount<=0)return c.json({error:'Validation Error',message:'Enter a positive payment amount in cents.'},400);
-  if(!['setup','maintenance_subscription'].includes(type)||!['cbe','telebirr','bank_transfer','cash','other'].includes(method))return c.json({error:'Validation Error',message:'Invalid payment type or method.'},400);
+  if(!['setup','maintenance_subscription'].includes(type)||!['cbe','telebirr'].includes(method))return c.json({error:'Validation Error',message:'Invalid payment type or method.'},400);
   const db=getDb(c.env?.DB),client=await db.queryFirst<any>('SELECT id FROM clients WHERE id=?',[clientId]);
   if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
   const now=new Date().toISOString(),id='payment-'+crypto.randomUUID();
