@@ -1,5 +1,5 @@
 import React,{useEffect,useState} from 'react';
-import {Globe,ArrowUpRight,RefreshCw,CheckCircle2,Briefcase,MessageCircle,FileText,LayoutDashboard,Activity,CreditCard,MessageSquareText,Settings2,Plus} from 'lucide-react';
+import {Globe,ArrowUpRight,RefreshCw,CheckCircle2,Briefcase,MessageCircle,FileText,LayoutDashboard,Activity,CreditCard} from 'lucide-react';
 import {BrandLoader} from '../components/BrandLoader';
 import {WorkspaceShell} from '../components/WorkspaceShell';
 import {DirectMessages} from '../components/DirectMessages';
