@@ -36,13 +36,26 @@ function validateSnapshot(raw: string): { snapshot: Record<string, any> | null; 
   let snapshot: any;
   try { snapshot = JSON.parse(raw || '{}'); } catch { return { snapshot: null, checks: [], error: 'Website content is not valid JSON.' }; }
   if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) return { snapshot: null, checks: [], error: 'Website content must be a JSON object.' };
+  const allowedTemplates = ['clinic','beauty','home_service','hospitality','professional'];
+  const boundedArray = (value:any, maximum:number) => !Array.isArray(value) || value.length <= maximum;
+  const safeText = (value:any, maximum:number) => value === undefined || value === null || (typeof value === 'string' && value.length <= maximum);
   const services = Array.isArray(snapshot.services) ? snapshot.services : [];
+  const team = snapshot.team ?? snapshot.doctors;
   const checks = [
     { name: 'valid_content_schema', passed: true },
     { name: 'snapshot_size', passed: true, bytes },
-    { name: 'service_limit', passed: services.length <= 20, actual: services.length, maximum: 20 },
     { name: 'business_name', passed: typeof snapshot.business_name === 'string' && snapshot.business_name.trim().length > 0 },
-    { name: 'safe_primary_color', passed: !snapshot.primary_color || /^#[0-9a-fA-F]{6}$/.test(snapshot.primary_color) }
+    { name: 'supported_template', passed: snapshot.template === undefined || allowedTemplates.includes(snapshot.template) },
+    { name: 'service_limit', passed: boundedArray(services, 24) && services.every((x:any)=>x && safeText(x.name,160) && safeText(x.description,1200) && safeText(x.price,80)) },
+    { name: 'team_limit', passed: boundedArray(team, 16) && (!Array.isArray(team) || team.every((x:any)=>x && safeText(x.name,160) && safeText(x.role,160) && safeText(x.specialty,160) && safeText(x.bio,1200))) },
+    { name: 'gallery_limit', passed: boundedArray(snapshot.gallery, 18) },
+    { name: 'hours_limit', passed: boundedArray(snapshot.hours, 7) },
+    { name: 'testimonials_limit', passed: boundedArray(snapshot.testimonials, 8) },
+    { name: 'safe_primary_color', passed: !snapshot.primary_color || /^#[0-9a-fA-F]{6}$/.test(snapshot.primary_color) },
+    { name: 'safe_accent_color', passed: !snapshot.accent_color || /^#[0-9a-fA-F]{6}$/.test(snapshot.accent_color) },
+    { name: 'whatsapp_number', passed: !snapshot.whatsapp || (typeof snapshot.whatsapp === 'string' && /^[+0-9 ()-]{7,24}$/.test(snapshot.whatsapp)) },
+    { name: 'language', passed: !snapshot.language || ['en','am'].includes(snapshot.language) },
+    { name: 'safe_maps_url', passed: !snapshot.google_maps_url || (typeof snapshot.google_maps_url === 'string' && /^https:\/\/(www\.)?google\.[^/]+\/maps(?:\/|\?|$)/i.test(snapshot.google_maps_url)) }
   ];
   if (checks.some(check => !check.passed)) return { snapshot: null, checks, error: 'Website validation failed. Correct the failed checks before creating a preview.' };
   return { snapshot, checks };

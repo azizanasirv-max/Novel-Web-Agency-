@@ -4,11 +4,10 @@ import { requireAuth, requireAdmin, Env } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
 import crypto from 'node:crypto';
 import { verifyProviderConnection, executeProviderAction } from './providerAdapters';
-import { verifyGmailSmtp } from './gmailSmtp';
 import { INTEGRATION_CATALOG, EXTERNAL_FEATURES } from '../shared/integrationCatalog';
 import { checkRateLimit } from './rateLimiter';
 
-const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms','resend','gmail_smtp','hubspot','cal.com', ...INTEGRATION_CATALOG.map(p => p.id)]);
+const PROVIDERS = new Set(['other','maps','analytics','messaging','booking','crm','reviews','forms','hubspot','cal.com', ...INTEGRATION_CATALOG.map(p => p.id)]);
 const databaseProvider = (provider: string) => ({
   maps: 'google_maps',
   analytics: 'google_analytics',
@@ -19,8 +18,8 @@ const databaseProvider = (provider: string) => ({
   stripe: 'stripe',
 }[provider] || (INTEGRATION_CATALOG.some(item=>item.id===provider) ? 'other' : provider));
 const canonicalCredentialProvider = (row:any) => String(row?.provider_key || row?.provider || '');
-const FEATURES = new Set(['booking','enquiries','estimates','email','sms','notifications','maps','analytics','chat','crm','scheduling','forms','reviews','other']);
-const NATIVE_FEATURES = new Set(['booking','enquiries','estimates','email','crm','scheduling','forms']);
+const FEATURES = new Set(['booking','enquiries','estimates','sms','notifications','maps','analytics','chat','crm','scheduling','forms','reviews','other']);
+const NATIVE_FEATURES = new Set(['booking','enquiries','estimates','crm','scheduling','forms']);
 const encoder = new TextEncoder();
 const toB64 = (bytes: Uint8Array) => btoa(String.fromCharCode(...bytes));
 const fromB64 = (value: string) => Uint8Array.from(atob(value), c => c.charCodeAt(0));
@@ -351,28 +350,8 @@ export function registerIntegrationRoutes(app: Hono<Env>) {
   });
 
 
-  app.post('/api/integrations/gmail/connect', requireAuth, async c => {
-    const user=c.get('user'),body=await c.req.json().catch(()=>({})),db=getDb(c.env?.DB);
-    const clientId=user.role==='admin'?String(body.client_id||''):String(user.client_id||'');
-    const websiteId=String(body.website_id||''),email=String(body.email||'').trim().toLowerCase(),appPassword=String(body.app_password||'').replace(/\s/g,'');
-    if(!websiteId)return c.json({error:'Validation Error',message:'Select a website first.'},400);
-    if(!clientId)return c.json({error:'Validation Error',message:'This website is not linked to a client. Assign its client first.'},400);
-    if(!/^[^\s@]+@gmail\.com$/i.test(email))return c.json({error:'Validation Error',message:'Enter a valid Gmail address ending in @gmail.com.'},400);
-    if(!/^[a-z0-9]{16}$/i.test(appPassword))return c.json({error:'Validation Error',message:'Enter the complete 16-character Google App Password. Spaces are ignored.'},400);
-    const site=await db.queryFirst('SELECT id,client_id,config_json FROM websites WHERE id=? AND client_id=?',[websiteId,clientId]);
-    if(!site||(user.role==='client'&&clientId!==user.client_id))return c.json({error:'Forbidden'},403);
-    const secret=JSON.stringify({email,appPassword}),test=await verifyGmailSmtp(secret);
-    if(!test.ok)return c.json({error:'Gmail Connection Failed',message:test.message},400);
-    let sealed;try{sealed=await encryptSecret(secret,c.env)}catch(error:any){return c.json({error:'Credential Vault Not Ready',message:error.message},503)}
-    const now=new Date().toISOString(),credentialId='cred-'+crypto.randomUUID(),integrationId=await db.queryFirst('SELECT id FROM website_integrations WHERE website_id=? AND feature=\'email\'',[websiteId]);
-    await db.execute('INSERT INTO client_integration_credentials (id,client_id,website_id,provider,provider_key,label,encrypted_value,iv,created_by,created_at,updated_at,credential_owner,connection_method,connection_status,integration_kind) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',[credentialId,clientId,websiteId,'other','gmail_smtp','Gmail SMTP · '+email,sealed.encrypted_value,sealed.iv,user.id,now,now,user.role==='admin'&&body.credential_owner==='agency'?'agency':'client','api_key','connected','email']);
-    const id=integrationId?.id||'int-'+crypto.randomUUID();
-    if(integrationId)await db.execute("UPDATE website_integrations SET provider='gmail_smtp',credential_owner=?,mode='external',status='connected',credential_id=?,settings_json='{}',updated_at=? WHERE id=?",[user.role==='admin'&&body.credential_owner==='agency'?'agency':'client',credentialId,now,id]);
-    else await db.execute("INSERT INTO website_integrations (id,client_id,website_id,feature,provider,credential_owner,mode,status,credential_id,settings_json,created_at,updated_at) VALUES (?,?,?,'email','gmail_smtp',?,'external','connected',?,'{}',?,?)",[id,clientId,websiteId,user.role==='admin'&&body.credential_owner==='agency'?'agency':'client',credentialId,now,now]);
-    let websiteConfig:any={};try{websiteConfig=JSON.parse(site.config_json||'{}')}catch{};websiteConfig.notification_email=email;await db.execute('UPDATE websites SET config_json=?,updated_at=? WHERE id=? AND client_id=?',[JSON.stringify(websiteConfig),now,websiteId,clientId]);
-    await logAuditEvent(db,user.id,clientId,'GMAIL_EMAIL_CONNECTED','WEBSITE_INTEGRATION',id,{website_id:websiteId},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,message:'Gmail connected and test email accepted.',email,credential_id:credentialId});
-  });
+  app.post('/api/integrations/gmail/connect', requireAuth, c => c.json({error:'Retired',message:'Email provider integrations are paused. Website enquiries and bookings remain available in the client portal.'},410));
+
 
   app.get('/api/integrations/credentials', requireAuth, async c => {
     const user = c.get('user');

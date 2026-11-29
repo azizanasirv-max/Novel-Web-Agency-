@@ -1,4 +1,3 @@
-import { sendGmailSmtp } from './gmailSmtp';
 
 type ProviderResult={ok:boolean;provider:string;message:string;httpStatus?:number;data?:any};
 type JsonObject=Record<string,any>;
@@ -85,15 +84,30 @@ async function googleAccessToken(s:JsonObject):Promise<string>{
  const x=await request('https://oauth2.googleapis.com/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:client,client_secret:secret,refresh_token:refresh,grant_type:'refresh_token'}).toString()});
  return x.response.ok?text(x.data?.access_token,4000):'';
 }
+async function verifyWhatsAppCloud(s:JsonObject):Promise<ProviderResult>{
+ const token=text(s.access_token,4000),id=text(s.phone_number_id,100);
+ if(!token||!/^[0-9]{5,30}$/.test(id))return result('whatsapp_cloud',false,'Enter an access token and valid WhatsApp Phone Number ID.');
+ try{const x=await request('https://graph.facebook.com/v21.0/'+encodeURIComponent(id)+'?fields=id,display_phone_number,verified_name',{headers:{Authorization:'Bearer '+token,Accept:'application/json'}});
+ return result('whatsapp_cloud',x.response.ok,x.response.ok?'WhatsApp Business phone number verified.':cleanError(x.data,'WhatsApp credentials rejected.'),x.response.status,x.response.ok?{display_phone_number:x.data.display_phone_number,verified_name:x.data.verified_name}:undefined);
+ }catch{return result('whatsapp_cloud',false,'WhatsApp API request failed or timed out.');}
+}
+async function sendWhatsAppCloud(s:JsonObject,p:JsonObject):Promise<ProviderResult>{
+ const token=text(s.access_token,4000),id=text(s.phone_number_id,100),to=text(p.to,30).replace(/\D/g,''),template=text(p.template_name,100),language=text(p.language||'en',12);
+ if(!token||!/^[0-9]{5,30}$/.test(id)||!/^[0-9]{8,15}$/.test(to)||!template)return result('whatsapp_cloud',false,'Provide a token, Phone Number ID, international recipient number and approved template name.');
+ const components=Array.isArray(p.components)?p.components.slice(0,10):[];
+ try{const x=await request('https://graph.facebook.com/v21.0/'+encodeURIComponent(id)+'/messages',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({messaging_product:'whatsapp',to,type:'template',template:{name:template,language:{code:language},...(components.length?{components}:{})}})});
+ return result('whatsapp_cloud',x.response.ok,x.response.ok?'WhatsApp template accepted by Meta; delivery is asynchronous.':cleanError(x.data,'WhatsApp message rejected.'),x.response.status,x.response.ok?{message_id:x.data?.messages?.[0]?.id}:undefined);
+ }catch{return result('whatsapp_cloud',false,'WhatsApp send request failed or timed out.');}
+}
 export async function verifyProviderConnection(feature:string,providerName:string,secret:string,settings:any={}):Promise<ProviderResult>{
  const s=secretObject(secret),cfg=object(settings);
- if(providerName==='twilio')return verifyTwilio(s);
- if(providerName==='telnyx')return verifyTelnyx(s);
- if(providerName==='geoapify')return verifyGeoapify(s);
- if(providerName==='locationiq')return verifyLocationIq(s);
+ if(providerName==='whatsapp_cloud')return verifyWhatsAppCloud(s);
+ 
+ 
+ 
  if(providerName==='google_places')return verifyGooglePlaces(s);
- if(providerName==='posthog')return verifyPosthog(s);
- if(providerName==='chatwoot')return verifyChatwoot(s,cfg);
+ 
+ 
  if(providerName==='google_business_profile'){
   const token=await googleAccessToken(s),account=text(s.account_id,180),location=text(s.location_id,180);
   if(!token||!account||!location)return result(providerName,false,'GBP requires a valid OAuth access token (or refresh token, client ID and client secret), account ID and location ID.');
@@ -205,26 +219,12 @@ async function googleBusinessProfileAction(s:JsonObject,action:string,p:JsonObje
 
 export async function executeProviderAction(input:{feature:string;provider:string;secret:string;action:string;payload:any;settings?:any}):Promise<ProviderResult>{
  const {feature,provider,secret,action,payload,settings={}}=input,s=secretObject(secret),p=object(payload),cfg=object(settings);
- if(provider==='gmail_smtp'&&feature==='email'&&action==='send_email'){
-  const r=await sendGmailSmtp(secret,{to:Array.isArray(p.to)?String(p.to[0]||''):String(p.to||''),subject:text(p.subject,180),text:text(p.text,10000),replyTo:text(p.reply_to,180)});
-  return result(provider,r.ok,r.message,r.ok?250:502);
- }
- if((provider==='messaging'||provider==='resend')&&feature==='email'&&action==='send_email'){
-  const key=text(s.apiKey||s.api_key,2000),to=Array.isArray(p.to)?p.to.filter((v:any)=>typeof v==='string').slice(0,10):[text(p.to,180)],from=text(p.from||cfg.from||'onboarding@resend.dev',240),subject=text(p.subject,200),body=text(p.text,10000);
-  if(!key||!to.length||to.some((v:string)=>!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from)||!subject||!body)return result(provider,false,'Email action requires a valid recipient, sender, subject and message.');
-  try{const x=await request('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({from,to,subject,text:body,...(p.reply_to?{reply_to:text(p.reply_to,240)}:{})})});
-   return result(provider,x.response.ok,x.response.ok?'Email accepted by Resend.':cleanError(x.data,'Resend rejected the email request.'),x.response.status,x.response.ok?{id:x.data?.id}:undefined);}
-  catch{return result(provider,false,'Resend email request failed or timed out.');}
- }
- if(feature==='sms'&&action==='send_sms'){
-  if(provider==='twilio')return sendTwilioSms(s,p);
-  if(provider==='telnyx')return sendTelnyxSms(s,p);
- }
- if(feature==='maps'&&action==='geocode'&&['geoapify','locationiq'].includes(provider))return geocode(provider,s,p);
- if(feature==='maps'&&action==='route'&&['geoapify','locationiq'].includes(provider))return routeMap(provider,s,p);
+ if(feature==='chat'&&provider==='whatsapp_cloud'&&action==='send_template')return sendWhatsAppCloud(s,p);
+ 
+ 
  if(feature==='reviews'&&provider==='google_places'&&action==='lookup_reviews')return lookupGoogleReviews(s,p);
- if(feature==='analytics'&&provider==='posthog'&&action==='track_event')return trackPosthog(s,p);
- if(feature==='chat'&&provider==='chatwoot')return chatwootAction(s,cfg,action,p);
+ 
+ 
  if(feature==='reviews'&&provider==='google_business_profile')return googleBusinessProfileAction(s,action,p);
  return result(provider,false,'This provider does not support the requested feature/action combination.');
 }
