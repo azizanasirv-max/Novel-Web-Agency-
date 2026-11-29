@@ -37,7 +37,7 @@ interface AdminPageProps {
 }
 
 export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings' | 'calls'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'prospects' | 'clients' | 'orders' | 'services' | 'websites' | 'production-engine' | 'integrations-storage' | 'projects' | 'payments' | 'requests' | 'settings' | 'calls' | 'gbp'>('overview');
   
   const [overview, setOverview] = useState<any>(null);
   const [clients, setClients] = useState<any[]>([]);
@@ -55,6 +55,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [projectUpdateVisibility, setProjectUpdateVisibility] = useState<'client' | 'internal'>('client');
   const [projectOperationsMessage, setProjectOperationsMessage] = useState<string | null>(null);
   const [payments, setPayments] = useState<Payment[]>([]);
+  const [gbpData,setGbpData]=useState<any>({profiles:[],tasks:[],reviews:[]});
   const [requests, setRequests] = useState<ClientRequest[]>([]);
   const [requestThreads,setRequestThreads]=useState<Record<string,any[]>>({});
   const [requestDrafts,setRequestDrafts]=useState<Record<string,string>>({});
@@ -121,7 +122,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes, orderPackagesRes, ordersRes] = await Promise.all([
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes, orderPackagesRes, ordersRes, gbpRes] = await Promise.all([
         fetch('/api/admin/overview'),
         fetch('/api/admin/clients'),
         fetch('/api/admin/websites'),
@@ -130,7 +131,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
         fetch('/api/admin/payments'),
         fetch('/api/admin/client-requests'),
         fetch('/api/admin/whop-checkout-links'),
-        fetch('/api/admin/order-packages'), fetch('/api/admin/orders')
+        fetch('/api/admin/order-packages'), fetch('/api/admin/orders'), fetch('/api/admin/gbp')
       ]);
 
       if (ovRes.ok) {
@@ -170,7 +171,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
         setRequests(d.requests || []);
       }
       if (orderPackagesRes.ok) { const d=await orderPackagesRes.json(); setOrderPackages((d.packages||[]).map((p:any)=>({...p,price_usd:(p.price_cents/100).toFixed(2)}))); }
-      if (ordersRes.ok) { const d=await ordersRes.json(); setOrders(d.orders||[]); } const hcRes=await fetch('/api/admin/hosting-cancellations'); if(hcRes.ok){const hc=await hcRes.json();setHostingCancellations(hc.requests||[]);}
+      if (ordersRes.ok) { const d=await ordersRes.json(); setOrders(d.orders||[]); } if(gbpRes.ok){setGbpData(await gbpRes.json());} const hcRes=await fetch('/api/admin/hosting-cancellations'); if(hcRes.ok){const hc=await hcRes.json();setHostingCancellations(hc.requests||[]);}
       if (whopLinksRes.ok) {
         const d = await whopLinksRes.json();
         const values = Object.fromEntries((d.links || []).map((item: any) => [item.plan_key, item.checkout_url || '']));
@@ -317,6 +318,20 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
     }
   };
 
+  const updateClientServiceScope = async (clientId:string,service_scope:'website_only'|'website_gbp') => {
+    try { const r=await fetch('/api/admin/clients/'+encodeURIComponent(clientId)+'/service-scope',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({service_scope})}); const d=await r.json(); if(!r.ok)throw new Error(d.message||'Could not update service scope.'); await fetchAllData(); }
+    catch(e:any){setClientActionMessage(e.message||'Could not update service scope.');}
+  };
+  const saveGbpProfile = async (profile:any,changes:any) => {
+    const body={profile_url:profile.profile_url||'',location_name:profile.location_name||'',access_status:profile.access_status||'not_requested',optimization_status:profile.optimization_status||'not_started',notes:profile.notes||'',audit:{} ,...changes};
+    const r=await fetch('/api/admin/gbp/'+encodeURIComponent(profile.client_id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d=await r.json();if(!r.ok)throw new Error(d.message||'Could not save GBP profile.');await fetchAllData();
+  };
+  const addGbpTask = async (clientId:string) => {
+    const title=window.prompt('Task for this GBP client:');if(!title?.trim())return;
+    const r=await fetch('/api/admin/gbp/'+encodeURIComponent(clientId)+'/tasks',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title})});
+    const d=await r.json();if(!r.ok){setOrderMessage(d.message||'Could not add task.');return;}await fetchAllData();
+  };
   const handleCreateClientLoginLink = async (client: any) => {
     setClientActionMessage(null);
     setInvitationCopied(false);
@@ -406,27 +421,14 @@ Novel Web Agency`;
   };
 
   const handleCreatePayment = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setPaymentMessage(null);
-    const amount = Number(paymentAmount);
-    if (!Number.isSafeInteger(amount) || amount <= 0) {
-      setPaymentMessage('Enter the amount in cents as a positive whole number.');
-      return;
-    }
+    e.preventDefault();setPaymentMessage(null);
+    const amount=Number(paymentAmount);
+    if(!Number.isFinite(amount)||amount<=0){setPaymentMessage('Enter a valid invoice amount.');return;}
     try {
-      const res = await fetch('/api/admin/payments', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ client_id: paymentClientId, amount_cents: amount, currency: 'USD', payment_type: paymentType, status: paymentStatus })
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Payment record creation failed.');
-      setPaymentMessage('Payment record saved.');
-      setPaymentAmount('');
-      await fetchAllData();
-    } catch (err: any) {
-      setPaymentMessage(err.message || 'Payment record creation failed.');
-    }
+      const res=await fetch('/api/admin/payments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:paymentClientId,amount_cents:Math.round(amount*100),currency:'ETB',payment_type:paymentType,payment_method:(document.getElementById('external-payment-method') as HTMLSelectElement)?.value||'cbe',invoice_reference:(document.getElementById('external-invoice-reference') as HTMLInputElement)?.value||''})});
+      const data=await res.json();if(!res.ok)throw new Error(data.message||'Payment record creation failed.');
+      setPaymentMessage('External invoice/payment record saved as pending. Confirm only after checking the actual transaction.');setPaymentAmount('');await fetchAllData();
+    } catch(err:any){setPaymentMessage(err.message||'Payment record creation failed.');}
   };
 
   const handleQualifyProspect = async (prospect: Prospect) => {
@@ -555,6 +557,7 @@ Novel Web Agency`;
         { id: 'production-engine', label: 'Production Engine', icon: Globe, count: websites.length },
         { id: 'integrations-storage', label: 'Integrations & Storage', icon: Database },
         { id: 'projects', label: 'Projects', icon: Briefcase, count: projects.length },
+        { id: 'gbp', label: 'GBP & reputation', icon: Globe, count: gbpData.profiles?.length||0 },
         { id: 'payments', label: 'Payments', icon: DollarSign, count: payments.length },
         { id: 'requests', label: 'Requests', icon: Send, count: requests.length },
         { id: 'settings', label: 'Settings', icon: Settings }
@@ -716,6 +719,7 @@ Novel Web Agency`;
                   <th className="py-3 px-3">Websites</th>
                   <th className="py-3 px-3">Client status</th>
                   <th className="py-3 px-3">Onboarding stage</th>
+                  <th className="py-3 px-3">Service scope</th>
                   <th className="py-3 px-3">Access</th>
                   <th className="py-3 px-3">Live guidance</th>
                 </tr>
@@ -733,6 +737,7 @@ Novel Web Agency`;
                       </select>
                     </td>
                     <td className="py-3 px-3 text-[11px] font-semibold"><span className={c.onboarding_stage === 'existing' || c.onboarding_stage === 'complete' ? 'text-emerald-700' : 'text-amber-700'}>{({invited:'Invitation sent',portfolio:'Portfolio',business_info:'Business information',contract:'Contract',contract_hold:'Contract on hold',payment:'Payment step',onboarding:'Onboarding',complete:'Onboarded',existing:'Existing client'} as Record<string,string>)[c.onboarding_stage || 'existing'] || 'Existing client'}</span></td>
+                    <td className="py-3 px-3"><select aria-label={`Service scope for ${c.company}`} value={c.service_scope||'website_only'} onChange={e=>void updateClientServiceScope(c.id,e.target.value as 'website_only'|'website_gbp')} className="rounded border bg-transparent p-1 text-[10px]"><option value="website_only">Website only</option><option value="website_gbp">Website + GBP</option></select></td>
                     <td className="py-3 px-3"><button onClick={() => handleCreateClientLoginLink(c)} className="px-2.5 py-1 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-semibold whitespace-nowrap">Create reusable portal link</button></td>
                   </tr>
                 ))}
@@ -897,10 +902,18 @@ Novel Web Agency`;
       )}
 
       {/* TAB 5: PAYMENTS */}
+      {activeTab === 'gbp' && (
+        <div className="space-y-5 rounded-xl border bg-white p-6 dark:bg-slate-900">
+          <div><h3 className="text-lg font-semibold">Google Business Profile & reputation management</h3><p className="mt-1 text-xs text-slate-500">Manual-first client operations. Profile access, optimization tasks and review-response tracking are recorded here; no Google API connection is assumed.</p></div>
+          {(gbpData.profiles||[]).length===0?<p className="rounded-lg bg-slate-50 p-4 text-sm text-slate-500">No clients have Website + GBP assigned yet. Choose that scope in the Clients tab during onboarding.</p>:(gbpData.profiles||[]).map((p:any)=><article key={p.client_id} className="space-y-3 rounded-xl border p-4"><div className="flex flex-wrap items-center justify-between gap-2"><div><b>{p.company}</b><p className="text-xs text-slate-500">{p.contact_email}</p></div><button onClick={()=>void addGbpTask(p.client_id)} className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white">Add task</button></div><div className="grid gap-2 sm:grid-cols-3"><input defaultValue={p.profile_url||''} placeholder="Google profile URL" onBlur={e=>void saveGbpProfile(p,{profile_url:e.target.value})} className="rounded border p-2 text-xs"/><select value={p.access_status||'not_requested'} onChange={e=>void saveGbpProfile(p,{access_status:e.target.value})} className="rounded border p-2 text-xs"><option value="not_requested">Access not requested</option><option value="requested">Access requested</option><option value="granted">Access granted</option><option value="restricted">Restricted</option><option value="not_applicable">Not applicable</option></select><select value={p.optimization_status||'not_started'} onChange={e=>void saveGbpProfile(p,{optimization_status:e.target.value})} className="rounded border p-2 text-xs"><option value="not_started">Not started</option><option value="audit">Audit</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="paused">Paused</option></select></div><div className="space-y-2">{(gbpData.tasks||[]).filter((t:any)=>t.client_id===p.client_id).map((t:any)=><div key={t.id} className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-xs"><span>{t.title}</span><select value={t.status} onChange={async e=>{await fetch('/api/admin/gbp/tasks/'+encodeURIComponent(t.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:e.target.value})});await fetchAllData();}} className="rounded border p-1 text-xs"><option value="pending">Pending</option><option value="in_progress">In progress</option><option value="completed">Completed</option><option value="blocked">Blocked</option></select></div>)}</div></article>)}
+          <div className="rounded-xl border p-4"><h4 className="font-semibold">Reputation activity</h4><p className="mt-1 text-xs text-slate-500">Log and track reviews and responses. Encourage genuine, unbiased customer feedback only.</p>{(gbpData.reviews||[]).map((r:any)=><div key={r.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-3 text-xs"><span>{clients.find(c=>c.id===r.client_id)?.company||r.client_id} · {r.rating}/5 · {r.review_text||'Review logged'}</span><select value={r.response_status} onChange={async e=>{await fetch('/api/admin/reviews/'+encodeURIComponent(r.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({response_status:e.target.value,response_text:r.response_text||''})});await fetchAllData();}} className="rounded border p-1"><option value="needs_response">Needs response</option><option value="drafted">Drafted</option><option value="responded">Responded</option><option value="flagged">Flagged</option></select></div>)}</div>
+        </div>
+      )}
+
       {activeTab === 'payments' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Payments & Subscriptions</h3>
-          <p className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-600 dark:border-slate-700 dark:bg-slate-800">Manual payment entry is disabled. Agency project payments and balances are updated only from verified Whop webhook events. Use Client Orders to review each project's deposit and outstanding balance.</p>
+          <form onSubmit={handleCreatePayment} className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-5"><select required value={paymentClientId} onChange={e=>setPaymentClientId(e.target.value)} className="rounded-lg border bg-transparent p-2 text-xs"><option value="">Choose client</option>{clients.map(c=><option key={c.id} value={c.id}>{c.company}</option>)}</select><input required type="number" min="0.01" step="0.01" value={paymentAmount} onChange={e=>setPaymentAmount(e.target.value)} placeholder="Invoice amount (ETB)" className="rounded-lg border bg-transparent p-2 text-xs"/><select id="external-payment-method" className="rounded-lg border bg-transparent p-2 text-xs"><option value="cbe">CBE</option><option value="telebirr">TeleBirr</option></select><input id="external-invoice-reference" placeholder="Invoice reference (optional)" className="rounded-lg border bg-transparent p-2 text-xs"/><button type="submit" className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white">Record external invoice</button></form>
           {paymentMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800">{paymentMessage}</div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -928,7 +941,7 @@ Novel Web Agency`;
                           {pay.status}
                         </span>
                       </td>
-                      <td className="py-3 px-3 text-slate-400">{pay.whop_transaction_id || 'manual_record'}</td>
+                      <td className="py-3 px-3 text-slate-400">{pay.transaction_reference || pay.invoice_reference || pay.whop_transaction_id || '—'}{pay.status==='pending'&&<div className="mt-2 flex gap-1"><button onClick={async()=>{if(!window.confirm('Have you verified this CBE/TeleBirr transaction in the actual account?'))return;const r=await fetch('/api/admin/payments/'+encodeURIComponent(pay.id)+'/verify',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({transaction_reference:window.prompt('Transaction reference (optional):')||''})});const d=await r.json();if(!r.ok){setPaymentMessage(d.message||'Could not confirm payment.');return;}setPaymentMessage('Payment confirmed.');await fetchAllData();}} className="rounded bg-emerald-700 px-2 py-1 text-[10px] text-white">Confirm paid</button><button onClick={async()=>{if(!window.confirm('Reject this pending payment record?'))return;await fetch('/api/admin/payments/'+encodeURIComponent(pay.id)+'/reject',{method:'PATCH'});await fetchAllData();}} className="rounded border px-2 py-1 text-[10px]">Reject</button></div>}</td>
                     </tr>
                   );
                 })}
