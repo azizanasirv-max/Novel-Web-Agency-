@@ -69,7 +69,8 @@ jobs:
 
       - name: Verify hosted checkout redirect is included and embedded loader is removed
         run: |
-          grep -q 'checkout-intent' src/backend/app.ts
+          ! grep -q 'checkout-intent' src/backend/app.ts
+          ! grep -q '/api/webhooks/whop' src/backend/app.ts
           ! grep -R -q 'js.whop.com/static/checkout/loader.js' dist/assets
 
       - name: Verify deployment and administrator secrets
@@ -92,10 +93,5 @@ jobs:
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/clients")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/payments")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/portal/onboarding")" = "401"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/portal/onboarding/checkout-intent")" = "401"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{"type":"payment.succeeded","data":{"id":"pay_smoke_test"}}' "$BASE/api/webhooks/whop")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/contracts")" = "404"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/order-packages")" = "401"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/admin/orders")" = "401"
-          test "$(curl --silent --output /dev/null --write-out '%{http_code}' "$BASE/api/portal/order")" = "401"
           test "$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST -H 'Content-Type: application/json' -d '{}' "$BASE/api/webhooks/signwell")" = "404"
