@@ -88,7 +88,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       setEnquiries(enquiryData.enquiries || []);
       setIntegrations(integrationData.credentials || []);
       setProviderCatalogue((catalogueData.providers||[]).filter((item:any)=>item.enabled&&item.client_credentials_allowed!==false&&!item.agencySetupOnly));
-      setMediaAssets((mediaData.assets||[]).filter((asset:any)=>asset.approval_status!=='rejected'));
+      setMediaAssets((mediaData.assets||[]).filter((asset:any)=>asset.approval_status==='approved'));
     } catch (e: any) { setMessage(e.message); }
     finally { setBusy(false); }
   };
