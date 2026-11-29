@@ -2,7 +2,6 @@ import { Hono } from 'hono';
 import { getDb } from './db';
 import { Env, requireAdmin, requireAuth } from './middleware/authMiddleware';
 import { logAuditEvent } from './auth';
-import { registerSourceEngineRoutes } from './sourceEngine';
 import { notifyWebsiteOwner } from './notifications';
 
 const MAX_SNAPSHOT_BYTES = 64 * 1024;
@@ -49,8 +48,7 @@ function validateSnapshot(raw: string): { snapshot: Record<string, any> | null; 
 }
 
 export function registerProductionEngineRoutes(app: Hono<Env>) {
-  // Keep the isolated build/provisioning backend; the production UI no longer exposes source editing.
-  registerSourceEngineRoutes(app);
+  // Managed snapshot build, preview approval and publishing routes only.
   app.get('/api/admin/websites/:id/builds', requireAdmin, async c => {
     const db = getDb(c.env?.DB);
     const website = await db.queryFirst<any>('SELECT id FROM websites WHERE id = ?', [c.req.param('id')]);
