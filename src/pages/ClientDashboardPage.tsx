@@ -7,6 +7,7 @@ import {DirectMessages} from '../components/DirectMessages';
 export const ClientDashboardPage:React.FC<{navigate:(path:string)=>void;user:any;onLogout?:()=>void}> = ({navigate,user,onLogout})=>{
  const [client,setClient]=useState<any>(null),[websites,setWebsites]=useState<any[]>([]),[services,setServices]=useState<any[]>([]),[projects,setProjects]=useState<any[]>([]),[payments,setPayments]=useState<any[]>([]);
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[section,setSection]=useState('overview'),[mediaWebsiteId,setMediaWebsiteId]=useState(''),[mediaAssets,setMediaAssets]=useState<any[]>([]),[bookings,setBookings]=useState<any[]>([]),[enquiries,setEnquiries]=useState<any[]>([]),[mediaBatches,setMediaBatches]=useState<any[]>([{id:1,purpose:'general',files:[]}]),[mediaBusy,setMediaBusy]=useState(false),[notice,setNotice]=useState(''),[monitoring,setMonitoring]=useState<any>(null),[monitorWebsiteId,setMonitorWebsiteId]=useState(''),[monitorBusy,setMonitorBusy]=useState(false),[gbp,setGbp]=useState<any>(null),[gbpReports,setGbpReports]=useState<any[]>([]),[loadedSections,setLoadedSections]=useState<Record<string,boolean>>({});
+ const [websiteBuilds,setWebsiteBuilds]=useState<Record<string,any[]>>({}),[websiteBuildLoading,setWebsiteBuildLoading]=useState(false),[websiteBuildError,setWebsiteBuildError]=useState(''),[websiteApprovalBusy,setWebsiteApprovalBusy]=useState(''),[websiteRefreshKey,setWebsiteRefreshKey]=useState(0);
  const load=async()=>{
   if(!client)setLoading(true);setError('');
   setLoadedSections({});
