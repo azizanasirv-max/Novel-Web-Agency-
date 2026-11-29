@@ -504,11 +504,7 @@ Novel Web Agency`;
                 {overview?.published_websites ?? websites.length}
               </div>
             </div>
-            <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
-              <div className="text-xs font-medium text-slate-500">Estimated Monthly Recurring Revenue</div>
-              <div className="text-2xl font-bold font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-                ${overview?.mrr_usd ?? 0}/mo
-              </div>
+
               <div className="text-[10px] text-slate-500">Based on each client's latest successful maintenance payment; cancellations are not yet synchronized from a payment provider.</div>
             </div>
           </div>
@@ -668,7 +664,7 @@ Novel Web Agency`;
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client websites</h3><p className="text-xs text-slate-500 mt-1">Create one managed website per client. Existing websites are reopened instead of duplicated; client media is attached automatically.</p></div>
           <form onSubmit={handleCreateWebsite} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
-            <select required value={websiteClientId} onChange={e => {const id=e.target.value;setWebsiteClientId(id);const client=clients.find(x=>x.id===id);if(client){setWebsiteName(client.company+' Website');setWebsiteSlug(String(client.company||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,55));}}} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
+            <select required value={websiteClientId} onChange={e => {const id=e.target.value;setWebsiteClientId(id);const client=clients.find(x=>x.id===id);if(client){setWebsiteName(client.company+' Website');const generated=String(client.company||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'').slice(0,55);setWebsiteSlug(generated||('client-'+String(client.id).slice(-8)));}}} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs">
               <option value="">Select client</option>
               {clients.map(client => <option key={client.id} value={client.id}>{client.company}</option>)}
             </select>
