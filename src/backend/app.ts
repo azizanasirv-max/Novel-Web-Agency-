@@ -138,6 +138,7 @@ app.use('/api/*', async (c, next) => {
     '/api/portal/order/maintenance-checkout',
     '/api/portal/order/agreement-email'
   ]);
+  if (retired.has(c.req.path) && !c.get('user')) return c.json({ error: 'Unauthorized', message: 'Authentication is required.' }, 401);
   if (retired.has(c.req.path)) return c.json({ error: 'Payment Service Paused', message: 'Online payment is temporarily unavailable while Novel Web Agency evaluates local Ethiopian payment methods. No payment has been requested or taken.' }, 410);
   await next();
 });
