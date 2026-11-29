@@ -640,6 +640,18 @@ app.get('/api/portal/my-client', requireAuth, async (c) => {
   return c.json({ client });
 });
 
+app.get('/api/portal/gbp', requireAuth, async c => {
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT service_scope FROM clients WHERE id=?',[user.client_id]);
+  if(client?.service_scope!=='website_gbp')return c.json({included:false,profile:null,tasks:[],reviews:[]});
+  const profile=await db.queryFirst<any>('SELECT profile_url,location_name,access_status,optimization_status,audit_json,last_audit_at,notes FROM client_gbp_profiles WHERE client_id=?',[user.client_id]);
+  const tasks=await db.query<any>('SELECT id,title,description,status,due_at,completed_at FROM client_gbp_tasks WHERE client_id=? ORDER BY due_at IS NULL,due_at',[user.client_id]);
+  const reviews=await db.query<any>('SELECT id,review_date,rating,review_text,response_status,response_text,responded_at FROM client_review_activity WHERE client_id=? ORDER BY review_date DESC,created_at DESC LIMIT 100',[user.client_id]);
+  return c.json({included:true,profile,tasks,reviews});
+});
+
 /**
  * Client Portal: List Websites Belonging Strictly to Current Client Tenant
  */
