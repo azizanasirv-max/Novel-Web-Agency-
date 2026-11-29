@@ -440,6 +440,28 @@ app.put('/api/admin/gbp/:clientId', requireAdmin, async c => {
   return c.json({success:true});
 });
 
+app.get('/api/portal/gbp/reports',requireAuth,async c=>{
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>("SELECT service_scope FROM clients WHERE id=?",[user.client_id]);
+  if(client?.service_scope!=='website_gbp')return c.json({reports:[]});
+  return c.json({reports:await db.query<any>('SELECT id,report_month,summary,work_completed,next_steps,created_at FROM client_gbp_monthly_reports WHERE client_id=? ORDER BY report_month DESC',[user.client_id])});
+});
+app.post('/api/admin/gbp/:clientId/reports',requireAdmin,async c=>{
+  const clientId=c.req.param('clientId')||'',db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>("SELECT id FROM clients WHERE id=? AND service_scope='website_gbp'",[clientId]);
+  if(!client)return c.json({error:'Not Found',message:'GBP client not found.'},404);
+  const b=await c.req.json().catch(()=>({}));
+  const month=String(b.report_month||'');
+  const summary=String(b.summary||'').trim().slice(0,2000);
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||summary.length<10)return c.json({error:'Validation Error',message:'Choose a valid report month and enter a summary of at least 10 characters.'},400);
+  const id='gbp-report-'+crypto.randomUUID(),now=new Date().toISOString();
+  await db.execute('INSERT INTO client_gbp_monthly_reports(id,client_id,report_month,summary,work_completed,next_steps,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id,report_month) DO UPDATE SET summary=excluded.summary,work_completed=excluded.work_completed,next_steps=excluded.next_steps,created_by=excluded.created_by,updated_at=excluded.updated_at',[id,clientId,month,summary,String(b.work_completed||'').slice(0,4000)||null,String(b.next_steps||'').slice(0,3000)||null,c.get('user').id,now,now]);
+  await logAuditEvent(db,c.get('user').id,clientId,'GBP_MONTHLY_REPORT_PUBLISHED','GBP_REPORT',id,{report_month:month},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,id},201);
+});
+
 app.post('/api/admin/gbp/:clientId/tasks', requireAdmin, async c => {
   const db=getDb(c.env?.DB),id=c.req.param('clientId');
   const client=await db.queryFirst<any>("SELECT id FROM clients WHERE id=? AND service_scope='website_gbp'",[id]);
@@ -1303,6 +1325,22 @@ app.put('/api/admin/client-requests/:id', requireAdmin, async (c) => {
   const updated = await db.queryFirst<ClientRequest>('SELECT * FROM client_requests WHERE id = ?', [id]);
   await logAuditEvent(db, c.get('user').id, existing.client_id, 'CLIENT_REQUEST_UPDATED', 'CLIENT_REQUEST', id, parse.data, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, request: updated });
+});
+
+app.post('/api/admin/client-requests', requireAdmin, async c => {
+  const body=await c.req.json().catch(()=>({}));
+  const clientId=typeof body.client_id==='string'?body.client_id:'';
+  const title=typeof body.title==='string'?body.title.trim():'';
+  const description=typeof body.description==='string'?body.description.trim():'';
+  if(!clientId||title.length<3||title.length>160||description.length<8||description.length>4000)
+    return c.json({error:'Validation Error',message:'Choose a client and provide a subject and details.'},400);
+  const db=getDb(c.env?.DB),client=await db.queryFirst<any>('SELECT id FROM clients WHERE id=?',[clientId]);
+  if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
+  const id='req-'+crypto.randomUUID(),now=new Date().toISOString();
+  await db.execute('INSERT INTO client_requests(id,client_id,website_id,title,description,status,agency_response,created_at,updated_at) VALUES(?,?,NULL,?,?,\'submitted\',NULL,?,?)',[id,clientId,title,description,now,now]);
+  const request=await db.queryFirst<ClientRequest>('SELECT * FROM client_requests WHERE id=?',[id]);
+  await logAuditEvent(db,c.get('user').id,clientId,'AGENCY_REQUEST_SENT','CLIENT_REQUEST',id,null,c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,request},201);
 });
 
 app.get('/api/portal/client-requests', requireAuth, async (c) => {

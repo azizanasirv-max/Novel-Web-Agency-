@@ -57,7 +57,7 @@ export async function sessionMiddleware(c: Context<Env>, next: Next) {
   const requestedScope = new URL(c.req.url).searchParams.get('scope');
   const scope: 'admin' | 'client' | null =
     path.startsWith('/api/admin/') || path === '/api/admin' ? 'admin' :
-    path.startsWith('/api/portal/') || path === '/api/portal' ? 'client' :
+    path.startsWith('/api/portal/') || path === '/api/portal' ? (requestedScope === 'admin' ? 'admin' : 'client') :
     path.startsWith('/api/calls/') ? (requestedScope === 'admin' ? 'admin' : 'client') :
     path.startsWith('/api/integrations/') ? (requestedScope === 'admin' ? 'admin' : 'client') :
     path.startsWith('/api/media/') ? (requestedScope === 'admin' ? 'admin' : 'client') :
