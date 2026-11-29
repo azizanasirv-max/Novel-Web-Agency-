@@ -1244,6 +1244,7 @@ app.patch('/api/admin/payments/:id/verify', requireAdmin, async c => {
   if(payment.status==='succeeded')return c.json({success:true,message:'Payment was already confirmed.'});
   if(payment.status!=='pending')return c.json({error:'Conflict',message:'Only pending payments can be confirmed.'},409);
   const now=new Date().toISOString(),reference=boundedText((await c.req.json().catch(()=>({}))).transaction_reference,160)||payment.transaction_reference||null;
+  if(reference){const duplicate=await db.queryFirst<any>("SELECT id FROM payments WHERE transaction_reference=? AND id<>? AND status='succeeded'",[reference,id]);if(duplicate)return c.json({error:'Conflict',message:'This transaction reference is already attached to another confirmed payment.'},409);}
   await db.execute("UPDATE payments SET status='succeeded',transaction_reference=?,verified_by=?,verified_at=?,updated_at=? WHERE id=? AND status='pending'",[reference,c.get('user').id,now,now,id]);
   await logAuditEvent(db,c.get('user').id,payment.client_id,'EXTERNAL_PAYMENT_CONFIRMED','PAYMENT',id,{amount_cents:payment.amount_cents,currency:payment.currency,payment_method:payment.payment_method},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,message:'Payment manually confirmed after checking the bank or TeleBirr transaction.'});
