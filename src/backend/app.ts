@@ -46,7 +46,6 @@ import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
 import { registerOrderRoutes } from './orders';
 import { registerProductionEngineRoutes } from './productionEngine';
-import { registerWebsitePromptRoutes } from './websitePrompts';
 import { registerIntegrationRoutes, executeConfiguredIntegrationAction } from './integrations';
 import { registerMediaRoutes } from './media';
 import { registerBookingRoutes } from './booking';
@@ -127,7 +126,6 @@ app.notFound((c) => {
 
 registerOrderRoutes(app);
 registerProductionEngineRoutes(app);
-registerWebsitePromptRoutes(app);
 registerIntegrationRoutes(app);
 registerMediaRoutes(app);
 registerBookingRoutes(app);
@@ -383,8 +381,26 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
     );
   }
 
+  // Create the delivery record at onboarding, so the client has one clear ETA
+  // instead of an empty progress tracker. The admin sets working days from scope/budget.
+  const requestedDays=Number((onboarding as any)?.estimated_delivery_days);
+  const deliveryDays=Number.isInteger(requestedDays)&&requestedDays>=1&&requestedDays<=90?requestedDays:null;
+  let dueDate:string|null=null;
+  if(deliveryDays){
+    const cursor=new Date(now);
+    let remaining=deliveryDays;
+    while(remaining>0){cursor.setUTCDate(cursor.getUTCDate()+1);const weekday=cursor.getUTCDay();if(weekday!==0&&weekday!==6)remaining--;}
+    dueDate=cursor.toISOString().slice(0,10);
+  }
+  const projectId='project-'+crypto.randomUUID();
+  const depositVerified=String((onboarding as any)?.deposit_status||'')==='verified';
+  await db.execute(
+    'INSERT INTO projects (id,client_id,website_id,name,status,setup_payment_status,due_date,created_at,updated_at) VALUES (?,?,NULL,?,?,?,?,?,?)',
+    [projectId,clientId,company+' website', 'onboarding',depositVerified?'paid':'pending',dueDate,now,now]
+  );
+
   const adminUser = c.get('user');
-  await logAuditEvent(db, adminUser.id, clientId, 'CLIENT_CREATED', 'CLIENT', clientId, { company, contact_email: email }, c.req.header('cf-connecting-ip') || null);
+  await logAuditEvent(db, adminUser.id, clientId, 'CLIENT_CREATED', 'CLIENT', clientId, { company, contact_email: email, delivery_days:deliveryDays, due_date:dueDate }, c.req.header('cf-connecting-ip') || null);
   const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   return c.json({ success: true, client, login_link_available: true }, 201);
 });
@@ -549,57 +565,80 @@ app.get('/api/admin/websites', requireAdmin, async (c) => {
 app.post('/api/admin/websites', requireAdmin, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const parse = CreateWebsiteSchema.safeParse(body);
-
-  if (!parse.success) {
-    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
-  }
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
 
   const db = getDb(c.env?.DB);
   const { client_id, name, slug, config_json } = parse.data;
+  const targetClient = await db.queryFirst<any>('SELECT * FROM clients WHERE id = ?', [client_id]);
+  if (!targetClient) return c.json({ error: 'Not Found', message: 'Specified Client ID does not exist.' }, 404);
 
-  // Verify target client exists
-  const targetClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [client_id]);
-  if (!targetClient) {
-    return c.json({ error: 'Not Found', message: 'Specified Client ID does not exist.' }, 404);
+  // One primary website per client. Reopening this action is idempotent instead
+  // of failing on the client/slug unique constraint or duplicating media.
+  const existingWebsite = await db.queryFirst<any>('SELECT * FROM websites WHERE client_id=? ORDER BY created_at DESC LIMIT 1',[client_id]);
+  if (existingWebsite) {
+    const pending=await db.query<any>('SELECT * FROM client_media_assets WHERE client_id=? ORDER BY created_at',[client_id]);
+    let transferred=0;
+    for(const asset of pending){
+      try{
+        await db.execute(
+          'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
+          ['asset-'+crypto.randomUUID(),existingWebsite.id,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
+        );
+        await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);
+        transferred++;
+      }catch(error){console.error('[CLIENT_MEDIA_ATTACH_FAILED]',asset.id,error);}
+    }
+    await db.execute('UPDATE projects SET website_id=?,updated_at=? WHERE client_id=? AND website_id IS NULL',[existingWebsite.id,new Date().toISOString(),client_id]);
+    return c.json({success:true,website:existingWebsite,already_exists:true,transferred_media_count:transferred,message:'This client already has a website. The existing website was opened and any new uploads were attached.'},200);
   }
 
-  const websiteId = 'web-' + crypto.randomUUID().slice(0, 8);
+  const websiteId = 'web-' + crypto.randomUUID();
   const now = new Date().toISOString();
-  let websiteConfig=config_json||'{}';
-  if(!websiteConfig||websiteConfig==='{}'){
-    let onboarding:any={};try{onboarding=JSON.parse((targetClient as any).business_profile_json||'{}');}catch{}
-    websiteConfig=JSON.stringify({template:onboarding.template||'professional',business_profile:onboarding});
+  let onboarding:any={};
+  try{onboarding=JSON.parse(targetClient.business_profile_json||'{}');}catch{}
+  let websiteConfig:any={};
+  try{websiteConfig=JSON.parse(config_json||'{}');}catch{}
+  if(!websiteConfig||Object.keys(websiteConfig).length===0){
+    const services=Array.isArray(onboarding.services)?onboarding.services.map((item:any)=>typeof item==='string'?{name:item,description:'',price:''}:item):[];
+    websiteConfig={
+      business_name:targetClient.company,
+      tagline:onboarding.tagline||'',
+      intro:onboarding.business_description||'',
+      about:onboarding.business_description||'',
+      phone:onboarding.phone||'',
+      email:targetClient.contact_email||'',
+      address:onboarding.address||'',
+      hero_asset_id:null,
+      services,
+      primary_color:/^#[0-9a-fA-F]{6}$/.test(onboarding.brand_color||'')?onboarding.brand_color:'#315f4b',
+      template:onboarding.template||'professional',
+      business_profile:onboarding
+    };
   }
-
   await db.execute(
     'INSERT INTO websites (id, client_id, name, slug, status, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [websiteId, client_id, name, slug, 'draft', websiteConfig, now, now]
+    [websiteId, client_id, name, slug, 'draft', JSON.stringify(websiteConfig), now, now]
   );
 
-  const adminUser = c.get('user');
-  await logAuditEvent(
-    db,
-    adminUser.id,
-    client_id,
-    'WEBSITE_CREATED',
-    'WEBSITE',
-    websiteId,
-    { name, slug },
-    c.req.header('cf-connecting-ip') || null
-  );
-
-  // Attach any images uploaded before this website existed to the newly created website.
+  // Media transfer is deliberately isolated from website creation: a failed
+  // attachment is reported without leaving the admin believing website creation failed.
   const incomingAssets=await db.query<any>('SELECT * FROM client_media_assets WHERE client_id=? ORDER BY created_at',[client_id]);
+  let transferred=0,mediaTransferFailures=0;
   for(const asset of incomingAssets){
-    const assetId='asset-'+crypto.randomUUID();
-    await db.execute(
-      'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
-      [assetId,websiteId,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
-    );
-    await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);
+    try{
+      await db.execute(
+        'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
+        ['asset-'+crypto.randomUUID(),websiteId,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
+      );
+      await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);
+      transferred++;
+    }catch(error){mediaTransferFailures++;console.error('[CLIENT_MEDIA_ATTACH_FAILED]',asset.id,error);}
   }
-  const newWebsite = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [websiteId]);
-  return c.json({ success: true, website: newWebsite, transferred_media_count:incomingAssets.length }, 201);
+  await db.execute('UPDATE projects SET website_id=?,updated_at=? WHERE client_id=? AND website_id IS NULL',[websiteId,now,client_id]);
+  const newWebsite = await db.queryFirst<any>('SELECT * FROM websites WHERE id = ?', [websiteId]);
+  const adminUser = c.get('user');
+  await logAuditEvent(db,adminUser.id,client_id,'WEBSITE_CREATED','WEBSITE',websiteId,{name,slug,transferred_media_count:transferred,media_transfer_failures:mediaTransferFailures},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,website:newWebsite,transferred_media_count:transferred,media_transfer_failures:mediaTransferFailures,message:mediaTransferFailures?'Website created. Some media still needs to be attached from the client media library.':'Website created and client media attached.'},201);
 });
 
 /**
