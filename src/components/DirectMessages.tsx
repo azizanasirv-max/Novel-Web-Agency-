@@ -21,7 +21,7 @@ export const DirectMessages:React.FC<{mode:'admin'|'client'}>=({mode})=>{
   try{const r=await fetch('/api/admin/messages');const d=await r.json();if(!r.ok)throw new Error(d.message||'Unable to load conversations.');setConversations(d.conversations||[]);setActiveClientId(current=>current||d.conversations?.[0]?.client_id||'');}
   catch(e:any){setError(e.message||'Unable to load conversations.');}
  },[admin]);
- const loadMessages=useCallback(async(id=activeClientId)=>{
+ const loadMessages=useCallback(async(id:string)=>{
   if(admin&&!id)return;
   try{
    const r=await fetch(admin?'/api/admin/messages/'+encodeURIComponent(id):'/api/portal/messages');
@@ -31,7 +31,7 @@ export const DirectMessages:React.FC<{mode:'admin'|'client'}>=({mode})=>{
    setError('');
   }catch(e:any){setError(e.message||'Unable to load messages.');}
   finally{setLoading(false);}
- },[admin,activeClientId,loadConversations]);
+ },[admin,loadConversations]);
  useEffect(()=>{setLoading(true);if(admin){void loadConversations();}else{void loadMessages('');}},[admin,loadConversations,loadMessages]);
  useEffect(()=>{if(admin&&activeClientId){setLoading(true);void loadMessages(activeClientId);}},[admin,activeClientId,loadMessages]);
  useEffect(()=>{const timer=window.setInterval(()=>{if(admin){void loadConversations();if(activeClientId)void loadMessages(activeClientId);}else void loadMessages('');},7000);return()=>window.clearInterval(timer);},[admin,activeClientId,loadConversations,loadMessages]);
