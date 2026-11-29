@@ -1,36 +1,10 @@
-export type ProviderCredentialField = {
-  id: string;
-  label: string;
-  required?: boolean;
-  secret?: boolean;
-  placeholder?: string;
-  help?: string;
-};
-
-export type IntegrationProvider = {
-  id: string;
-  feature: 'sms' | 'maps' | 'reviews' | 'analytics' | 'chat';
-  name: string;
-  summary: string;
-  signupUrl: string;
-  docsUrl: string;
-  apiBaseUrl: string;
-  credentialFields: ProviderCredentialField[];
-  credentialHint: string;
-  agencySetupOnly?: boolean;
-  requiresSelfHosting?: boolean;
-};
-
-export const INTEGRATION_CATALOG: IntegrationProvider[] = [
-  { id:'twilio', feature:'sms', name:'Twilio', summary:'Programmable SMS through HTTPS REST endpoints.', signupUrl:'https://www.twilio.com/try-twilio', docsUrl:'https://www.twilio.com/docs/messaging/api', apiBaseUrl:'https://api.twilio.com', credentialFields:[{id:'account_sid',label:'Account SID',required:true,placeholder:'AC…'},{id:'auth_token',label:'Auth Token',required:true,secret:true},{id:'from_number',label:'Twilio Sender Phone Number',required:true,placeholder:'+1…'}], credentialHint:'Use the Account SID and Auth Token for Basic Auth, plus a Twilio phone number enabled for SMS as the sender.' },
-  { id:'telnyx', feature:'sms', name:'Telnyx', summary:'SMS REST API with delivery events and messaging profiles.', signupUrl:'https://telnyx.com/', docsUrl:'https://developers.telnyx.com/docs/messaging/messages/send-message', apiBaseUrl:'https://api.telnyx.com/v2', credentialFields:[{id:'api_key',label:'Telnyx API v2 Key',required:true,secret:true},{id:'from_number',label:'SMS-enabled Telnyx Phone Number',required:true,placeholder:'+1…'}], credentialHint:'Use an API v2 key and a Telnyx number enabled for SMS and assigned to a messaging profile. US A2P registration and destination-country rules may apply.' },
-  { id:'geoapify', feature:'maps', name:'Geoapify', summary:'Geocoding, places, routing and map data over REST.', signupUrl:'https://myprojects.geoapify.com/', docsUrl:'https://apidocs.geoapify.com/', apiBaseUrl:'https://api.geoapify.com', credentialFields:[{id:'api_key',label:'API Key',required:true,secret:true}], credentialHint:'Use the project API key. Map attribution requirements still apply.' },
-  { id:'locationiq', feature:'maps', name:'LocationIQ', summary:'Geocoding, routing and map services over REST.', signupUrl:'https://my.locationiq.com/', docsUrl:'https://docs.locationiq.com/', apiBaseUrl:'https://us1.locationiq.com', credentialFields:[{id:'api_token',label:'API Token',required:true,secret:true}], credentialHint:'Use the LocationIQ access token.' },
-  { id:'google_places', feature:'reviews', name:'Google Places API', summary:'Place ratings and a limited set of public review data via REST.', signupUrl:'https://console.cloud.google.com/', docsUrl:'https://developers.google.com/maps/documentation/places/web-service', apiBaseUrl:'https://places.googleapis.com', credentialFields:[{id:'api_key',label:'Google Maps API Key',required:true,secret:true}], credentialHint:'Enable Places API (New), configure billing and restrict the API key. Novel will resolve the business using its saved business name and address; no Place ID is entered by the client. The API returns only a limited set of reviews.' },
-  { id:'google_business_profile', feature:'reviews', name:'Google Business Profile API', summary:'Manage reviews for a business profile the account is authorized to manage.', signupUrl:'https://developers.google.com/my-business/content/prereqs', docsUrl:'https://developers.google.com/my-business/content/review-data', apiBaseUrl:'https://mybusiness.googleapis.com', credentialFields:[{id:'oauth_access_token',label:'OAuth Access Token (or use refresh-token fields)',required:false,secret:true},{id:'oauth_refresh_token',label:'OAuth Refresh Token',required:false,secret:true},{id:'oauth_client_id',label:'OAuth Client ID',required:false,secret:true},{id:'oauth_client_secret',label:'OAuth Client Secret',required:false,secret:true},{id:'account_id',label:'Business Profile Account ID',required:true},{id:'location_id',label:'Business Profile Location ID',required:true}], credentialHint:'Agency-only: requires approved GBP API access and OAuth. Supply an access token, or a refresh token together with OAuth client ID and client secret.', agencySetupOnly:true },
-  { id:'posthog', feature:'analytics', name:'PostHog', summary:'Product analytics, event capture, funnels and session insights.', signupUrl:'https://app.posthog.com/signup', docsUrl:'https://posthog.com/docs/api', apiBaseUrl:'https://us.i.posthog.com', credentialFields:[{id:'project_api_key',label:'Project API Key',required:true,secret:true},{id:'api_host',label:'PostHog API Host (optional)',required:false,placeholder:'https://eu.i.posthog.com',help:'Leave blank for the US cloud region. Use https://eu.i.posthog.com for EU projects or your self-hosted HTTPS API origin.'}], credentialHint:'Only the project API key is required for server-side event capture. Set the API host only for EU or self-hosted PostHog. Novel currently sends events; private dashboard/report queries are not part of this adapter.' },
-  { id:'chatwoot', feature:'chat', name:'Chatwoot', summary:'REST API for a hosted or self-hosted shared inbox; Novel can provide the customer-facing chat interface.', signupUrl:'https://www.chatwoot.com/', docsUrl:'https://developers.chatwoot.com/api-reference/introduction', apiBaseUrl:'https://app.chatwoot.com', credentialFields:[{id:'api_base_url',label:'Chatwoot API Base URL',required:true,placeholder:'https://app.chatwoot.com'},{id:'account_id',label:'Chatwoot Account ID',required:true},{id:'inbox_id',label:'API Inbox ID',required:true},{id:'api_access_token',label:'API Access Token',required:true,secret:true}], credentialHint:'Use the Chatwoot API base URL, account ID, API inbox ID and profile access token. This uses an API inbox and does not ask for a Website ID or require the Chatwoot website widget.' }
+export type ProviderCredentialField={id:string;label:string;required?:boolean;secret?:boolean;placeholder?:string;help?:string};
+export type IntegrationProvider={id:string;feature:'chat'|'reviews';name:string;summary:string;signupUrl:string;docsUrl:string;apiBaseUrl:string;credentialFields:ProviderCredentialField[];credentialHint:string;agencySetupOnly?:boolean};
+/** Ethiopia-first: booking, enquiries, WhatsApp click-to-chat and Google Maps links are native and require no paid provider account. */
+export const INTEGRATION_CATALOG:IntegrationProvider[]=[
+{id:'whatsapp_cloud',feature:'chat',name:'WhatsApp Business Cloud API',summary:'Send approved WhatsApp templates and service updates through the official business platform.',signupUrl:'https://business.facebook.com/',docsUrl:'https://developers.facebook.com/docs/whatsapp/cloud-api',apiBaseUrl:'https://graph.facebook.com',credentialFields:[{id:'access_token',label:'System-user access token',required:true,secret:true},{id:'phone_number_id',label:'WhatsApp Phone Number ID',required:true},{id:'business_account_id',label:'WhatsApp Business Account ID'}],credentialHint:'Requires a Meta Business account, WhatsApp Business Platform setup, customer opt-in and approved templates for business-initiated messages.'},
+{id:'google_places',feature:'reviews',name:'Google Places API',summary:'Resolve a business listing and retrieve supported place details and a limited selection of public reviews.',signupUrl:'https://console.cloud.google.com/',docsUrl:'https://developers.google.com/maps/documentation/places/web-service',apiBaseUrl:'https://places.googleapis.com',credentialFields:[{id:'api_key',label:'Google Maps Platform API key',required:true,secret:true}],credentialHint:'Enable Places API (New), configure billing and restrict the API key. Returned reviews are limited.'},
+{id:'google_business_profile',feature:'reviews',name:'Google Business Profile API',summary:'Read and reply to reviews for a profile the connected account is authorized to manage.',signupUrl:'https://developers.google.com/my-business/content/prereqs',docsUrl:'https://developers.google.com/my-business/content/review-data',apiBaseUrl:'https://mybusiness.googleapis.com',credentialFields:[{id:'oauth_access_token',label:'OAuth access token',secret:true},{id:'oauth_refresh_token',label:'OAuth refresh token',secret:true},{id:'oauth_client_id',label:'OAuth client ID',secret:true},{id:'oauth_client_secret',label:'OAuth client secret',secret:true},{id:'account_id',label:'Business Profile account ID',required:true},{id:'location_id',label:'Business Profile location ID',required:true}],credentialHint:'Requires approved GBP API access and OAuth authorization from the profile owner or manager.',agencySetupOnly:true}
 ];
-
-export const NATIVE_FEATURES = ['booking','enquiries','estimates','email','crm','scheduling','forms'] as const;
-export const EXTERNAL_FEATURES = ['sms','maps','reviews','analytics','chat'] as const;
+export const NATIVE_FEATURES=['booking','enquiries','estimates','email','crm','scheduling','forms','whatsapp_click_to_chat','google_maps'] as const;
+export const EXTERNAL_FEATURES=['chat','reviews'] as const;
