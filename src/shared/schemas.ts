@@ -10,6 +10,7 @@ export const CreateClientSchema = z.object({
   name: z.string().min(2, 'Client contact name must be at least 2 characters'),
   company: z.string().min(2, 'Company name must be at least 2 characters'),
   contact_email: z.string().email('Valid contact email is required'),
+  service_scope: z.enum(['website_only','website_gbp']).default('website_only'),
 });
 
 export type CreateClientInput = z.infer<typeof CreateClientSchema>;

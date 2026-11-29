@@ -33,7 +33,7 @@ export function registerMediaRoutes(app: Hono<Env>) {
     }
     const assets = await db.query<any>(
       `SELECT a.id,a.client_id,a.website_id,a.file_name,a.content_type,a.byte_size,a.created_at,
-              a.imagekit_url AS url,a.imagekit_file_path AS file_path,a.approval_status,a.approved_at,w.name AS website_name
+              a.imagekit_url AS url,a.imagekit_file_path AS file_path,a.approval_status,a.approved_at,a.media_purpose,w.name AS website_name
        FROM website_assets a JOIN websites w ON w.id=a.website_id
        WHERE a.client_id=? AND (? IS NULL OR a.website_id=?)
        ORDER BY a.created_at DESC LIMIT 250`,
@@ -56,6 +56,8 @@ export function registerMediaRoutes(app: Hono<Env>) {
     if (!(file instanceof File)) return c.json({error:'Validation Error',message:'Choose an image file.'},400);
     if (!allowed.has(file.type) || file.size < 1 || file.size > 5*1024*1024) return c.json({error:'Validation Error',message:'Images must be JPG, PNG, WebP or AVIF and no larger than 5 MB.'},400);
     const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g,'-').slice(-100) || 'image';
+    const purposeValue=String(form.get('purpose')||'general');
+    const mediaPurpose=['general','logo','business_photo','team_photo','product_service','other'].includes(purposeValue)?purposeValue:'general';
     const folder = '/clients/' + website.client_id + '/websites/' + website.id;
     const upload = new FormData();
     upload.set('file',file,safeName);
@@ -72,11 +74,11 @@ export function registerMediaRoutes(app: Hono<Env>) {
     const id = 'asset-' + crypto.randomUUID();
     const now = new Date().toISOString();
     await db.execute(
-      'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?)',
-      [id,website.id,website.client_id,safeName,file.type,file.size,now,payload.fileId,payload.url,payload.filePath||null,user.role==='admin'?'approved':'pending',user.role==='admin'?user.id:null,user.role==='admin'?now:null]
+      'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
+      [id,website.id,website.client_id,safeName,file.type,file.size,now,payload.fileId,payload.url,payload.filePath||null,user.role==='admin'?'approved':'pending',user.role==='admin'?user.id:null,user.role==='admin'?now:null,mediaPurpose]
     );
     await logAuditEvent(db,user.id,website.client_id,'WEBSITE_ASSET_UPLOADED','WEBSITE_ASSET',id,{provider:'imagekit',content_type:file.type,byte_size:file.size},c.req.header('cf-connecting-ip')||null);
-    return c.json({success:true,asset:{id,file_name:safeName,content_type:file.type,byte_size:file.size,url:payload.url,website_id:website.id,provider:'imagekit'}},201);
+    return c.json({success:true,asset:{id,file_name:safeName,content_type:file.type,byte_size:file.size,url:payload.url,website_id:website.id,media_purpose:mediaPurpose,provider:'imagekit'}},201);
   });
 
   app.patch('/api/media/assets/:id/approval',requireAdmin,async c=>{

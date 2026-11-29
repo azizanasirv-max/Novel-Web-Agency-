@@ -83,6 +83,24 @@ export const HomePage: React.FC<HomePageProps> = ({ navigate, user }) => {
         <div className="nr-service-grid">{services.map(item => { const Icon = item.icon; return <article className="nr-service-card" key={item.number}><div className="nr-card-top"><span>{item.number}</span><Icon size={21}/></div><div><div className="nr-card-tag">{item.tag}</div><h3>{item.title}</h3><p>{item.body}</p></div><div className="nr-card-bottom"><span>EXPLORE CAPABILITY</span><ArrowUpRight size={16}/></div></article>; })}</div>
       </section>
 
+      <section className="nr-section" data-reveal aria-labelledby="service-offers-title">
+        <div className="nr-section-top"><div><div className="nr-kicker nr-kicker-light">02 / OUR SERVICES</div><h2 id="service-offers-title">Choose the support<br/><em>your business needs.</em></h2></div><p>Start with a professional website, or combine it with ongoing Google visibility and reputation support.</p></div>
+        <div className="grid gap-5 md:grid-cols-2">
+          <article className="rounded-2xl border border-slate-300 bg-white p-7 shadow-sm">
+            <p className="text-xs font-bold uppercase tracking-wider text-slate-500">01 · Website only</p>
+            <h3 className="mt-3 text-2xl font-bold">A professional website</h3>
+            <p className="mt-3 text-sm leading-6 text-slate-600">A mobile-friendly website designed around your business, services and customer enquiries.</p>
+            <ul className="mt-5 space-y-2 text-sm text-slate-700"><li>Website design and development</li><li>Mobile-responsive pages</li><li>Contact and WhatsApp links</li><li>Domain and managed hosting setup</li><li>Preview, approval and launch</li></ul>
+          </article>
+          <article className="rounded-2xl border border-slate-900 bg-[#13251e] p-7 text-white shadow-sm">
+            <p className="text-xs font-bold uppercase tracking-wider text-[#d7f36a]">02 · Website + GBP</p>
+            <h3 className="mt-3 text-2xl font-bold">Website and local visibility</h3>
+            <p className="mt-3 text-sm leading-6 text-slate-300">Everything in Website Only, plus ongoing Google Business Profile and reputation management.</p>
+            <ul className="mt-5 space-y-2 text-sm text-slate-100"><li>Website design and development</li><li>Google Business Profile audit and optimization</li><li>Profile updates, photos and posts</li><li>Review monitoring and professional responses</li><li>Genuine customer review-request process</li><li>Monthly activity and performance reporting</li></ul>
+          </article>
+        </div>
+      </section>
+
       <section className="nr-manifesto nr-section" data-reveal><div className="nr-manifesto-number">02 / THE DIFFERENCE</div><div className="nr-manifesto-body"><h2>Less chasing.<br/><em>More moving forward.</em></h2><p>Great websites come from good collaboration. We make the process visible, keep decisions close and give you one place to see what is happening — from first draft to ongoing care.</p><button onClick={() => navigate(dashboardPath)} className="nr-btn nr-btn-outline">Explore the client workspace <ArrowUpRight size={16}/></button></div><div className="nr-manifesto-stamp"><span>BUILT ON</span><b>CLARITY</b><i>✳</i><span>MADE TO LAST</span></div></section>
 
       <section className="nr-process nr-section" data-reveal><div className="nr-section-top"><div><div className="nr-kicker nr-kicker-light">03 / HOW IT WORKS</div><h2>A clear path.<br/><em>Beautiful outcomes.</em></h2></div><p>No mystery, no unnecessary complexity. Just a thoughtful sequence that keeps you involved and your project moving.</p></div><div className="nr-process-grid">{steps.map((step,index)=><article className="nr-process-step" key={step.number}><div className="nr-process-number">{step.number}<span>{index===0?'DISCOVER':index===1?'CREATE':'DELIVER'}</span></div><h3>{step.title}</h3><p>{step.body}</p><div className="nr-process-line"><span/></div></article>)}</div></section>
