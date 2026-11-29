@@ -388,7 +388,7 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   );
 
   const adminUser = c.get('user');
-  await logAuditEvent(db, adminUser.id, clientId, 'CLIENT_CREATED', 'CLIENT', clientId, { company, contact_email: email, delivery_days:deliveryDays, due_date:dueDate }, c.req.header('cf-connecting-ip') || null);
+  await logAuditEvent(db, adminUser.id, clientId, 'CLIENT_CREATED', 'CLIENT', clientId, { company, contact_email: email, estimated_delivery_days:Number((onboarding as any)?.estimated_delivery_days)||10, delivery_start:'after_deposit_verification' }, c.req.header('cf-connecting-ip') || null);
   const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   return c.json({ success: true, client, login_link_available: true }, 201);
 });
