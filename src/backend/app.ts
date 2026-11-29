@@ -455,7 +455,7 @@ app.post('/api/admin/gbp/:clientId/reports',requireAdmin,async c=>{
   const b=await c.req.json().catch(()=>({}));
   const month=String(b.report_month||'');
   const summary=String(b.summary||'').trim().slice(0,2000);
-  if(!/^\\d{4}-(0[1-9]|1[0-2])$/.test(month)||summary.length<10)return c.json({error:'Validation Error',message:'Choose a valid report month and enter a summary of at least 10 characters.'},400);
+  if(!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)||summary.length<10)return c.json({error:'Validation Error',message:'Choose a valid report month and enter a summary of at least 10 characters.'},400);
   const id='gbp-report-'+crypto.randomUUID(),now=new Date().toISOString();
   await db.execute('INSERT INTO client_gbp_monthly_reports(id,client_id,report_month,summary,work_completed,next_steps,created_by,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id,report_month) DO UPDATE SET summary=excluded.summary,work_completed=excluded.work_completed,next_steps=excluded.next_steps,created_by=excluded.created_by,updated_at=excluded.updated_at',[id,clientId,month,summary,String(b.work_completed||'').slice(0,4000)||null,String(b.next_steps||'').slice(0,3000)||null,c.get('user').id,now,now]);
   await logAuditEvent(db,c.get('user').id,clientId,'GBP_MONTHLY_REPORT_PUBLISHED','GBP_REPORT',id,{report_month:month},c.req.header('cf-connecting-ip')||null);
