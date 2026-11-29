@@ -402,7 +402,7 @@ app.patch('/api/admin/clients/:id/service-scope', requireAdmin, async c => {
   if(scope==='website_gbp'){
     await db.execute("INSERT INTO client_gbp_profiles(client_id,created_at,updated_at) VALUES(?,?,?) ON CONFLICT(client_id) DO UPDATE SET updated_at=excluded.updated_at",[id,now,now]);
   }
-  await logAuditEvent(db,c.get('user').id,id,'CLIENT_SERVICE_SCOPE_UPDATED','CLIENT',id,{service_scope:scope},c.req.header('cf-connecting-ip')||null);
+  await logAuditEvent(db,c.get('user').id,id,'CLIENT_SERVICE_SCOPE_UPDATED','CLIENT',id,{service_scope:scope},c.req.header('cf-connecting-ip') || null);
   return c.json({success:true,service_scope:scope});
 });
 
@@ -431,7 +431,7 @@ app.put('/api/admin/gbp/:clientId', requireAdmin, async c => {
   await db.execute(`INSERT INTO client_gbp_profiles(client_id,profile_url,location_name,access_status,optimization_status,audit_json,last_audit_at,notes,created_at,updated_at)
     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET profile_url=excluded.profile_url,location_name=excluded.location_name,access_status=excluded.access_status,optimization_status=excluded.optimization_status,audit_json=excluded.audit_json,last_audit_at=excluded.last_audit_at,notes=excluded.notes,updated_at=excluded.updated_at`,
     [id,url||null,String(b.location_name||'').slice(0,200)||null,access,status,JSON.stringify(b.audit&&typeof b.audit==='object'?b.audit:{}),b.last_audit_at||null,String(b.notes||'').slice(0,4000)||null,now,now]);
-  await logAuditEvent(db,c.get('user').id,id,'GBP_PROFILE_UPDATED','GBP_PROFILE',id,{access_status:access,optimization_status:status},c.req.header('cf-connecting-ip')||null);
+  await logAuditEvent(db,c.get('user').id,id,'GBP_PROFILE_UPDATED','GBP_PROFILE',id,{access_status:access,optimization_status:status},c.req.header('cf-connecting-ip') || null);
   return c.json({success:true});
 });
 
