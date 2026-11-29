@@ -86,6 +86,19 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [clientName, setClientName] = useState('');
   const [clientCompany, setClientCompany] = useState('');
   const [clientEmail, setClientEmail] = useState('');
+  const [clientPhone,setClientPhone]=useState('');
+  const [clientWebsiteType,setClientWebsiteType]=useState('professional');
+  const [clientBusinessDescription,setClientBusinessDescription]=useState('');
+  const [clientBusinessAddress,setClientBusinessAddress]=useState('');
+  const [clientServicesOffered,setClientServicesOffered]=useState('');
+  const [clientPreferredLanguage,setClientPreferredLanguage]=useState('English');
+  const [clientDomainPreference,setClientDomainPreference]=useState('');
+  const [clientBrandColor,setClientBrandColor]=useState('#164e3b');
+  const [clientAgreedPriceEtb,setClientAgreedPriceEtb]=useState('');
+  const [clientAgreementStatus,setClientAgreementStatus]=useState('signed_externally');
+  const [clientDepositStatus,setClientDepositStatus]=useState('verified');
+  const [clientInternalNotes,setClientInternalNotes]=useState('');
+  const [clientServiceScope,setClientServiceScope]=useState<'website_only'|'website_gbp'>('website_only');
   const [creatingClient, setCreatingClient] = useState(false);
   const [clientActionMessage, setClientActionMessage] = useState<string | null>(null);
   const [invitation, setInvitation] = useState<{ name: string; email: string; url: string; expiresAt: string } | null>(null);
@@ -301,14 +314,14 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
       const res = await fetch('/api/admin/clients', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail })
+        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail, service_scope: clientServiceScope, onboarding: { phone:clientPhone, template:clientWebsiteType, business_description:clientBusinessDescription, address:clientBusinessAddress, services:clientServicesOffered.split(',').map(x=>x.trim()).filter(Boolean), preferred_language:clientPreferredLanguage, domain_preference:clientDomainPreference, brand_color:clientBrandColor, agreed_price_etb:clientAgreedPriceEtb?Number(clientAgreedPriceEtb):null, agreement_status:clientAgreementStatus, deposit_status:clientDepositStatus, internal_notes:clientInternalNotes } })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to create client');
       setClientName('');
       setClientCompany('');
-      setClientEmail('');
-      setClientActionMessage(`Client account created for ${clientEmail}. Create a manual login link from the client list when you are ready to send it.`);
+      setClientEmail('');setClientPhone('');setClientBusinessDescription('');setClientBusinessAddress('');setClientServicesOffered('');setClientDomainPreference('');setClientWebsiteType('professional');setClientPreferredLanguage('English');setClientBrandColor('#164e3b');setClientAgreedPriceEtb('');setClientAgreementStatus('signed_externally');setClientDepositStatus('verified');setClientInternalNotes('');setClientServiceScope('website_only');
+      setClientActionMessage(`Client account and agency onboarding profile created for ${clientEmail}. Next, send the agreement and deposit instructions externally; then create the portal link for media uploads.`);
       await fetchAllData();
     } catch (err: any) {
       setClientActionMessage(err.message || 'Client creation failed.');
@@ -701,11 +714,29 @@ Novel Web Agency`;
             <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Client Accounts & Invitations</h3>
             <span className="text-xs text-slate-500">{clients.length} client accounts · {prospectPreviewRecords.length} front-end previews</span>
           </div>
-          <form onSubmit={handleCreateClient} className="grid grid-cols-1 md:grid-cols-4 gap-2 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
-            <input required minLength={2} value={clientName} onChange={e => setClientName(e.target.value)} placeholder="Contact person" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-            <input required minLength={2} value={clientCompany} onChange={e => setClientCompany(e.target.value)} placeholder="Company name" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-            <input required type="email" value={clientEmail} onChange={e => setClientEmail(e.target.value)} placeholder="Client email address" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
-            <button disabled={creatingClient} type="submit" className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold disabled:opacity-50">{creatingClient ? 'Creating…' : 'Create Client Account'}</button>
+          <form onSubmit={handleCreateClient} className="space-y-4 p-4 rounded-lg bg-slate-50 dark:bg-slate-800/60">
+            <div><h4 className="text-sm font-bold text-slate-900 dark:text-white">Agency-led client onboarding</h4><p className="mt-1 text-xs text-slate-500">Record the information collected during your sales and onboarding conversation. The client will only upload requested media in their portal.</p></div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <input required minLength={2} value={clientName} onChange={e => setClientName(e.target.value)} placeholder="Contact person *" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <input required minLength={2} value={clientCompany} onChange={e => setClientCompany(e.target.value)} placeholder="Business / company name *" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <input required type="email" value={clientEmail} onChange={e => setClientEmail(e.target.value)} placeholder="Client email *" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs" />
+              <input value={clientPhone} onChange={e=>setClientPhone(e.target.value)} placeholder="Business / contact phone" className="px-3 py-2 rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+              <select value={clientServiceScope} onChange={e=>setClientServiceScope(e.target.value as 'website_only'|'website_gbp')} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option value="website_only">Website development</option><option value="website_gbp">Website + GBP management</option></select>
+              <select value={clientWebsiteType} onChange={e=>setClientWebsiteType(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option value="clinic">Clinic template</option><option value="beauty">Beauty template</option><option value="home-services">Home services template</option><option value="hospitality">Hospitality template</option><option value="professional">Professional template</option></select>
+              <input value={clientBusinessAddress} onChange={e=>setClientBusinessAddress(e.target.value)} placeholder="Business address / service area" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+              <input value={clientDomainPreference} onChange={e=>setClientDomainPreference(e.target.value)} placeholder="Preferred domain (if discussed)" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+              <select value={clientPreferredLanguage} onChange={e=>setClientPreferredLanguage(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option>English</option><option>Amharic</option><option>English + Amharic</option></select>
+              <label className="flex items-center gap-2 rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900">Brand color <input type="color" value={clientBrandColor} onChange={e=>setClientBrandColor(e.target.value)} className="h-7 w-10"/></label>
+              <input value={clientServicesOffered} onChange={e=>setClientServicesOffered(e.target.value)} placeholder="Services / products (comma separated)" className="md:col-span-2 rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
+              <input type="number" min="0" step="1" value={clientAgreedPriceEtb} onChange={e=>setClientAgreedPriceEtb(e.target.value)} placeholder="Agreed project price (ETB)" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+              <select value={clientAgreementStatus} onChange={e=>setClientAgreementStatus(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option value="not_sent">Agreement not sent</option><option value="sent">Agreement sent</option><option value="signed_externally">Signed externally</option></select>
+              <select value={clientDepositStatus} onChange={e=>setClientDepositStatus(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option value="not_requested">Deposit not requested</option><option value="invoice_sent">50% deposit instructions sent</option><option value="verified">50% deposit manually verified</option></select>
+            </div>
+            <textarea value={clientBusinessDescription} onChange={e=>setClientBusinessDescription(e.target.value)} rows={3} placeholder="Business description, target customers, differentiators and website requirements gathered during your conversation" className="w-full rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+            <textarea value={clientInternalNotes} onChange={e=>setClientInternalNotes(e.target.value)} rows={2} placeholder="Private agency onboarding notes (never shown to client)" className="w-full rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+            <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-[11px] text-slate-500">You can refine the website content and branding later. Do not send this internal form to the client.</p><button disabled={creatingClient} type="submit" className="rounded bg-indigo-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">{creatingClient ? 'Saving onboarding…' : 'Create client & save onboarding'}</button></div>
           </form>
           {clientActionMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200">{clientActionMessage}</div>}
           <div className="overflow-x-auto">
