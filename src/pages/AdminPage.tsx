@@ -20,9 +20,7 @@ import {
   Settings
 } from 'lucide-react';
 import { Prospect, Project, Payment, ClientRequest, Service, ClientService, ProjectUpdate } from '../shared/types';
-import { ProductionWorkspacePage } from './ProductionWorkspacePage';
-import { IntegrationsStoragePage } from './IntegrationsStoragePage';
-import { CallPage } from './CallPage';
+import { AdminMediaPage } from './AdminMediaPage';
 
 const prospectPreviewRecords = [
   { id: 'preview-ea-sewer', company: 'EA Sewer Cleaning', name: 'Ephraim', email: 'Not supplied', phone: '+1 313-978-3913', path: '/preview/ea-sewer', website: 'EA Sewer Cleaning — Concept Website' },
@@ -95,6 +93,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [clientDomainPreference,setClientDomainPreference]=useState('');
   const [clientBrandColor,setClientBrandColor]=useState('#164e3b');
   const [clientAgreedPriceEtb,setClientAgreedPriceEtb]=useState('');
+  const [clientDeliveryDays,setClientDeliveryDays]=useState('10');
   const [clientAgreementStatus,setClientAgreementStatus]=useState('signed_externally');
   const [clientDepositStatus,setClientDepositStatus]=useState('verified');
   const [clientInternalNotes,setClientInternalNotes]=useState('');
@@ -314,13 +313,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
       const res = await fetch('/api/admin/clients', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail, service_scope: clientServiceScope, onboarding: { phone:clientPhone, template:clientWebsiteType, business_description:clientBusinessDescription, address:clientBusinessAddress, services:clientServicesOffered.split(',').map(x=>x.trim()).filter(Boolean), preferred_language:clientPreferredLanguage, domain_preference:clientDomainPreference, brand_color:clientBrandColor, agreed_price_etb:clientAgreedPriceEtb?Number(clientAgreedPriceEtb):null, agreement_status:clientAgreementStatus, deposit_status:clientDepositStatus, internal_notes:clientInternalNotes } })
+        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail, service_scope: clientServiceScope, onboarding: { phone:clientPhone, template:clientWebsiteType, business_description:clientBusinessDescription, address:clientBusinessAddress, services:clientServicesOffered.split(',').map(x=>x.trim()).filter(Boolean), preferred_language:clientPreferredLanguage, domain_preference:clientDomainPreference, brand_color:clientBrandColor, agreed_price_etb:clientAgreedPriceEtb?Number(clientAgreedPriceEtb):null, estimated_delivery_days:Number(clientDeliveryDays)||10, agreement_status:clientAgreementStatus, deposit_status:clientDepositStatus, internal_notes:clientInternalNotes } })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to create client');
       setClientName('');
       setClientCompany('');
-      setClientEmail('');setClientPhone('');setClientBusinessDescription('');setClientBusinessAddress('');setClientServicesOffered('');setClientDomainPreference('');setClientWebsiteType('professional');setClientPreferredLanguage('English');setClientBrandColor('#164e3b');setClientAgreedPriceEtb('');setClientAgreementStatus('signed_externally');setClientDepositStatus('verified');setClientInternalNotes('');setClientServiceScope('website_only');
+      setClientEmail('');setClientPhone('');setClientBusinessDescription('');setClientBusinessAddress('');setClientServicesOffered('');setClientDomainPreference('');setClientWebsiteType('professional');setClientPreferredLanguage('English');setClientBrandColor('#164e3b');setClientAgreedPriceEtb('');setClientDeliveryDays('10');setClientAgreementStatus('signed_externally');setClientDepositStatus('verified');setClientInternalNotes('');setClientServiceScope('website_only');
       setClientActionMessage(`Client account and agency onboarding profile created for ${clientEmail}. Next, send the agreement and deposit instructions externally; then create the portal link for media uploads.`);
       await fetchAllData();
     } catch (err: any) {
@@ -411,7 +410,7 @@ Novel Web Agency`;
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Website creation failed.');
-      setWebsiteMessage(`Website "${data.website.name}" created for the selected client.`);
+      setWebsiteMessage(data.already_exists?`This client already has ${data.website.name}. Opened the existing website and attached ${data.transferred_media_count||0} pending image(s).`:`Website "${data.website.name}" created. ${data.transferred_media_count||0} client image(s) attached${data.media_transfer_failures?`; ${data.media_transfer_failures} image(s) still need attention`:''}.`);
       setWebsiteName('');
       setWebsiteSlug('');
       await fetchAllData();
@@ -562,13 +561,9 @@ Novel Web Agency`;
         { id: 'overview', label: 'Overview', icon: Shield },
         { id: 'prospects', label: 'Prospects', icon: Users, count: prospects.length },
         { id: 'clients', label: 'Clients', icon: Users, count: clients.length },
-        { id: 'orders', label: 'Client orders', icon: FileText, count: orders.length },
-        { id: 'services', label: 'Services', icon: Briefcase, count: services.length },
-        { id: 'websites', label: 'Websites', icon: Globe, count: websites.length },
-        { id: 'calls', label: 'Live calls', icon: Globe },
-        { id: 'production-engine', label: 'Production Engine', icon: Globe, count: websites.length },
-        { id: 'integrations-storage', label: 'Integrations & Storage', icon: Database },
-        { id: 'projects', label: 'Projects', icon: Briefcase, count: projects.length },
+        { id: 'websites', label: 'Websites & delivery', icon: Globe, count: websites.length },
+        { id: 'media', label: 'Client media', icon: FileText },
+        { id: 'projects', label: 'Delivery dates', icon: Briefcase, count: projects.length },
         { id: 'gbp', label: 'GBP & reputation', icon: Globe, count: gbpData.profiles?.length||0 },
         { id: 'payments', label: 'Payments', icon: DollarSign, count: payments.length },
         { id: 'requests', label: 'Requests', icon: Send, count: requests.length },
@@ -730,7 +725,8 @@ Novel Web Agency`;
               <input value={clientServicesOffered} onChange={e=>setClientServicesOffered(e.target.value)} placeholder="Services / products (comma separated)" className="md:col-span-2 rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
-              <input type="number" min="0" step="1" value={clientAgreedPriceEtb} onChange={e=>setClientAgreedPriceEtb(e.target.value)} placeholder="Agreed project price (ETB)" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+              <input type="number" min="0" step="1" value={clientAgreedPriceEtb} onChange={e=>{const v=e.target.value;setClientAgreedPriceEtb(v);const n=Number(v);if(n>0)setClientDeliveryDays(n<20000?'7':n<=40000?'10':'15')}} placeholder="Agreed project price (ETB)" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+              <label className="text-xs text-slate-600 dark:text-slate-300">Estimated delivery (working days)<input type="number" min="1" max="90" value={clientDeliveryDays} onChange={e=>setClientDeliveryDays(e.target.value)} className="mt-1 w-full rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/><span className="mt-1 block text-[10px] text-slate-500">Budget guide: under ETB 20,000 = 7 days; ETB 20,000–40,000 = 10 days; above ETB 40,000 = 15 days. Adjust to your agreed scope.</span></label>
               <select value={clientAgreementStatus} onChange={e=>setClientAgreementStatus(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option value="not_sent">Agreement not sent</option><option value="sent">Agreement sent</option><option value="signed_externally">Signed externally</option></select>
               <select value={clientDepositStatus} onChange={e=>setClientDepositStatus(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option value="not_requested">Deposit not requested</option><option value="invoice_sent">50% deposit instructions sent</option><option value="verified">50% deposit manually verified</option></select>
             </div>
@@ -791,57 +787,7 @@ Novel Web Agency`;
 
 
 
-      {activeTab === 'orders' && (
-        <section className="space-y-6">
-          <div className="rounded-xl border bg-white p-6 space-y-4 dark:bg-slate-900"><h3 className="text-lg font-semibold">Three client package options</h3><p className="text-xs text-slate-500">Configure USD prices independently. Existing Whop settings are not changed.</p>
-          <div className="grid gap-4 md:grid-cols-3">{orderPackages.map((p:any)=><div key={p.package_key} className="rounded-xl border p-4 space-y-3"><b className="capitalize">{p.package_key}</b><label className="block text-xs">Name<input value={p.name} onChange={e=>setOrderPackages((v:any[])=>v.map(x=>x.package_key===p.package_key?{...x,name:e.target.value}:x))} className="mt-1 w-full rounded border bg-transparent p-2"/></label><label className="block text-xs">Price (USD)<input type="number" min="1" step=".01" value={p.price_usd} onChange={e=>setOrderPackages((v:any[])=>v.map(x=>x.package_key===p.package_key?{...x,price_usd:e.target.value}:x))} className="mt-1 w-full rounded border bg-transparent p-2"/></label><label className="block text-xs">Description<textarea rows={3} value={p.description} onChange={e=>setOrderPackages((v:any[])=>v.map(x=>x.package_key===p.package_key?{...x,description:e.target.value}:x))} className="mt-1 w-full rounded border bg-transparent p-2"/></label></div>)}</div>
-          <button disabled={orderBusy} onClick={async()=>{setOrderBusy(true);try{const res=await fetch('/api/admin/order-packages',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({packages:orderPackages.map(p=>({...p,price_cents:Math.round(Number(p.price_usd)*100)}))})});const d=await res.json();if(!res.ok)throw new Error(d.message||'Save failed');setOrderMessage('Package prices saved.');await fetchAllData();}catch(e:any){setOrderMessage(e.message);}finally{setOrderBusy(false);}}} className="rounded-lg bg-slate-950 px-5 py-3 text-xs font-semibold text-white">{orderBusy?'Saving…':'Save package prices'}</button>{orderMessage&&<p className="text-xs">{orderMessage}</p>}</div>
-          <div className="rounded-xl border bg-white p-6 space-y-3 dark:bg-slate-900"><h3 className="text-lg font-semibold">Hosting cancellation requests</h3><p className="text-xs text-slate-500">Cancel the matching membership in Whop before confirming here.</p>{hostingCancellations.filter((r:any)=>r.status==='pending').map((r:any)=><div key={r.id} className="rounded-lg border p-3 text-sm"><b>{r.client_company||r.client_name}</b><p className="text-xs text-slate-500">{r.contact_email} · {r.hosting_plan_key} · {r.hosting_membership_id||'No membership ID'}</p><button onClick={async()=>{if(!window.confirm('Have you cancelled this membership in Whop?'))return;const res=await fetch('/api/admin/hosting-cancellations/'+r.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'confirmed',whop_cancelled:true})});const d=await res.json();setOrderMessage(d.message||'Update failed');await fetchAllData();}} className="mt-2 rounded bg-slate-950 px-3 py-2 text-xs text-white">Confirm cancellation after Whop</button><button onClick={async()=>{const note=window.prompt('Reason for rejection?')||'';const res=await fetch('/api/admin/hosting-cancellations/'+r.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({status:'rejected',agency_note:note})});const d=await res.json();setOrderMessage(d.message||'Update failed');await fetchAllData();}} className="ml-2 rounded border px-3 py-2 text-xs">Reject</button></div>)}</div><div className="rounded-xl border bg-white p-6 space-y-3 dark:bg-slate-900"><h3 className="text-lg font-semibold">Client orders</h3>{orders.length===0?<p className="text-sm text-slate-500">No client orders yet.</p>:orders.map((o:any)=><article key={o.id} className="rounded-xl border p-4"><b>{o.client_company||o.client_name}</b><p className="text-xs text-slate-500">{o.contact_email} · {o.package_name_snapshot||'Package not selected'}</p><p className="mt-2 text-sm">Total ${(o.total_cents/100).toFixed(2)} USD · Paid ${(o.paid_cents/100).toFixed(2)} · Remaining ${((o.total_cents-o.paid_cents)/100).toFixed(2)} · Hosting: {o.hosting_status||'not_started'} ({o.hosting_plan_key||'not selected'}) · {o.payment_status} · {o.project_progress}% complete</p><p className="text-xs text-slate-500">Agreement: {o.agreement_accepted_at?'Accepted':'Pending'} · Status: {o.project_status}</p>{o.agreement_accepted_at&&<button type="button" onClick={()=>window.open('/api/admin/orders/'+encodeURIComponent(o.id)+'/agreement','_blank','noopener,noreferrer')} className="mt-2 rounded border px-3 py-2 text-xs font-semibold">Open signed agreement / Save PDF</button>}
-            <form onSubmit={async e=>{e.preventDefault();const f=e.currentTarget;const value=(name:string)=>(f.elements.namedItem(name) as HTMLInputElement).value;const response=await fetch('/api/admin/orders/'+o.id,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({project_status:value('project_status'),project_progress:Number(value('project_progress')),delivery_url:value('delivery_url'),review_url:value('review_url')})});const result=await response.json();if(!response.ok){setOrderMessage(result.message||'Could not update order.');return;}setOrderMessage('Order progress and delivery details saved.');await fetchAllData();}} className="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              <select name="project_status" defaultValue={o.project_status} className="rounded border bg-transparent p-2 text-xs"><option value="not_started">Not started</option><option value="discovery">Discovery</option><option value="design">Design</option><option value="development">Development</option><option value="client_review">Client review</option><option value="launch">Launch</option><option value="delivered">Delivered</option></select>
-              <input name="project_progress" type="number" min="0" max="100" defaultValue={o.project_progress} placeholder="Progress %" className="rounded border bg-transparent p-2 text-xs"/>
-              
-              <input name="delivery_url" type="url" defaultValue={o.delivery_url||''} placeholder="Final website HTTPS URL" className="rounded border bg-transparent p-2 text-xs"/>
-              <input name="review_url" type="url" defaultValue={o.review_url||''} placeholder="Google review URL" className="rounded border bg-transparent p-2 text-xs"/>
-              <button className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white sm:col-span-2 lg:col-span-3">Save order and delivery</button>
-            </form></article>)}</div>
-        </section>
-      )}
-
-      {/* STAGE 3: SERVICE CATALOGUE AND CLIENT ASSIGNMENTS */}
-      {activeTab === 'services' && (
-        <div className="space-y-6">
-          <section className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-            <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Service Catalogue</h3><p className="text-xs text-slate-500 mt-1">Create agency services. Default prices can be adjusted per client later.</p></div>
-            <form onSubmit={handleCreateService} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
-              <input required minLength={2} value={serviceName} onChange={e => setServiceName(e.target.value)} placeholder="Service name" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs" />
-              <select value={serviceCategory} onChange={e => setServiceCategory(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="website">Website</option><option value="maintenance">Maintenance</option><option value="design">Design</option><option value="other">Other</option></select>
-              <select value={serviceFrequency} onChange={e => setServiceFrequency(e.target.value as any)} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="one_time">One-time</option><option value="monthly">Monthly</option></select>
-              <input type="number" min="0" step="0.01" value={servicePrice} onChange={e => setServicePrice(e.target.value)} placeholder="Default price (USD)" className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs" />
-              <button type="submit" className="px-3 py-2 rounded bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">Add Service</button>
-            </form>
-            <div className="overflow-x-auto"><table className="w-full text-left text-xs"><thead><tr className="border-b border-slate-200 dark:border-slate-800 text-slate-500 uppercase"><th className="py-3 px-2">Service</th><th className="py-3 px-2">Category</th><th className="py-3 px-2">Default price</th><th className="py-3 px-2">Billing</th><th className="py-3 px-2">Status</th><th className="py-3 px-2">Action</th></tr></thead><tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-              {services.map(s => <tr key={s.id}><td className="py-3 px-2 font-semibold">{s.name}</td><td className="py-3 px-2 capitalize">{s.category}</td><td className="py-3 px-2">{s.currency} {(s.base_price_cents / 100).toFixed(2)}</td><td className="py-3 px-2">{s.pricing_model === 'monthly' ? 'Monthly' : s.pricing_model === 'custom' ? 'Custom' : 'One-time'}</td><td className="py-3 px-2">{s.is_active ? 'Active' : 'Inactive'}</td><td className="py-3 px-2"><button onClick={() => toggleServiceActive(s)} className="text-indigo-600 dark:text-indigo-400 font-semibold">{s.is_active ? 'Deactivate' : 'Activate'}</button></td></tr>)}
-              {services.length === 0 && <tr><td colSpan={6} className="py-5 text-center text-slate-500">No services yet. Add your first service above.</td></tr>}
-            </tbody></table></div>
-          </section>
-          <section className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
-            <div><h3 className="text-lg font-semibold text-slate-900 dark:text-white">Assign Services to a Client</h3><p className="text-xs text-slate-500 mt-1">Assigned services will be visible in the selected client's portal.</p></div>
-            <select value={serviceClientId} onChange={e => fetchClientServices(e.target.value)} className="w-full sm:max-w-sm px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="">Select a client</option>{clients.map(cl => <option key={cl.id} value={cl.id}>{cl.company} — {cl.name}</option>)}</select>
-            {serviceClientId && <form onSubmit={handleAssignService} className="flex flex-col sm:flex-row gap-2"><select required value={selectedServiceId} onChange={e => { const id = e.target.value; const service = services.find(s => s.id === id); setSelectedServiceId(id); setAssignmentPrice(service ? (service.base_price_cents / 100).toFixed(2) : ''); setAssignmentFrequency(service?.pricing_model === 'monthly' ? 'monthly' : 'one_time'); }} className="flex-1 px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="">Choose service to assign</option>{services.filter(s => s.is_active && !clientServices.some(cs => cs.service_id === s.id)).map(s => <option key={s.id} value={s.id}>{s.name} — {s.currency} {(s.base_price_cents / 100).toFixed(2)}</option>)}</select><input type="number" min="0" step="0.01" required value={assignmentPrice} onChange={e => setAssignmentPrice(e.target.value)} placeholder="Agreed price USD" className="w-full sm:w-36 px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs" /><select value={assignmentFrequency} onChange={e => setAssignmentFrequency(e.target.value as 'one_time' | 'monthly')} className="px-3 py-2 rounded border border-slate-300 dark:border-slate-700 bg-transparent text-xs"><option value="one_time">One-time</option><option value="monthly">Monthly</option></select><button disabled={!selectedServiceId} type="submit" className="px-4 py-2 rounded bg-indigo-600 text-white text-xs font-semibold disabled:opacity-50">Assign Service</button></form>}
-            {serviceMessage && <div role="status" className="p-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-xs">{serviceMessage}</div>}
-            {serviceClientId && <div className="space-y-2">{clientServices.map(a => <div key={a.id} className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 p-3 rounded-lg bg-slate-50 dark:bg-slate-800/60 text-xs"><div><div className="font-semibold">{a.service_name}</div><div className="text-slate-500">{a.billing_frequency} · {(a.agreed_price_cents / 100).toFixed(2)} USD · Since {a.start_date}</div></div><select value={a.status} onChange={e => updateClientServiceStatus(a, e.target.value as ClientService['status'])} className="px-2 py-1 rounded border border-slate-300 dark:border-slate-700 bg-transparent"><option value="active">Active</option><option value="paused">Paused</option><option value="cancelled">Cancelled</option></select></div>)}{clientServices.length === 0 && <p className="text-xs text-slate-500">No services assigned to this client yet.</p>}</div>}
-          </section>
-        </div>
-      )}
-
-      {/* WEBSITE MANAGEMENT */}
-      {activeTab === 'production-engine' && (
-        <ProductionWorkspacePage user={user} navigate={navigate} />
-      )}
-
-      {activeTab === 'integrations-storage' && <IntegrationsStoragePage />}
-      {activeTab === 'calls' && <CallPage user={user} />}
+      {activeTab === 'media' && <AdminMediaPage />}
 
       {activeTab === 'websites' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
