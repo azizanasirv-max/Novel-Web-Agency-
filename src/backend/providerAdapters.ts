@@ -1,4 +1,3 @@
-import { sendGmailSmtp } from './gmailSmtp';
 
 type ProviderResult={ok:boolean;provider:string;message:string;httpStatus?:number;data?:any};
 type JsonObject=Record<string,any>;
@@ -220,17 +219,6 @@ async function googleBusinessProfileAction(s:JsonObject,action:string,p:JsonObje
 
 export async function executeProviderAction(input:{feature:string;provider:string;secret:string;action:string;payload:any;settings?:any}):Promise<ProviderResult>{
  const {feature,provider,secret,action,payload,settings={}}=input,s=secretObject(secret),p=object(payload),cfg=object(settings);
- if(provider==='gmail_smtp'&&feature==='email'&&action==='send_email'){
-  const r=await sendGmailSmtp(secret,{to:Array.isArray(p.to)?String(p.to[0]||''):String(p.to||''),subject:text(p.subject,180),text:text(p.text,10000),replyTo:text(p.reply_to,180)});
-  return result(provider,r.ok,r.message,r.ok?250:502);
- }
- if((provider==='messaging'||provider==='resend')&&feature==='email'&&action==='send_email'){
-  const key=text(s.apiKey||s.api_key,2000),to=Array.isArray(p.to)?p.to.filter((v:any)=>typeof v==='string').slice(0,10):[text(p.to,180)],from=text(p.from||cfg.from||'onboarding@resend.dev',240),subject=text(p.subject,200),body=text(p.text,10000);
-  if(!key||!to.length||to.some((v:string)=>!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v))||!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(from)||!subject||!body)return result(provider,false,'Email action requires a valid recipient, sender, subject and message.');
-  try{const x=await request('https://api.resend.com/emails',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify({from,to,subject,text:body,...(p.reply_to?{reply_to:text(p.reply_to,240)}:{})})});
-   return result(provider,x.response.ok,x.response.ok?'Email accepted by Resend.':cleanError(x.data,'Resend rejected the email request.'),x.response.status,x.response.ok?{id:x.data?.id}:undefined);}
-  catch{return result(provider,false,'Resend email request failed or timed out.');}
- }
  if(feature==='chat'&&provider==='whatsapp_cloud'&&action==='send_template')return sendWhatsAppCloud(s,p);
  
  
