@@ -370,7 +370,7 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   const clientId = 'client-' + crypto.randomUUID();
   const userId = existingUser?.id || 'user-client-' + crypto.randomUUID();
   await db.execute(
-    'INSERT INTO clients (id, name, company, contact_email, status, onboarding_stage, payment_stage, service_scope, onboarding_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    'INSERT INTO clients (id, name, company, contact_email, status, onboarding_stage, payment_stage, service_scope, business_profile_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     [clientId, name, company, email, 'active', 'onboarding', 'not_started', service_scope, JSON.stringify(onboarding || {}), now, now]
   );
   if (existingUser) {
@@ -567,7 +567,7 @@ app.post('/api/admin/websites', requireAdmin, async (c) => {
   const now = new Date().toISOString();
   let websiteConfig=config_json||'{}';
   if(!websiteConfig||websiteConfig==='{}'){
-    let onboarding:any={};try{onboarding=JSON.parse((targetClient as any).onboarding_json||'{}');}catch{}
+    let onboarding:any={};try{onboarding=JSON.parse((targetClient as any).business_profile_json||'{}');}catch{}
     websiteConfig=JSON.stringify({template:onboarding.template||'professional',business_profile:onboarding});
   }
 
