@@ -4,7 +4,6 @@ import {
   Shield,
   Users,
   Globe,
-  Database,
   Plus,
   RefreshCw,
   AlertTriangle,
@@ -58,17 +57,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [requestThreads,setRequestThreads]=useState<Record<string,any[]>>({});
   const [requestDrafts,setRequestDrafts]=useState<Record<string,string>>({});
   const [requestThreadBusy,setRequestThreadBusy]=useState<string>('');
-  const [services, setServices] = useState<Service[]>([]);
-  const [clientServices, setClientServices] = useState<ClientService[]>([]);
-  const [serviceClientId, setServiceClientId] = useState('');
-  const [selectedServiceId, setSelectedServiceId] = useState('');
-  const [serviceName, setServiceName] = useState('');
-  const [serviceCategory, setServiceCategory] = useState<'website' | 'maintenance' | 'design' | 'other'>('website');
-  const [servicePrice, setServicePrice] = useState('');
-  const [assignmentPrice, setAssignmentPrice] = useState('');
-  const [assignmentFrequency, setAssignmentFrequency] = useState<'one_time' | 'monthly'>('one_time');
-  const [serviceFrequency, setServiceFrequency] = useState<'one_time' | 'monthly'>('one_time');
-  const [serviceMessage, setServiceMessage] = useState<string | null>(null);
 
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -110,11 +98,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [paymentAmount, setPaymentAmount] = useState('');
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'succeeded' | 'failed'>('succeeded');
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
-  const [whopCheckoutLinks, setWhopCheckoutLinks] = useState({ setup: '', growth: '', essential: '' });
-  const [whopLinksMessage, setWhopLinksMessage] = useState<string | null>(null);
-  const [savingWhopLinks, setSavingWhopLinks] = useState(false);
-  const [contracts, setContracts] = useState<any[]>([]);
-  const [orderPackages,setOrderPackages]=useState<any[]>([]); const [orders,setOrders]=useState<any[]>([]); const [hostingCancellations,setHostingCancellations]=useState<any[]>([]); const [orderMessage,setOrderMessage]=useState(''); const [orderBusy,setOrderBusy]=useState(false);
   const [contractClientId, setContractClientId] = useState('');
   const [contractUrl, setContractUrl] = useState('');
   const [contractTitle, setContractTitle] = useState('Website Services Agreement');
@@ -133,16 +116,10 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
     setLoading(true);
     setError(null);
     try {
-      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, whopLinksRes, orderPackagesRes, ordersRes, gbpRes] = await Promise.all([
-        fetch('/api/admin/overview'),
-        fetch('/api/admin/clients'),
-        fetch('/api/admin/websites'),
-        fetch('/api/admin/prospects'),
-        fetch('/api/admin/projects'),
-        fetch('/api/admin/payments'),
-        fetch('/api/admin/client-requests'),
-        fetch('/api/admin/whop-checkout-links'),
-        fetch('/api/admin/order-packages'), fetch('/api/admin/orders'), fetch('/api/admin/gbp')
+      const [ovRes, clRes, webRes, prosRes, projRes, payRes, reqRes, gbpRes] = await Promise.all([
+        fetch('/api/admin/overview'),fetch('/api/admin/clients'),fetch('/api/admin/websites'),
+        fetch('/api/admin/prospects'),fetch('/api/admin/projects'),fetch('/api/admin/payments'),
+        fetch('/api/admin/client-requests'),fetch('/api/admin/gbp')
       ]);
 
       if (ovRes.ok) {
@@ -181,15 +158,7 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
         const d = await reqRes.json();
         setRequests(d.requests || []);
       }
-      if (orderPackagesRes.ok) { const d=await orderPackagesRes.json(); setOrderPackages((d.packages||[]).map((p:any)=>({...p,price_usd:(p.price_cents/100).toFixed(2)}))); }
-      if (ordersRes.ok) { const d=await ordersRes.json(); setOrders(d.orders||[]); } if(gbpRes.ok){setGbpData(await gbpRes.json());} const hcRes=await fetch('/api/admin/hosting-cancellations'); if(hcRes.ok){const hc=await hcRes.json();setHostingCancellations(hc.requests||[]);}
-      if (whopLinksRes.ok) {
-        const d = await whopLinksRes.json();
-        const values = Object.fromEntries((d.links || []).map((item: any) => [item.plan_key, item.checkout_url || '']));
-        setWhopCheckoutLinks({ setup: values.setup || '', growth: values.growth || '', essential: values.essential || '' });
-      }
-      const serviceRes = await fetch('/api/admin/services');
-      if (serviceRes.ok) { const d = await serviceRes.json(); setServices(d.services || []); }
+      if(gbpRes.ok){setGbpData(await gbpRes.json());}
     } catch (err: any) {
       setError(err.message || 'Failed to load admin data.');
     } finally {
@@ -203,41 +172,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
     }
   }, [user]);
 
-
-  const fetchClientServices = async (clientId: string) => {
-    setServiceClientId(clientId); setClientServices([]);
-    if (!clientId) return;
-    try { const res = await fetch(`/api/admin/clients/${clientId}/services`); const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Unable to load assigned services.'); setClientServices(data.client_services || []); }
-    catch (err: any) { setServiceMessage(err.message || 'Unable to load assigned services.'); }
-  };
-  const handleCreateService = async (e: React.FormEvent) => {
-    e.preventDefault(); setServiceMessage(null);
-    try {
-      const res = await fetch('/api/admin/services', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ name: serviceName, category: serviceCategory, pricing_model: serviceFrequency, base_price_cents: Math.round(Number(servicePrice || 0) * 100), currency: 'USD', is_active: true }) });
-      const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Service creation failed.');
-      setServiceName(''); setServicePrice(''); setServiceMessage('Service added to the catalogue.'); await fetchAllData();
-    } catch (err: any) { setServiceMessage(err.message || 'Service creation failed.'); }
-  };
-  const toggleServiceActive = async (service: Service) => {
-    const res = await fetch(`/api/admin/services/${service.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_active: !service.is_active }) });
-    const data = await res.json();
-    if (!res.ok) { setServiceMessage(data.message || 'Unable to update service.'); return; }
-    await fetchAllData();
-  };
-  const handleAssignService = async (e: React.FormEvent) => {
-    e.preventDefault(); if (!serviceClientId || !selectedServiceId) return; setServiceMessage(null);
-    const selected = services.find(s => s.id === selectedServiceId);
-    try {
-      const res = await fetch(`/api/admin/clients/${serviceClientId}/services`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ service_id: selectedServiceId, agreed_price_cents: Math.round(Number(assignmentPrice || 0) * 100), billing_frequency: assignmentFrequency }) });
-      const data = await res.json(); if (!res.ok) throw new Error(data.message || 'Service assignment failed.');
-      setServiceMessage('Service assigned to client.'); setSelectedServiceId(''); setAssignmentPrice(''); await fetchClientServices(serviceClientId);
-    } catch (err: any) { setServiceMessage(err.message || 'Service assignment failed.'); }
-  };
-  const updateClientServiceStatus = async (assignment: ClientService, status: ClientService['status']) => {
-    const res = await fetch(`/api/admin/client-services/${assignment.id}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status }) });
-    const data = await res.json(); if (!res.ok) { setServiceMessage(data.message || 'Unable to update service assignment.'); return; }
-    await fetchClientServices(serviceClientId);
-  };
 
   const assignContractLink = async (e: React.FormEvent) => {
     e.preventDefault(); setContractBusy(true); setContractMessage('');
@@ -417,18 +351,6 @@ Novel Web Agency`;
     } catch (err: any) {
       setWebsiteMessage(err.message || 'Website creation failed.');
     }
-  };
-
-  const saveWhopCheckoutLinks = async (e: React.FormEvent) => {
-    e.preventDefault(); setWhopLinksMessage(null); setSavingWhopLinks(true);
-    try {
-      const res = await fetch('/api/admin/whop-checkout-links', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ links: whopCheckoutLinks }) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.message || 'Could not save Whop checkout links.');
-      setWhopLinksMessage('All three Whop checkout links were saved to the database.');
-      await fetchAllData();
-    } catch (err: any) { setWhopLinksMessage(err.message || 'Could not save Whop checkout links.'); }
-    finally { setSavingWhopLinks(false); }
   };
 
   const handleCreatePayment = async (e: React.FormEvent) => {
