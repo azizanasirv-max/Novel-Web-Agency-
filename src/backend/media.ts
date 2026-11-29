@@ -123,6 +123,18 @@ export function registerMediaRoutes(app: Hono<Env>) {
     return c.json({success:true,asset:{id,file_name:safeName,content_type:file.type,byte_size:file.size,url:payload.url,website_id:website.id,media_purpose:mediaPurpose,provider:'imagekit'}},201);
   });
 
+  // Admin reviews pre-website uploads and can approve/reject them before website creation.
+  app.patch('/api/media/client-assets/:id/approval',requireAdmin,async c=>{
+    const db=getDb(c.env?.DB),asset=await db.queryFirst<any>('SELECT id,client_id FROM client_media_assets WHERE id=?',[c.req.param('id')]);
+    if(!asset)return c.json({error:'Not Found',message:'Client media asset not found.'},404);
+    const body=await c.req.json().catch(()=>({})),status=String(body.status||'');
+    if(!['approved','rejected','pending'].includes(status))return c.json({error:'Validation Error',message:'Choose approved, rejected or pending.'},400);
+    const now=new Date().toISOString(),approvedBy=status==='approved'?c.get('user').id:null,approvedAt=status==='approved'?now:null;
+    await db.execute('UPDATE client_media_assets SET approval_status=?,approved_by=?,approved_at=? WHERE id=?',[status,approvedBy,approvedAt,asset.id]);
+    await logAuditEvent(db,c.get('user').id,asset.client_id,'CLIENT_MEDIA_REVIEWED','CLIENT_MEDIA_ASSET',asset.id,{approval_status:status},c.req.header('cf-connecting-ip')||null);
+    return c.json({success:true,approval_status:status});
+  });
+
   app.patch('/api/media/assets/:id/approval',requireAdmin,async c=>{
     const db=getDb(c.env?.DB),asset=await db.queryFirst('SELECT id,client_id,website_id FROM website_assets WHERE id=?',[c.req.param('id')]);
     if(!asset)return c.json({error:'Not Found',message:'Media asset not found.'},404);
