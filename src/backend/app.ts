@@ -409,7 +409,7 @@ app.patch('/api/admin/clients/:id/service-scope', requireAdmin, async c => {
 app.get('/api/admin/gbp', requireAdmin, async c => {
   const db=getDb(c.env?.DB);
   const rows=await db.query<any>(`SELECT cl.id AS client_id,cl.company,cl.name,cl.contact_email,cl.service_scope,
-    p.profile_url,p.location_name,p.access_status,p.optimization_status,p.audit_json,p.last_audit_at,p.notes
+    p.profile_url,p.review_link,p.location_name,p.access_status,p.optimization_status,p.audit_json,p.last_audit_at,p.notes
     FROM clients cl LEFT JOIN client_gbp_profiles p ON p.client_id=cl.id
     WHERE cl.service_scope='website_gbp' ORDER BY cl.company`);
   const tasks=await db.query<any>('SELECT * FROM client_gbp_tasks ORDER BY due_at IS NULL,due_at');
@@ -426,11 +426,12 @@ app.put('/api/admin/gbp/:clientId', requireAdmin, async c => {
   const access=String(b.access_status||'not_requested'),status=String(b.optimization_status||'not_started');
   if(!['not_requested','requested','granted','restricted','not_applicable'].includes(access)||!['not_started','audit','in_progress','completed','paused'].includes(status))return c.json({error:'Validation Error',message:'Invalid GBP status.'},400);
   const url=typeof b.profile_url==='string'?b.profile_url.trim().slice(0,1000):'';
-  if(url){try{const u=new URL(url);if(u.protocol!=='https:')throw new Error();}catch{return c.json({error:'Validation Error',message:'Profile URL must be a valid HTTPS URL.'},400);}}
+  const reviewLink=typeof b.review_link==='string'?b.review_link.trim().slice(0,1000):'';
+  for(const [label,value] of [['Profile URL',url],['Review link',reviewLink]] as const){if(value){try{const u=new URL(value);if(u.protocol!=='https:')throw new Error();}catch{return c.json({error:'Validation Error',message:label+' must be a valid HTTPS URL.'},400);}}}
   const now=new Date().toISOString();
-  await db.execute(`INSERT INTO client_gbp_profiles(client_id,profile_url,location_name,access_status,optimization_status,audit_json,last_audit_at,notes,created_at,updated_at)
-    VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET profile_url=excluded.profile_url,location_name=excluded.location_name,access_status=excluded.access_status,optimization_status=excluded.optimization_status,audit_json=excluded.audit_json,last_audit_at=excluded.last_audit_at,notes=excluded.notes,updated_at=excluded.updated_at`,
-    [id,url||null,String(b.location_name||'').slice(0,200)||null,access,status,JSON.stringify(b.audit&&typeof b.audit==='object'?b.audit:{}),b.last_audit_at||null,String(b.notes||'').slice(0,4000)||null,now,now]);
+  await db.execute(`INSERT INTO client_gbp_profiles(client_id,profile_url,review_link,location_name,access_status,optimization_status,audit_json,last_audit_at,notes,created_at,updated_at)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(client_id) DO UPDATE SET profile_url=excluded.profile_url,review_link=excluded.review_link,location_name=excluded.location_name,access_status=excluded.access_status,optimization_status=excluded.optimization_status,audit_json=excluded.audit_json,last_audit_at=excluded.last_audit_at,notes=excluded.notes,updated_at=excluded.updated_at`,
+    [id,url||null,reviewLink||null,String(b.location_name||'').slice(0,200)||null,access,status,JSON.stringify(b.audit&&typeof b.audit==='object'?b.audit:{}),b.last_audit_at||null,String(b.notes||'').slice(0,4000)||null,now,now]);
   await logAuditEvent(db,c.get('user').id || null,id,'GBP_PROFILE_UPDATED','GBP_PROFILE',id,{access_status:access,optimization_status:status},c.req.header('cf-connecting-ip') || null);
   return c.json({success:true});
 });
@@ -646,7 +647,7 @@ app.get('/api/portal/gbp', requireAuth, async c => {
   const db=getDb(c.env?.DB);
   const client=await db.queryFirst<any>('SELECT service_scope FROM clients WHERE id=?',[user.client_id]);
   if(client?.service_scope!=='website_gbp')return c.json({included:false,profile:null,tasks:[],reviews:[]});
-  const profile=await db.queryFirst<any>('SELECT profile_url,location_name,access_status,optimization_status,audit_json,last_audit_at,notes FROM client_gbp_profiles WHERE client_id=?',[user.client_id]);
+  const profile=await db.queryFirst<any>('SELECT profile_url,review_link,location_name,access_status,optimization_status,audit_json,last_audit_at,notes FROM client_gbp_profiles WHERE client_id=?',[user.client_id]);
   const tasks=await db.query<any>('SELECT id,title,description,status,due_at,completed_at FROM client_gbp_tasks WHERE client_id=? ORDER BY due_at IS NULL,due_at',[user.client_id]);
   const reviews=await db.query<any>('SELECT id,review_date,rating,review_text,response_status,response_text,responded_at FROM client_review_activity WHERE client_id=? ORDER BY review_date DESC,created_at DESC LIMIT 100',[user.client_id]);
   return c.json({included:true,profile,tasks,reviews});
