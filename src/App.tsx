@@ -6,7 +6,6 @@ import { ProspectPreviewPage } from './pages/ProspectPreviewPage';
 import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
 import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
-import { ClientCoordinatorPage } from './pages/ClientCoordinatorPage';
 import { ClientDashboardPage } from './pages/ClientDashboardPage';
 import { ClientLoginPage } from './pages/ClientLoginPage';
 import { BrandLoader } from './components/BrandLoader';
@@ -64,18 +63,12 @@ export default function App() {
           }
         }
         if (activeUser?.role === 'client' && ['/portal','/portal/legacy','/welcome'].includes(requestedPath)) {
-          const isWhopReturn = new URLSearchParams(window.location.search).get('payment_return') === '1';
-          if (isWhopReturn) {
-            if (requestedPath !== '/welcome') { window.history.replaceState({}, '', '/welcome' + window.location.search); setCurrentPath('/welcome'); }
-          } else {
-            try {
-              const onboardingResponse = await fetch('/api/portal/onboarding');
-              const onboardingData = onboardingResponse.ok ? await onboardingResponse.json() : null;
-              const onboardingPath = '/portal';
-              if (requestedPath !== onboardingPath) { window.history.replaceState({}, '', onboardingPath); setCurrentPath(onboardingPath); }
-            } catch { /* Keep the current authenticated route if lifecycle lookup is unavailable. */ }
+          if (requestedPath !== '/portal') {
+            window.history.replaceState({}, '', '/portal');
+            setCurrentPath('/portal');
           }
         }
+
         if (activeUser?.role === 'admin' && ['/portal','/portal/legacy','/welcome','/client-login'].includes(requestedPath)) {
           window.history.replaceState({}, '', '/client-login');
           setCurrentPath('/client-login');
