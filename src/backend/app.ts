@@ -1299,6 +1299,56 @@ app.get('/api/portal/payments', requireAuth, async (c) => {
 });
 
 /**
+ * Direct one-to-one conversations between the agency and each client.
+ * Legacy request threads remain stored for audit/history but are no longer used for chat.
+ */
+app.get('/api/portal/messages',requireAuth,async c=>{
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const db=getDb(c.env?.DB),clientId=user.client_id;
+  await db.execute("UPDATE client_messages SET read_at_client=? WHERE client_id=? AND sender_role='admin' AND read_at_client IS NULL",[new Date().toISOString(),clientId]);
+  const messages=await db.query<any>('SELECT id,client_id,sender_user_id,sender_role,body,created_at FROM client_messages WHERE client_id=? ORDER BY created_at ASC LIMIT 500',[clientId]);
+  return c.json({messages});
+});
+app.post('/api/portal/messages',requireAuth,async c=>{
+  const user=c.get('user');
+  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
+  const body=await c.req.json().catch(()=>({})),message=typeof body.message==='string'?body.message.trim():'';
+  if(message.length<1||message.length>4000)return c.json({error:'Validation Error',message:'Enter a message up to 4,000 characters.'},400);
+  const db=getDb(c.env?.DB),id='msg-'+crypto.randomUUID(),now=new Date().toISOString();
+  await db.execute("INSERT INTO client_messages(id,client_id,sender_user_id,sender_role,body,created_at) VALUES(?,?,?,'client',?,?)",[id,user.client_id,user.id,message,now]);
+  return c.json({success:true,message:{id,client_id:user.client_id,sender_user_id:user.id,sender_role:'client',body:message,created_at:now}},201);
+});
+app.get('/api/admin/messages',requireAdmin,async c=>{
+  const db=getDb(c.env?.DB);
+  const conversations=await db.query<any>(`SELECT c.id AS client_id,c.company,c.name,
+    (SELECT body FROM client_messages m WHERE m.client_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message,
+    (SELECT sender_role FROM client_messages m WHERE m.client_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_sender_role,
+    (SELECT created_at FROM client_messages m WHERE m.client_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_at,
+    (SELECT COUNT(*) FROM client_messages m WHERE m.client_id=c.id AND m.sender_role='client' AND m.read_at_admin IS NULL) AS unread_count
+    FROM clients c WHERE c.status='active'
+    ORDER BY CASE WHEN last_message_at IS NULL THEN 1 ELSE 0 END,last_message_at DESC`);
+  return c.json({conversations});
+});
+app.get('/api/admin/messages/:clientId',requireAdmin,async c=>{
+  const clientId=c.req.param('clientId'),db=getDb(c.env?.DB);
+  const client=await db.queryFirst<any>('SELECT id,company,name FROM clients WHERE id=?',[clientId]);
+  if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
+  await db.execute("UPDATE client_messages SET read_at_admin=? WHERE client_id=? AND sender_role='client' AND read_at_admin IS NULL",[new Date().toISOString(),clientId]);
+  return c.json({client,messages:await db.query<any>('SELECT id,client_id,sender_user_id,sender_role,body,created_at FROM client_messages WHERE client_id=? ORDER BY created_at ASC LIMIT 500',[clientId])});
+});
+app.post('/api/admin/messages/:clientId',requireAdmin,async c=>{
+  const clientId=c.req.param('clientId'),db=getDb(c.env?.DB),user=c.get('user');
+  const client=await db.queryFirst<any>('SELECT id FROM clients WHERE id=?',[clientId]);
+  if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
+  const body=await c.req.json().catch(()=>({})),message=typeof body.message==='string'?body.message.trim():'';
+  if(message.length<1||message.length>4000)return c.json({error:'Validation Error',message:'Enter a message up to 4,000 characters.'},400);
+  const id='msg-'+crypto.randomUUID(),now=new Date().toISOString();
+  await db.execute("INSERT INTO client_messages(id,client_id,sender_user_id,sender_role,body,created_at) VALUES(?,?,?,'admin',?,?)",[id,clientId,user.id,message,now]);
+  return c.json({success:true,message:{id,client_id:clientId,sender_user_id:user.id,sender_role:'admin',body:message,created_at:now}},201);
+});
+
+/**
  * Client Change Requests API
  */
 app.get('/api/admin/client-requests', requireAdmin, async (c) => {
