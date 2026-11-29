@@ -53,7 +53,7 @@ export function registerProductionEngineRoutes(app: Hono<Env>) {
     const db = getDb(c.env?.DB);
     const website = await db.queryFirst<any>('SELECT id FROM websites WHERE id = ?', [c.req.param('id')]);
     if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
-    const builds = await db.query<any>('SELECT id, website_id, client_id, build_number, source_hash, status, test_results_json, internal_approved_at, client_approved_at, published_at, preview_expires_at, created_at, updated_at FROM website_builds WHERE website_id = ? ORDER BY build_number DESC', [website.id]);
+    const builds = await db.query<any>(`SELECT b.id, b.website_id, b.client_id, b.build_number, b.source_hash, b.status, b.test_results_json, b.internal_approved_at, b.client_approved_at, b.published_at, b.preview_expires_at, b.created_at, b.updated_at, w.preview_url FROM website_builds b JOIN websites w ON w.id = b.website_id WHERE b.website_id = ? ORDER BY b.build_number DESC`, [website.id]);
     return c.json({ builds });
   });
 
