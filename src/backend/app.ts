@@ -1231,7 +1231,7 @@ app.post('/api/admin/payments', requireAdmin, async (c) => {
   if(!client)return c.json({error:'Not Found',message:'Client not found.'},404);
   const now=new Date().toISOString(),id='payment-'+crypto.randomUUID();
   const reference=boundedText(body.invoice_reference,100)||null,transaction=boundedText(body.transaction_reference,160)||null;
-  await db.execute('INSERT INTO payments(id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at,payment_method,transaction_reference,invoice_reference,invoice_stage) VALUES(?,?,NULL,?,?,?,?,NULL,?,?,?,?,?,?,?)',
+  await db.execute('INSERT INTO payments(id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at,payment_method,transaction_reference,invoice_reference,invoice_stage) VALUES(?,?,NULL,?,?,?,?,NULL,?,?,?,?,?,?)',
     [id,clientId,amount,String(body.currency||'ETB').toUpperCase(),type,'pending',now,now,method,transaction,reference,invoiceStage]);
   await logAuditEvent(db,c.get('user').id,clientId,'EXTERNAL_PAYMENT_RECORDED','PAYMENT',id,{amount_cents:amount,currency:String(body.currency||'ETB').toUpperCase(),payment_method:method,payment_type:type,invoice_stage:invoiceStage},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,payment:await db.queryFirst<any>('SELECT * FROM payments WHERE id=?',[id])},201);
