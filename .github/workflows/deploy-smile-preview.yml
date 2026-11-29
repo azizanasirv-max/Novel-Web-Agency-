@@ -70,7 +70,7 @@ jobs:
           echo "" >> "$GITHUB_STEP_SUMMARY"
           echo "Private preview: $PREVIEW_URL" >> "$GITHUB_STEP_SUMMARY"
           echo "" >> "$GITHUB_STEP_SUMMARY"
-          echo "Separate Worker; no production publishing or writes." >> "$GITHUB_STEP_SUMMARY"
+          echo "Separate preview Worker; its private URL is attached to the Smile client website record. No production publishing." >> "$GITHUB_STEP_SUMMARY"
 
       - name: Attach preview to Smile client website in D1
         env:
