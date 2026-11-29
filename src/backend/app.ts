@@ -44,15 +44,12 @@ import {
 import { Client, Website, Domain, AuditEvent, User, Prospect, Project, Payment, ClientRequest, WebsiteHandover, Service, ClientService, ProjectUpdate } from '../shared/types';
 import { checkRateLimit } from './rateLimiter';
 import crypto from 'node:crypto';
-import { registerOrderRoutes } from './orders';
 import { registerProductionEngineRoutes } from './productionEngine';
-import { registerWebsitePromptRoutes } from './websitePrompts';
 import { registerIntegrationRoutes, executeConfiguredIntegrationAction } from './integrations';
 import { registerMediaRoutes } from './media';
 import { registerBookingRoutes } from './booking';
 import { registerBusinessOperationsRoutes } from './businessOperations';
 import { notifyWebsiteOwner, notifyWebsiteOwnerSms, notifyEnquiryCustomer } from './notifications';
-import { registerCallRoutes } from './calls';
 
 async function validPreviewSubmission(db:any,websiteId:string,body:any):Promise<boolean>{
  const buildId=typeof body?.preview_build_id==='string'?body.preview_build_id.slice(0,120):'';
@@ -125,14 +122,11 @@ app.notFound((c) => {
   }, 404);
 });
 
-registerOrderRoutes(app);
 registerProductionEngineRoutes(app);
-registerWebsitePromptRoutes(app);
 registerIntegrationRoutes(app);
 registerMediaRoutes(app);
 registerBookingRoutes(app);
 registerBusinessOperationsRoutes(app);
-registerCallRoutes(app);
 
 
 
@@ -383,8 +377,18 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
     );
   }
 
+  // Create the delivery record at onboarding, so the client has one clear ETA
+  // instead of an empty progress tracker. The admin sets working days from scope/budget.
+  // Create one delivery record at onboarding. The delivery clock starts only
+  // after the agency confirms the real 50% deposit in the Payments workspace.
+  const projectId='project-'+crypto.randomUUID();
+  await db.execute(
+    'INSERT INTO projects (id,client_id,website_id,name,status,setup_payment_status,due_date,created_at,updated_at) VALUES (?,?,NULL,?,?,?,?,?,?)',
+    [projectId,clientId,company+' website','onboarding','pending',null,now,now]
+  );
+
   const adminUser = c.get('user');
-  await logAuditEvent(db, adminUser.id, clientId, 'CLIENT_CREATED', 'CLIENT', clientId, { company, contact_email: email }, c.req.header('cf-connecting-ip') || null);
+  await logAuditEvent(db, adminUser.id, clientId, 'CLIENT_CREATED', 'CLIENT', clientId, { company, contact_email: email, estimated_delivery_days:Number((onboarding as any)?.estimated_delivery_days)||10, delivery_start:'after_deposit_verification' }, c.req.header('cf-connecting-ip') || null);
   const client = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   return c.json({ success: true, client, login_link_available: true }, 201);
 });
@@ -549,57 +553,84 @@ app.get('/api/admin/websites', requireAdmin, async (c) => {
 app.post('/api/admin/websites', requireAdmin, async (c) => {
   const body = await c.req.json().catch(() => ({}));
   const parse = CreateWebsiteSchema.safeParse(body);
-
-  if (!parse.success) {
-    return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
-  }
+  if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
 
   const db = getDb(c.env?.DB);
   const { client_id, name, slug, config_json } = parse.data;
+  const targetClient = await db.queryFirst<any>('SELECT * FROM clients WHERE id = ?', [client_id]);
+  if (!targetClient) return c.json({ error: 'Not Found', message: 'Specified Client ID does not exist.' }, 404);
 
-  // Verify target client exists
-  const targetClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [client_id]);
-  if (!targetClient) {
-    return c.json({ error: 'Not Found', message: 'Specified Client ID does not exist.' }, 404);
+  // One primary website per client. Reopening this action is idempotent instead
+  // of failing on the client/slug unique constraint or duplicating media.
+  const existingWebsite = await db.queryFirst<any>('SELECT * FROM websites WHERE client_id=? ORDER BY created_at DESC LIMIT 1',[client_id]);
+  if (existingWebsite) {
+    const pending=await db.query<any>('SELECT * FROM client_media_assets WHERE client_id=? ORDER BY created_at',[client_id]);
+    let transferred=0;
+    for(const asset of pending){
+      try{
+        const alreadyAttached=await db.queryFirst<any>('SELECT id FROM website_assets WHERE website_id=? AND imagekit_file_id=?',[existingWebsite.id,asset.imagekit_file_id]);
+        if(alreadyAttached){await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);transferred++;continue;}
+        await db.execute(
+          'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
+          ['asset-'+crypto.randomUUID(),existingWebsite.id,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
+        );
+        await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);
+        transferred++;
+      }catch(error){console.error('[CLIENT_MEDIA_ATTACH_FAILED]',asset.id,error);}
+    }
+    await db.execute('UPDATE projects SET website_id=?,updated_at=? WHERE client_id=? AND website_id IS NULL',[existingWebsite.id,new Date().toISOString(),client_id]);
+    return c.json({success:true,website:existingWebsite,already_exists:true,transferred_media_count:transferred,message:'This client already has a website. The existing website was opened and any new uploads were attached.'},200);
   }
 
-  const websiteId = 'web-' + crypto.randomUUID().slice(0, 8);
+  const websiteId = 'web-' + crypto.randomUUID();
   const now = new Date().toISOString();
-  let websiteConfig=config_json||'{}';
-  if(!websiteConfig||websiteConfig==='{}'){
-    let onboarding:any={};try{onboarding=JSON.parse((targetClient as any).business_profile_json||'{}');}catch{}
-    websiteConfig=JSON.stringify({template:onboarding.template||'professional',business_profile:onboarding});
+  let onboarding:any={};
+  try{onboarding=JSON.parse(targetClient.business_profile_json||'{}');}catch{}
+  let websiteConfig:any={};
+  try{websiteConfig=JSON.parse(config_json||'{}');}catch{}
+  if(!websiteConfig||Object.keys(websiteConfig).length===0){
+    const services=Array.isArray(onboarding.services)?onboarding.services.map((item:any)=>typeof item==='string'?{name:item,description:'',price:''}:item):[];
+    websiteConfig={
+      business_name:targetClient.company,
+      tagline:onboarding.tagline||'',
+      intro:onboarding.business_description||'',
+      about:onboarding.business_description||'',
+      phone:onboarding.phone||'',
+      email:targetClient.contact_email||'',
+      address:onboarding.address||'',
+      hero_asset_id:null,
+      services,
+      primary_color:/^#[0-9a-fA-F]{6}$/.test(onboarding.brand_color||'')?onboarding.brand_color:'#315f4b',
+      template:onboarding.template||'professional',
+      business_profile:onboarding
+    };
   }
-
   await db.execute(
     'INSERT INTO websites (id, client_id, name, slug, status, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [websiteId, client_id, name, slug, 'draft', websiteConfig, now, now]
+    [websiteId, client_id, name, slug, 'draft', JSON.stringify(websiteConfig), now, now]
   );
 
-  const adminUser = c.get('user');
-  await logAuditEvent(
-    db,
-    adminUser.id,
-    client_id,
-    'WEBSITE_CREATED',
-    'WEBSITE',
-    websiteId,
-    { name, slug },
-    c.req.header('cf-connecting-ip') || null
-  );
-
-  // Attach any images uploaded before this website existed to the newly created website.
+  // Media transfer is deliberately isolated from website creation: a failed
+  // attachment is reported without leaving the admin believing website creation failed.
   const incomingAssets=await db.query<any>('SELECT * FROM client_media_assets WHERE client_id=? ORDER BY created_at',[client_id]);
+  let transferred=0,mediaTransferFailures=0;
   for(const asset of incomingAssets){
-    const assetId='asset-'+crypto.randomUUID();
-    await db.execute(
-      'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
-      [assetId,websiteId,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
-    );
-    await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);
+    try{
+      const alreadyAttached=await db.queryFirst<any>('SELECT id FROM website_assets WHERE website_id=? AND imagekit_file_id=?',[websiteId,asset.imagekit_file_id]);
+      if(alreadyAttached){await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);transferred++;continue;}
+      await db.execute(
+        'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
+        ['asset-'+crypto.randomUUID(),websiteId,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
+      );
+      await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);
+      transferred++;
+    }catch(error){mediaTransferFailures++;console.error('[CLIENT_MEDIA_ATTACH_FAILED]',asset.id,error);}
   }
-  const newWebsite = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [websiteId]);
-  return c.json({ success: true, website: newWebsite, transferred_media_count:incomingAssets.length }, 201);
+  await db.execute('UPDATE projects SET website_id=?,updated_at=? WHERE client_id=? AND website_id IS NULL',[websiteId,now,client_id]);
+  const newWebsite = await db.queryFirst<any>('SELECT * FROM websites WHERE id = ?', [websiteId]);
+  const adminUser = c.get('user');
+  await logAuditEvent(db,adminUser.id,client_id,'WEBSITE_CREATED','WEBSITE',websiteId,{name,slug,transferred_media_count:transferred,media_transfer_failures:mediaTransferFailures},c.req.header('cf-connecting-ip')||null);
+  return c.json({success:true,website:newWebsite,transferred_media_count:transferred,media_transfer_failures:mediaTransferFailures,message:mediaTransferFailures?'Website created. Some media still needs to be attached from the client media library.':'Website created and client media attached.'},201);
 });
 
 /**
@@ -894,7 +925,6 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
   const pendingBuildReview=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM website_builds WHERE status='ready'");
   const previewsAwaitingClient=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM website_builds WHERE status='client_review'");
   const openClientRequests=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM client_requests WHERE status IN ('submitted','in_progress')");
-  const pendingOrderPayments=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM client_orders WHERE payment_status IN ('pending','partially_paid')");
   const recentActivity = await db.query<AuditEvent>('SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 10');
 
   return c.json({
@@ -909,7 +939,6 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
         builds_awaiting_agency_review:Number(pendingBuildReview?.count||0),
         previews_awaiting_client_review:Number(previewsAwaitingClient?.count||0),
         open_client_requests:Number(openClientRequests?.count||0),
-        orders_awaiting_payment:Number(pendingOrderPayments?.count||0)
       }
     },
     recent_activity: recentActivity
@@ -1035,18 +1064,6 @@ app.post('/api/admin/prospects/:id/convert', requireAdmin, async (c) => {
     'UPDATE prospects SET qualification_status = ?, converted_client_id = ?, updated_at = ? WHERE id = ?',
     ['converted', clientId, now, id]
   );
-  // Initialize the existing client-order record at conversion time so the
-  // invitation, preview-first onboarding, agreement and Whop payment stages
-  // all continue against the same client tenant and order.
-  const existingOrder = await db.queryFirst<{ id: string }>(
-    'SELECT id FROM client_orders WHERE client_id = ? LIMIT 1', [clientId]
-  );
-  if (!existingOrder) {
-    await db.execute(
-      'INSERT INTO client_orders (id, client_id, created_at, updated_at) VALUES (?, ?, ?, ?)',
-      ['ord-' + crypto.randomUUID(), clientId, now, now]
-    );
-  }
   await logAuditEvent(db, c.get('user').id, clientId, 'PROSPECT_CONVERTED', 'PROSPECT', id, { email }, c.req.header('cf-connecting-ip') || null);
   const updatedClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   return c.json({ success: true, client: updatedClient, message: 'Prospect successfully converted to client tenant.' });
@@ -1189,45 +1206,7 @@ app.get('/api/portal/projects', requireAuth, async (c) => {
   return c.json({ projects });
 });
 
-/**
- * Payments API & Whop Webhook
- */
-app.get('/api/admin/whop-checkout-links', requireAdmin, async (c) => {
-  const db = getDb(c.env?.DB);
-  const links = await db.query<any>(
-    'SELECT plan_key, plan_id, checkout_url FROM whop_plan_config WHERE company_id=(SELECT company_id FROM whop_company_config WHERE id=?) ORDER BY plan_key',
-    ['primary']
-  );
-  return c.json({ links });
-});
-
-app.put('/api/admin/whop-checkout-links', requireAdmin, async (c) => {
-  const body = await c.req.json().catch(() => ({}));
-  const submitted = body?.links || {};
-  const keys = ['setup', 'growth', 'essential'] as const;
-  const db = getDb(c.env?.DB);
-  const validated: Array<{ plan_key: string; checkout_url: string }> = [];
-  for (const key of keys) {
-    const raw = typeof submitted[key] === 'string' ? submitted[key].trim() : '';
-    let parsed: URL;
-    try { parsed = new URL(raw); } catch { return c.json({ error: 'Validation Error', message: 'Enter a valid Whop checkout URL for every plan.' }, 400); }
-    const match = parsed.pathname.match(/^\/checkout\/(plan_[A-Za-z0-9]+)\/?$/);
-    if (parsed.protocol !== 'https:' || !['whop.com', 'www.whop.com'].includes(parsed.hostname.toLowerCase()) || !match || parsed.search || parsed.hash) {
-      return c.json({ error: 'Validation Error', message: 'Each URL must be a direct https://whop.com/checkout/plan_… link.' }, 400);
-    }
-    const configured = await db.queryFirst<any>('SELECT plan_id,checkout_url FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)', [key, 'primary']);
-    if (!configured?.plan_id || configured.plan_id !== match[1]) {
-      return c.json({ error: 'Plan Mismatch', message: 'The checkout URL does not match the Whop plan configured for ' + key + '.' }, 409);
-    }
-    validated.push({ plan_key: key, checkout_url: 'https://whop.com/checkout/' + match[1] });
-  }
-  for (const item of validated) {
-    await db.execute('UPDATE whop_plan_config SET checkout_url=? WHERE plan_key=?', [item.checkout_url, item.plan_key]);
-  }
-  await logAuditEvent(db, c.get('user').id, null, 'WHOP_CHECKOUT_LINKS_UPDATED', 'PAYMENT_CONFIGURATION', 'whop-primary', { plans: validated.map(x => x.plan_key) }, c.req.header('cf-connecting-ip') || null);
-  return c.json({ success: true, links: validated });
-});
-
+/** Manual CBE / TeleBirr payment records and verification. */
 app.get('/api/admin/payments', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const payments = await db.query<Payment & { client_company?: string }>(
@@ -1261,7 +1240,17 @@ app.patch('/api/admin/payments/:id/verify', requireAdmin, async c => {
   const now=new Date().toISOString(),reference=boundedText((await c.req.json().catch(()=>({}))).transaction_reference,160)||payment.transaction_reference||null;
   if(reference){const duplicate=await db.queryFirst<any>("SELECT id FROM payments WHERE transaction_reference=? AND id<>? AND status='succeeded'",[reference,id]);if(duplicate)return c.json({error:'Conflict',message:'This transaction reference is already attached to another confirmed payment.'},409);}
   await db.execute("UPDATE payments SET status='succeeded',transaction_reference=?,verified_by=?,verified_at=?,updated_at=? WHERE id=? AND status='pending'",[reference,c.get('user').id,now,now,id]);
-  await logAuditEvent(db,c.get('user').id,payment.client_id,'EXTERNAL_PAYMENT_CONFIRMED','PAYMENT',id,{amount_cents:payment.amount_cents,currency:payment.currency,payment_method:payment.payment_method},c.req.header('cf-connecting-ip')||null);
+  if(payment.invoice_stage==='deposit'){
+    const client=await db.queryFirst<any>('SELECT business_profile_json FROM clients WHERE id=?',[payment.client_id]);
+    let profile:any={};try{profile=JSON.parse(client?.business_profile_json||'{}')}catch{}
+    const requestedDays=Number(profile.estimated_delivery_days),deliveryDays=Number.isInteger(requestedDays)&&requestedDays>=1&&requestedDays<=90?requestedDays:10;
+    const cursor=new Date(now);let remaining=deliveryDays;
+    while(remaining>0){cursor.setUTCDate(cursor.getUTCDate()+1);const weekday=cursor.getUTCDay();if(weekday!==0&&weekday!==6)remaining--;}
+    const dueDate=cursor.toISOString().slice(0,10);
+    await db.execute("UPDATE projects SET due_date=COALESCE(due_date,?),updated_at=? WHERE client_id=?",[dueDate,now,payment.client_id]);
+    await db.execute("UPDATE projects SET setup_payment_status='paid',updated_at=? WHERE client_id=?",[now,payment.client_id]);
+  }
+  await logAuditEvent(db,c.get('user').id,payment.client_id,'EXTERNAL_PAYMENT_CONFIRMED','PAYMENT',id,{amount_cents:payment.amount_cents,currency:payment.currency,payment_method:payment.payment_method,invoice_stage:payment.invoice_stage},c.req.header('cf-connecting-ip')||null);
   return c.json({success:true,message:'Payment manually confirmed after checking the bank or TeleBirr transaction.'});
 });
 
@@ -1285,271 +1274,6 @@ app.get('/api/portal/payments', requireAuth, async (c) => {
 
   const payments = await db.query<Payment>('SELECT * FROM payments WHERE client_id = ? ORDER BY created_at DESC', [clientId]);
   return c.json({ payments });
-});
-
-/**
- * Verify Whop Standard Webhooks signatures. Whop signs "{webhook-id}.{timestamp}.{raw body}"
- * with HMAC-SHA256 and the webhook secret; signatures are base64 encoded.
- */
-async function verifyWhopWebhook(rawBody: string, c: any): Promise<{id:string;timestamp:string}|null> {
-  const secret = c.env?.WHOP_WEBHOOK_SECRET || (typeof process !== 'undefined' ? process.env?.WHOP_WEBHOOK_SECRET : undefined);
-  const id = c.req.header('webhook-id') || '';
-  const timestamp = c.req.header('webhook-timestamp') || '';
-  const signatureHeader = c.req.header('webhook-signature') || '';
-  if (!secret || !id || !timestamp || !signatureHeader) return null;
-  const seconds = Number(timestamp);
-  if (!Number.isFinite(seconds) || Math.abs(Date.now()/1000-seconds)>300) return null;
-  // Whop uses Standard Webhooks secrets (whsec_<base64>). Decode the
-  // secret before importing it as an HMAC key; using the visible text directly
-  // would reject every correctly signed webhook.
-  let secretBytes: Uint8Array;
-  try {
-    const encodedSecret = secret.startsWith('whsec_') ? secret.slice(6) : secret;
-    const binarySecret = atob(encodedSecret);
-    secretBytes = Uint8Array.from(binarySecret, (character) => character.charCodeAt(0));
-  } catch {
-    return null;
-  }
-  if (secretBytes.length < 16) return null;
-  const key = await crypto.subtle.importKey('raw', secretBytes, {name:'HMAC',hash:'SHA-256'}, false, ['sign']);
-  const mac = await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(id+'.'+timestamp+'.'+rawBody));
-  const expected = btoa(String.fromCharCode(...new Uint8Array(mac)));
-  const candidates = signatureHeader.trim().split(/\s+/).flatMap((part:string)=>{const [version,...signature]=part.split(',');return version==='v1'&&signature.length?[signature.join(',')]:[];});
-  return candidates.some((candidate:string)=>candidate.length===expected.length && secureHashEquals(candidate,expected)) ? {id,timestamp} : null;
-}
-
-const WHOP_PLAN_PRICES: Record<string,number> = { setup:49999, hosting:2500, essential:4900, growth:8900, pro:13900 };
-
-/**
- * Keep Whop's first charge aligned with the public plan price.
- * On renewal plans, Whop adds initial_price to the first renewal_price.
- * Our care plans are monthly with no separate setup fee, so initial_price
- * must be zero and renewal_price must equal the advertised monthly amount.
- */
-async function ensureWhopPlanPricing(apiKey:string, planId:string, planKey:string):Promise<{ok:boolean;reason?:string}> {
-  const expectedCents=WHOP_PLAN_PRICES[planKey];
-  const recurring=planKey!=='setup';
-  const desired={
-    plan_type:recurring?'renewal':'one_time',
-    currency:'usd',
-    initial_price:recurring?0:expectedCents/100,
-    renewal_price:recurring?expectedCents/100:0,
-    billing_period:recurring?30:null
-  };
-  const headers={Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-27-2','Content-Type':'application/json'};
-  const endpoint='https://api.whop.com/api/v1/plans/'+encodeURIComponent(planId);
-  const read=await fetch(endpoint,{method:'GET',headers});
-  const current:any=await read.json().catch(()=>({}));
-  if(!read.ok || current.id!==planId) return {ok:false,reason:'plan_read_failed'};
-  if(current.company?.id && current.company.id!=='biz_dNJUcgXngi3Nuv') return {ok:false,reason:'plan_company_mismatch'};
-  const matches=String(current.currency||'').toLowerCase()==='usd'
-    && current.plan_type===desired.plan_type
-    && Number(current.initial_price)===desired.initial_price
-    && Number(current.renewal_price)===desired.renewal_price
-    && (recurring ? Number(current.billing_period)===30 : current.billing_period==null);
-  if(matches) return {ok:true};
-  const update=await fetch(endpoint,{method:'PATCH',headers,body:JSON.stringify(desired)});
-  const updated:any=await update.json().catch(()=>({}));
-  if(!update.ok || updated.id!==planId
-    || String(updated.currency||'').toLowerCase()!=='usd'
-    || updated.plan_type!==desired.plan_type
-    || Number(updated.initial_price)!==desired.initial_price
-    || Number(updated.renewal_price)!==desired.renewal_price
-    || (recurring ? Number(updated.billing_period)!==30 : updated.billing_period!=null)) {
-    return {ok:false,reason:'plan_update_failed'};
-  }
-  return {ok:true};
-}
-function whopMoney(value:any):number {
-  if(typeof value==='number')return value;
-  if(typeof value==='string')return Number(value);
-  if(value && typeof value==='object')return Number(value.amount ?? value.value ?? value.decimal_value ?? 0);
-  return 0;
-}
-
-app.post('/api/webhooks/whop', async (c) => {
-  const rawBody = await c.req.text();
-  const verified = await verifyWhopWebhook(rawBody,c);
-  if (!verified) return c.json({error:'Unauthorized',message:'Invalid Whop webhook signature.'},401);
-  let event:any;
-  try { event=JSON.parse(rawBody); } catch { return c.json({error:'Bad Request'},400); }
-  const eventType=String(event.type||'');
-  if (!['payment.succeeded','payment.failed'].includes(eventType)) return c.json({received:true,ignored:true});
-  const paymentId=String(event.data?.id||event.data?.object?.id||event.data?.payment?.id||'');
-  if (!paymentId.startsWith('pay_')) return c.json({error:'Invalid payment event'},400);
-  if(eventType==='payment.failed'){
-    const failedEventData=event.data?.object||event.data?.payment||event.data||{};
-    const failedEventMetadata={...(failedEventData.metadata||{}),...(failedEventData.checkout_configuration?.metadata||{}),...(failedEventData.checkout?.metadata||{})};
-    const eventIntentId=String(failedEventMetadata.nexus_hosting_intent_id||'');
-    const eventMembershipId=String(failedEventData.membership?.id||failedEventData.membership_id||'');
-    if(!eventIntentId&&!eventMembershipId)return c.json({received:true,ignored:true});
-    const failedApiKey=c.env?.WHOP_API_KEY||(typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
-    if(!failedApiKey)return c.json({error:'Configuration Required'},503);
-    const failedResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+failedApiKey,'Api-Version-Date':'2026-10-27-2'}});
-    const failedPayment:any=await failedResponse.json().catch(()=>({}));
-    if(!failedResponse.ok||failedPayment.id!==paymentId)return c.json({error:'Whop Verification Failed'},502);
-    const failedData=failedPayment;
-    const failedMetadata={...(failedData.variant?.metadata||{}),...(failedData.plan?.metadata||{}),...(failedData.checkout_configuration?.metadata||{}),...(failedData.checkout?.metadata||{}),...(failedData.metadata||{})};
-    const failedIntentId=String(failedMetadata.nexus_hosting_intent_id||eventIntentId);
-    const failedMembershipId=String(failedData.membership?.id||failedData.membership_id||eventMembershipId);
-    const db=getDb(c.env?.DB);
-    const failedIntent=await db.queryFirst<any>("SELECT * FROM client_order_hosting_intents WHERE (id=? AND ?<>'') OR (membership_id=? AND ?<>'') ORDER BY created_at DESC LIMIT 1",[failedIntentId,failedIntentId,failedMembershipId,failedMembershipId]);
-    if(failedIntent){
-      const now=new Date().toISOString();
-      const nextStatus=failedIntent.status==='active'?'past_due':'failed';
-      if(nextStatus==='failed')await db.execute('UPDATE client_order_hosting_intents SET status=?,updated_at=? WHERE id=?',[nextStatus,now,failedIntent.id]);
-      await db.execute("UPDATE client_orders SET hosting_status=?,updated_at=? WHERE id=?",[nextStatus==='past_due'?'past_due':'not_started',now,failedIntent.order_id]);
-      await db.execute('INSERT INTO client_order_hosting_events (id,hosting_intent_id,event_type,payment_id,membership_id,amount_cents,occurred_at,details_json) VALUES (?,?,?,?,?,?,?,?)',['hostevt-'+crypto.randomUUID(),failedIntent.id,'payment_failed',paymentId,failedMembershipId||null,null,now,JSON.stringify({plan_key:failedIntent.plan_key,webhook_id:verified.id})]);
-      await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
-      await logAuditEvent(db,null,failedIntent.client_id,'WHOP_HOSTING_PAYMENT_FAILED','CLIENT_ORDER',failedIntent.order_id,{plan_key:failedIntent.plan_key,payment_id:paymentId,membership_id:failedMembershipId||null},null);
-      return c.json({received:true,processed:true,hosting_subscription:true,status:nextStatus});
-    }
-    return c.json({received:true,ignored:true,reason:'No matching hosting subscription intent for failed payment.'});
-  }
-  const db=getDb(c.env?.DB);
-  const already=await db.queryFirst<any>('SELECT id FROM whop_webhook_events WHERE id=?',[verified.id]);
-  if(already) return c.json({received:true,duplicate:true});
-  const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
-  if(!apiKey) return c.json({error:'Configuration Required'},503);
-  const paymentResponse=await fetch('https://api.whop.com/api/v1/payments/'+encodeURIComponent(paymentId),{headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-27-2'}});
-  const payment:any=await paymentResponse.json().catch(()=>({}));
-  if(!paymentResponse.ok) return c.json({error:'Whop Verification Failed'},502);
-  if(payment.id!==paymentId || payment.status!=='paid' || payment.substatus!=='succeeded' || payment.refunded_at || whopMoney(payment.refunded_amount||0)>0) {
-    return c.json({received:true,ignored:true,reason:'Payment is not currently paid and successful.'});
-  }
-  const companyId=String(payment.account?.id||payment.company?.id||payment.account_id||payment.company_id||'');
-  const configuredCompany=await db.queryFirst<any>("SELECT company_id FROM whop_company_config WHERE id='primary'");
-  if(!configuredCompany || companyId!==configuredCompany.company_id) return c.json({error:'Payment company mismatch'},403);
-  const paidAmount=Math.round(whopMoney(payment.subtotal ?? payment.total ?? 0)*100);
-  const paymentCurrency=String(payment.currency||payment.subtotal?.currency||payment.total?.currency||'').toLowerCase();
-  const email=String(payment.customer_email||payment.customer?.email||payment.user?.email||payment.user_email||payment.membership?.user?.email||'').trim().toLowerCase();
-  if(!email) return c.json({error:'Payment customer email missing'},409);
-  const planId=String(payment.variant?.id||payment.variant_id||payment.plan?.id||payment.plan_id||'');
-
-  const careMetadata={...(payment.variant?.metadata||{}),...(payment.plan?.metadata||{}),...(payment.checkout_configuration?.metadata||{}),...(payment.checkout?.metadata||{}),...(payment.metadata||{})};
-  const hostingIntentId=String(careMetadata.nexus_hosting_intent_id||'');
-  if(hostingIntentId){
-    if(!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Hosting subscription amount or currency is invalid'},409);
-    const hostingIntent=await db.queryFirst<any>("SELECT i.*,o.total_cents,o.paid_cents,o.project_status,o.delivery_url,cl.contact_email FROM client_order_hosting_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? AND i.status IN ('pending','active')",[hostingIntentId]);
-    if(!hostingIntent)return c.json({received:true,ignored:true,reason:'No matching active hosting subscription intent.'});
-    if(String(hostingIntent.plan_id)!==planId||Number(hostingIntent.amount_cents)!==paidAmount||String(hostingIntent.client_id)!==String(careMetadata.nexus_client_id||'')||String(hostingIntent.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Hosting subscription identity, plan or amount mismatch'},403);
-    if(hostingIntent.status==='pending'&&(hostingIntent.project_status!=='delivered'||!hostingIntent.delivery_url||Number(hostingIntent.paid_cents)<Number(hostingIntent.total_cents)))return c.json({error:'Hosting cannot activate before project delivery and full project payment'},409);
-    const duplicate=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);
-    if(!duplicate){
-      const now=new Date().toISOString();
-      const membershipId=String(payment.membership?.id||payment.membership_id||'');
-      await db.execute('INSERT INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',['pay-'+paymentId,hostingIntent.client_id,null,paidAmount,'USD','maintenance_subscription','succeeded',paymentId,now,now]);
-      await db.execute("UPDATE client_order_hosting_intents SET status='active',membership_id=COALESCE(?,membership_id),first_payment_id=COALESCE(first_payment_id,?),activated_at=COALESCE(activated_at,?),updated_at=? WHERE id=?",[membershipId||null,paymentId,now,now,hostingIntent.id]);
-      const nextBilling=new Date(Date.now()+30*24*60*60*1000).toISOString();
-      await db.execute("UPDATE client_orders SET hosting_status='active',hosting_plan_key=?,hosting_membership_id=COALESCE(?,hosting_membership_id),hosting_activated_at=COALESCE(hosting_activated_at,?),hosting_next_billing_at=?,care_status='active',care_plan_key=CASE WHEN ?='hosting' THEN NULL ELSE ? END,care_activated_at=COALESCE(care_activated_at,?),updated_at=? WHERE id=?",[hostingIntent.plan_key,membershipId||null,now,nextBilling,hostingIntent.plan_key,hostingIntent.plan_key==='hosting'?'':hostingIntent.plan_key,now,now,hostingIntent.order_id]);
-      await db.execute('INSERT INTO client_order_hosting_events (id,hosting_intent_id,event_type,payment_id,membership_id,amount_cents,occurred_at,details_json) VALUES (?,?,?,?,?,?,?,?)',['hostevt-'+crypto.randomUUID(),hostingIntent.id,hostingIntent.status==='pending'?'subscription_activated':'subscription_renewed',paymentId,membershipId||null,paidAmount,now,JSON.stringify({plan_key:hostingIntent.plan_key,billing_period_days:30})]);
-      await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
-      await logAuditEvent(db,null,hostingIntent.client_id,hostingIntent.status==='pending'?'WHOP_HOSTING_SUBSCRIPTION_ACTIVATED':'WHOP_HOSTING_SUBSCRIPTION_RENEWED','CLIENT_ORDER',hostingIntent.order_id,{plan_key:hostingIntent.plan_key,payment_id:paymentId,amount_cents:paidAmount,membership_id:membershipId||null,billing_period_days:30},null);
-    }
-    return c.json({received:true,processed:true,hosting_subscription:true,renewal:hostingIntent.status==='active'});
-  }
-  const careIntentId=String(careMetadata.nexus_care_intent_id||'');
-  if(careIntentId||planId){
-    if(!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Maintenance payment amount or currency is invalid'},409);
-    const careIntent=await db.queryFirst<any>("SELECT i.*,o.total_cents,o.paid_cents,o.project_status,o.delivery_url,cl.contact_email FROM client_order_care_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? OR i.variant_id=? ORDER BY i.created_at DESC LIMIT 1",[careIntentId,planId]);
-    if(!careIntent){if(careIntentId)return c.json({received:true,ignored:true,reason:'No matching maintenance plan intent.'});}
-    else {
-    if(Number(careIntent.amount_cents)!==paidAmount||String(careMetadata.nexus_client_id||careIntent.client_id)!==String(careIntent.client_id)||String(careIntent.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Maintenance checkout identity or amount mismatch'},403);
-    if(careIntent.project_status!=='delivered'||!careIntent.delivery_url||Number(careIntent.paid_cents)<Number(careIntent.total_cents))return c.json({error:'Maintenance cannot activate before live delivery and full project payment'},409);
-    const duplicate=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);
-    if(!duplicate){
-      const now=new Date().toISOString();
-      await db.execute('INSERT INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',['pay-'+paymentId,careIntent.client_id,null,paidAmount,'USD','maintenance_subscription','succeeded',paymentId,now,now]);
-      const membershipId=String(payment.membership?.id||payment.membership_id||careIntent.membership_id||'');
-      await db.execute("UPDATE client_order_care_intents SET status='paid',membership_id=COALESCE(?,membership_id),updated_at=? WHERE id=?",[membershipId||null,now,careIntent.id]);
-      await db.execute("UPDATE client_orders SET care_status='active',care_activated_at=COALESCE(care_activated_at,?),care_membership_id=COALESCE(?,care_membership_id),updated_at=? WHERE id=? AND care_status IN ('checkout_pending','pending_activation','active')",[now,membershipId||null,now,careIntent.order_id]);
-      await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
-      await logAuditEvent(db,null,careIntent.client_id,careIntent.status==='paid'?'WHOP_MAINTENANCE_RENEWED':'WHOP_MAINTENANCE_ACTIVATED','CLIENT_ORDER',careIntent.order_id,{plan_key:careIntent.plan_key,payment_id:paymentId,amount_cents:paidAmount,membership_id:membershipId||null},null);
-    }
-    return c.json({received:true,processed:true,maintenance:true,renewal:careIntent.status==='paid'});
-    }
-  }
-
-  // New seven-stage orders are matched to a persisted one-time checkout intent.
-  let metadata={...(payment.variant?.metadata||{}),...(payment.plan?.metadata||{}),...(payment.checkout_configuration?.metadata||{}),...(payment.checkout?.metadata||{}),...(payment.metadata||{})};
-  if(!metadata.nexus_order_id&&planId){
-    const pendingOrderIntent=await db.queryFirst<any>(
-      "SELECT id,order_id,client_id,choice,amount_cents FROM client_order_payment_intents WHERE plan_id=? AND status='pending'",
-      [planId]
-    );
-    if(pendingOrderIntent){
-      metadata={
-        ...metadata,
-        nexus_order_id:String(pendingOrderIntent.order_id),
-        nexus_payment_intent_id:String(pendingOrderIntent.id),
-        nexus_client_id:String(pendingOrderIntent.client_id),
-        nexus_payment_choice:String(pendingOrderIntent.choice),
-        nexus_expected_amount_cents:String(pendingOrderIntent.amount_cents)
-      };
-    }
-  }
-  const orderId=String(metadata.nexus_order_id||'');
-  const paymentIntentId=String(metadata.nexus_payment_intent_id||'');
-  if(orderId||paymentIntentId){
-    if(!orderId||!paymentIntentId||!Number.isSafeInteger(paidAmount)||paidAmount<100||paymentCurrency!=='usd')return c.json({error:'Order payment metadata or currency is invalid'},409);
-    const intent=await db.queryFirst<any>(
-      "SELECT i.*,o.total_cents,o.paid_cents,o.payment_status,cl.contact_email FROM client_order_payment_intents i JOIN client_orders o ON o.id=i.order_id JOIN clients cl ON cl.id=i.client_id WHERE i.id=? AND i.order_id=? AND i.status='pending'",
-      [paymentIntentId,orderId]
-    );
-    if(!intent)return c.json({received:true,ignored:true,reason:'No matching pending order payment intent.'});
-    if(planId&&String(intent.plan_id)!==planId)return c.json({error:'Order variant mismatch'},409);
-    if(intent.client_id!==String(metadata.nexus_client_id||intent.client_id)||String(intent.contact_email||'').trim().toLowerCase()!==email)return c.json({error:'Order customer mismatch'},403);
-    if(Number(intent.amount_cents)!==paidAmount||Number(metadata.nexus_expected_amount_cents)!==paidAmount||String(intent.choice)!==String(metadata.nexus_payment_choice||''))return c.json({error:'Order payment amount mismatch'},409);
-    const alreadyPaid=await db.queryFirst<any>('SELECT id FROM payments WHERE whop_transaction_id=?',[paymentId]);
-    if(alreadyPaid){
-      await db.execute("UPDATE client_order_payment_intents SET status='paid',updated_at=? WHERE id=?",[new Date().toISOString(),intent.id]);
-      await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,new Date().toISOString()]);
-      return c.json({received:true,duplicate:true});
-    }
-    const remaining=Number(intent.total_cents)-Number(intent.paid_cents||0);
-    if(remaining<paidAmount)return c.json({error:'Payment exceeds remaining order balance'},409);
-    const now=new Date().toISOString();
-    await db.execute(
-      'INSERT INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-      ['pay-'+paymentId,intent.client_id,null,paidAmount,'USD','setup','succeeded',paymentId,now,now]
-    );
-    const cumulative=Number(intent.paid_cents||0)+paidAmount;
-    const status=cumulative>=Number(intent.total_cents)?'paid':'partially_paid';
-    await db.execute("UPDATE client_order_payment_intents SET status='paid',updated_at=? WHERE id=? AND status='pending'",[now,intent.id]);
-    await db.execute('UPDATE client_orders SET paid_cents=?,payment_status=?,updated_at=? WHERE id=?',[cumulative,status,now,orderId]);
-    await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
-    await logAuditEvent(db,null,intent.client_id,'WHOP_ORDER_PAYMENT_VERIFIED','CLIENT_ORDER',orderId,{payment_id:paymentId,choice:intent.choice,amount_cents:paidAmount,total_paid_cents:cumulative,webhook_id:verified.id},null);
-    return c.json({received:true,processed:true,order_payment:true,payment_status:status});
-  }
-
-  // Preserve the existing legacy onboarding and fixed-price Whop payment flow.
-  const configuredPlan=await db.queryFirst<any>('SELECT plan_key,plan_id FROM whop_plan_config WHERE plan_id=? AND company_id=?',[planId,companyId]);
-  if(!configuredPlan) return c.json({error:'Unrecognized plan'},403);
-  const expectedAmount=WHOP_PLAN_PRICES[configuredPlan.plan_key];
-  if(!expectedAmount || paidAmount!==expectedAmount || paymentCurrency!=='usd') {
-    console.error('[WHOP_PAYMENT_AMOUNT_MISMATCH]',{paymentId,planKey:configuredPlan.plan_key,paidAmount});
-    return c.json({error:'Payment amount mismatch'},409);
-  }
-  const intent=await db.queryFirst<any>(
-    `SELECT i.*,cl.contact_email FROM whop_checkout_intents i JOIN clients cl ON cl.id=i.client_id
-     WHERE i.plan_id=? AND LOWER(cl.contact_email)=? AND i.status='pending' AND i.expires_at>?
-     ORDER BY i.created_at DESC LIMIT 1`,
-    [planId,email,new Date().toISOString()]
-  );
-  if(!intent) return c.json({received:true,ignored:true,reason:'No active client checkout intent matched this payment.'});
-  if(intent.plan_key!==configuredPlan.plan_key || Number(intent.amount_cents)!==paidAmount) return c.json({error:'Checkout intent mismatch'},409);
-  const now=new Date().toISOString();
-  const paymentType=configuredPlan.plan_key==='setup'?'setup':'maintenance_subscription';
-  await db.execute(
-    'INSERT OR IGNORE INTO payments (id,client_id,project_id,amount_cents,currency,payment_type,status,whop_transaction_id,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
-    ['pay-'+paymentId,intent.client_id,null,paidAmount,'USD',paymentType,'succeeded',paymentId,now,now]
-  );
-  await db.execute("UPDATE whop_checkout_intents SET status='paid',updated_at=? WHERE id=? AND status='pending'",[now,intent.id]);
-  const contractHold=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[intent.client_id]);
-  await db.execute("UPDATE clients SET onboarding_stage=?,payment_stage='paid',updated_at=? WHERE id=? AND onboarding_stage='payment'",[contractHold?.contract_hold?'contract_hold':'onboarding',now,intent.client_id]);
-  await db.execute('INSERT OR IGNORE INTO whop_webhook_events (id,event_type,payment_id,processed_at) VALUES (?,?,?,?)',[verified.id,eventType,paymentId,now]);
-  await logAuditEvent(db,null,intent.client_id,'WHOP_PAYMENT_VERIFIED','PAYMENT',paymentId,{plan_key:configuredPlan.plan_key,amount_cents:paidAmount,webhook_id:verified.id},null);
-  return c.json({received:true,processed:true});
 });
 
 /**
@@ -2045,9 +1769,12 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
   if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
-  const hosting=await db.queryFirst<any>("SELECT hosting_status,hosting_plan_key,paid_cents,total_cents FROM client_orders WHERE client_id=? ORDER BY updated_at DESC LIMIT 1",[website.client_id]);
-  if(hosting?.hosting_status!=='active')return c.json({error:'Hosting Subscription Required',message:"Production publishing is blocked until the client's managed hosting or care subscription is active."},409);
-  if(Number(hosting.paid_cents)<Number(hosting.total_cents))return c.json({error:'Project Balance Due',message:'The full agency project balance must be verified by Whop before production publishing.'},409);
+  // Publishing is unlocked only after the agency manually verifies both external invoice stages.
+  const paidStages=await db.queryFirst<any>(
+    "SELECT COUNT(DISTINCT invoice_stage) AS count FROM payments WHERE client_id=? AND status='succeeded' AND invoice_stage IN ('deposit','final_balance')",
+    [website.client_id]
+  );
+  if(Number(paidStages?.count||0)<2)return c.json({error:'Final Balance Required',message:'Verify the client’s 50% deposit and final 50% balance in the Payments workspace before publishing.'},409);
   const latestBuild = await db.queryFirst<any>("SELECT * FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1", [website.id]);
   if (!latestBuild || latestBuild.status !== 'approved' || !latestBuild.client_approved_at || !latestBuild.internal_approved_at) {
     return c.json({ error: 'Build Approval Required', message: 'The latest immutable build must pass internal and client approval before publishing.' }, 409);
@@ -2058,7 +1785,6 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   await db.execute("UPDATE website_builds SET status = 'published', published_at = ?, updated_at = ? WHERE id = ? AND status = 'approved'", [now, now, latestBuild.id]);
   await db.execute("UPDATE websites SET config_json = ?, status = 'active', updated_at = ? WHERE id = ?", [latestBuild.snapshot_json, now, website.id]);
   const publicUrl='https://'+String(activeDomain.domain_name).toLowerCase();
-  await db.execute("UPDATE client_orders SET delivery_url=?,project_status='delivered',project_progress=100,delivery_approved_at=COALESCE(delivery_approved_at,?),updated_at=? WHERE client_id=?",[publicUrl,now,now,website.client_id]);
   await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug, public_url: publicUrl }, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]), public_url: publicUrl });
 });
@@ -2194,89 +1920,5 @@ app.put('/api/portal/onboarding/business-profile', requireAuth, async (c) => {
   return c.json({success:true,next_stage:'payment'});
 });
 
-// Client-only fixed-price checkout intent. The browser never chooses an amount or plan ID.
-app.post('/api/portal/onboarding/checkout-intent', requireAuth, async (c) => {
-  const user=c.get('user');
-  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-  const body=await c.req.json().catch(()=>({}));
-  const planKey=String(body.plan_key||'');
-  if(!Object.prototype.hasOwnProperty.call(WHOP_PLAN_PRICES,planKey))return c.json({error:'Validation Error',message:'Choose one of the three available plans.'},400);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
-  if(!client || client.onboarding_stage!=='payment')return c.json({error:'Conflict',message:'Complete your business information before opening checkout.'},409);
-  const latestContract=await db.queryFirst<any>("SELECT returned_at,contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[client.id]);
-  if(latestContract && (!latestContract.returned_at || latestContract.contract_hold))return c.json({error:'Contract Required',message:'Return from your assigned signing page before continuing to payment. If your contract is on hold, contact the agency.'},409);
-  const configured=await db.queryFirst<any>('SELECT plan_id,checkout_url FROM whop_plan_config WHERE plan_key=? AND company_id=(SELECT company_id FROM whop_company_config WHERE id=?)',[planKey,'primary']);
-  if(!configured?.plan_id || !configured?.checkout_url)return c.json({error:'Configuration Required',message:'The Whop checkout plan has not been configured.'},503);
-  const apiKey=c.env?.WHOP_API_KEY || (typeof process!=='undefined'?process.env?.WHOP_API_KEY:undefined);
-  if(!apiKey)return c.json({error:'Configuration Required',message:'Whop checkout is temporarily unavailable.'},503);
-  const pricingSync=await ensureWhopPlanPricing(apiKey,configured.plan_id,planKey);
-  if(!pricingSync.ok){
-    console.error('[WHOP_PLAN_PRICING_SYNC_FAILED]',{planKey,reason:pricingSync.reason});
-    return c.json({error:'Plan Pricing Verification Failed',message:'This plan is temporarily unavailable because its Whop price could not be verified. No checkout was opened and no payment was taken.'},503);
-  }
-  const now=new Date();
-  const expiresAt=new Date(now.getTime()+24*60*60*1000).toISOString();
-  await db.execute("UPDATE whop_checkout_intents SET status='expired',updated_at=? WHERE client_id=? AND status='pending'",[now.toISOString(),client.id]);
-  const id='whop-intent-'+crypto.randomUUID();
-  await db.execute('INSERT INTO whop_checkout_intents (id,client_id,plan_key,plan_id,amount_cents,status,expires_at,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?)',
-    [id,client.id,planKey,configured.plan_id,WHOP_PLAN_PRICES[planKey],'pending',expiresAt,now.toISOString(),now.toISOString()]);
-  const redirectUrl=new URL('/welcome?payment_return=1',c.env?.APP_URL||'https://novel-web-agency.aziza-naser-et.workers.dev').toString();
-  const checkoutResponse=await fetch('https://api.whop.com/api/v1/checkout_configurations',{
-    method:'POST',
-    headers:{Authorization:'Bearer '+apiKey,'Api-Version-Date':'2026-10-27-2','Content-Type':'application/json','Idempotency-Key':id},
-    body:JSON.stringify({account_id:'biz_dNJUcgXngi3Nuv',plan_id:configured.plan_id,mode:'payment',redirect_url:redirectUrl,metadata:{nexus_intent_id:id,nexus_client_id:client.id}})
-  });
-  const checkout:any=await checkoutResponse.json().catch(()=>({}));
-  const purchaseUrl=String(checkout.purchase_url||'');
-  let parsedPurchaseUrl:URL|null=null;
-  try{parsedPurchaseUrl=new URL(purchaseUrl);}catch{}
-  if(!checkoutResponse.ok || !parsedPurchaseUrl || parsedPurchaseUrl.protocol!=='https:' || !['whop.com','www.whop.com'].includes(parsedPurchaseUrl.hostname.toLowerCase()) || !parsedPurchaseUrl.pathname.startsWith('/checkout/')){
-    await db.execute("UPDATE whop_checkout_intents SET status='failed',updated_at=? WHERE id=? AND status='pending'",[new Date().toISOString(),id]);
-    console.error('[WHOP_CHECKOUT_CONFIGURATION_FAILED]',{status:checkoutResponse.status,planKey});
-    return c.json({error:'Checkout Unavailable',message:'Whop could not prepare the secure checkout page. Please try again.'},502);
-  }
-  return c.json({success:true,intent_id:id,plan_id:configured.plan_id,checkout_url:purchaseUrl,redirect_url:redirectUrl,expires_at:expiresAt,customer:{name:client.name,email:client.contact_email}});
-});
 
-app.get('/api/portal/onboarding/payment-status', requireAuth, async (c) => {
-  const user=c.get('user');
-  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<any>('SELECT onboarding_stage,payment_stage FROM clients WHERE id=?',[user.client_id]);
-  const latest=await db.queryFirst<any>('SELECT plan_key,status,expires_at FROM whop_checkout_intents WHERE client_id=? ORDER BY created_at DESC LIMIT 1',[user.client_id]);
-  return c.json({paid:client?.payment_stage==='paid',stage:client?.onboarding_stage,payment_stage:client?.payment_stage,intent:latest||null});
-});
 
-app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
-  const user=c.get('user');
-  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<any>('SELECT payment_stage,onboarding_stage FROM clients WHERE id=?',[user.client_id]);
-  if(client?.payment_stage!=='paid')return c.json({error:'Conflict',message:'A verified successful Whop payment is required before continuing.'},409);
-  const latestContract=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  if(latestContract?.contract_hold)return c.json({error:'Contract On Hold',message:'Your contract requires agency review before onboarding can continue.'},409);
-  const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET onboarding_stage='onboarding',updated_at=? WHERE id=? AND onboarding_stage='payment'",[now,user.client_id]);
-  return c.json({success:true,next_stage:'onboarding',payment_status:'paid'});
-});
-
-app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
-  const user=c.get('user');
-  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
-  if(!client || client.payment_stage!=='paid' || client.onboarding_stage!=='onboarding') return c.json({error:'Conflict',message:'A verified payment or the designated test-only skip is required before finishing onboarding.'},409);
-  const latestContract=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  if(latestContract?.contract_hold)return c.json({error:'Contract On Hold',message:'Your contract requires agency review before onboarding can continue.'},409);
-  const body=await c.req.json().catch(()=>({}));
-  let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
-  profile.logo_url=boundedText(body.logo_url,1000);
-  profile.brand_assets=boundedText(body.brand_assets,2000);
-  profile.website_goals=boundedText(body.website_goals,2000);
-  profile.additional_notes=boundedText(body.additional_notes,3000);
-  const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET business_profile_json=?,onboarding_stage='complete',onboarding_completed_at=?,updated_at=? WHERE id=?",[JSON.stringify(profile),now,now,user.client_id]);
-  await logAuditEvent(db,user.id,user.client_id,'CLIENT_ONBOARDING_COMPLETED','CLIENT_ONBOARDING',user.client_id,null,c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,next:'/portal'});
-});

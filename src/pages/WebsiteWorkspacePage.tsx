@@ -29,6 +29,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
   const [domains, setDomains] = useState<any[]>([]);
   const [domainInput, setDomainInput] = useState('');
   const [assetUrl, setAssetUrl] = useState('');
+  const [mediaAssets,setMediaAssets]=useState<any[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [tab, setTab] = useState<'content' | 'domains' | 'enquiries'>('content');
@@ -72,12 +73,13 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     setSelected(website.id);
     setBusy(true); setMessage('');
     try {
-      const [detail, domainData, enquiryData, integrationData, catalogueData] = await Promise.all([
+      const [detail, domainData, enquiryData, integrationData, catalogueData, mediaData] = await Promise.all([
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/content'),
         call('/api/portal/domains?website_id=' + encodeURIComponent(website.id)),
         call('/api/portal/websites/' + encodeURIComponent(website.id) + '/enquiries'),
         call('/api/integrations/credentials?scope='+(isAdmin?'admin':'client')+'&website_id=' + encodeURIComponent(website.id)),
-        call('/api/integrations/catalog')
+        call('/api/integrations/catalog'),
+        call('/api/media/assets?'+new URLSearchParams({...(isAdmin?{client_id:website.client_id}:{}),website_id:website.id}).toString())
       ]);
       const next = { ...emptyContent, ...(detail.content || {}) };
       setContent(next);
@@ -86,6 +88,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
       setEnquiries(enquiryData.enquiries || []);
       setIntegrations(integrationData.credentials || []);
       setProviderCatalogue((catalogueData.providers||[]).filter((item:any)=>item.enabled&&item.client_credentials_allowed!==false&&!item.agencySetupOnly));
+      setMediaAssets((mediaData.assets||[]).filter((asset:any)=>asset.approval_status==='approved'));
     } catch (e: any) { setMessage(e.message); }
     finally { setBusy(false); }
   };
@@ -242,7 +245,7 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
         <button disabled={busy} onClick={()=>void save()} className="inline-flex items-center gap-2 rounded-lg bg-indigo-600 px-5 py-3 text-sm font-semibold text-white disabled:opacity-50"><Save size={16}/> Save website</button>
       </section>
       <aside className="space-y-4">
-        <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-3"><h2 className="font-semibold inline-flex gap-2 items-center"><ImagePlus size={17}/> Website images</h2>{assetUrl && <img src={assetUrl} alt="Website hero" className="w-full rounded-xl object-cover max-h-48"/>}<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>void upload(e.target.files?.[0])} className="w-full text-xs"/><p className="text-xs text-slate-500">JPG, PNG or WebP, up to 5 MB.</p></section>
+        <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5 space-y-3"><h2 className="font-semibold inline-flex gap-2 items-center"><ImagePlus size={17}/> Website images</h2>{assetUrl && <img src={assetUrl} alt="Selected website hero" className="w-full rounded-xl object-cover max-h-48"/>}<input type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={e=>void upload(e.target.files?.[0])} className="w-full text-xs"/><p className="text-xs text-slate-500">Upload a new image or select one already supplied by the client.</p>{mediaAssets.length>0&&<div className="grid grid-cols-2 gap-2">{mediaAssets.map((asset:any)=><button type="button" key={asset.id} onClick={()=>{update('hero_asset_id',asset.id);setAssetUrl(asset.url||'');setMessage('Selected '+asset.file_name+'. Save website to use this image in the preview.')}} className={'overflow-hidden rounded-lg border text-left '+(content.hero_asset_id===asset.id?'border-emerald-600 ring-2 ring-emerald-200':'border-slate-200')}><img src={asset.url} alt={asset.file_name} className="h-24 w-full object-cover"/><span className="block truncate p-2 text-[10px]">{asset.file_name}</span></button>)}</div>}{mediaAssets.length===0&&<p className="text-xs text-slate-500">No approved client uploads yet. Approve them in Client media first.</p>}</section>
         <section className="rounded-2xl border bg-white dark:bg-slate-900 p-5"><h2 className="font-semibold">Publishing</h2><p className="text-sm text-slate-500 mt-2">Website: {current?.name}</p><p className="text-sm text-slate-500 break-all mt-1">/site/{current?.slug}</p><p className="text-xs text-slate-500 mt-3">Status: {current?.status} · Approval: {current?.approval_status || 'not reviewed'}</p>{isAdmin&&<button disabled={busy} onClick={()=>void publish()} className="mt-3 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Publish website</button>}</section>
       </aside>
     </div>}

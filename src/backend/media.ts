@@ -158,19 +158,22 @@ export function registerMediaRoutes(app: Hono<Env>) {
   app.delete('/api/media/assets/:id', requireAuth, async c => {
     const user = c.get('user');
     const db = getDb(c.env?.DB);
-    const asset = await db.queryFirst<any>('SELECT * FROM website_assets WHERE id=?',[c.req.param('id')]);
-    if (!asset) return c.json({error:'Not Found',message:'Media asset not found.'},404);
-    if (user.role === 'client' && asset.client_id !== user.client_id) return c.json({error:'Forbidden'},403);
-    if (asset.imagekit_file_id) {
+    let asset = await db.queryFirst<any>('SELECT * FROM website_assets WHERE id=?',[c.req.param('id')]);
+    const incoming = asset ? null : await db.queryFirst<any>('SELECT * FROM client_media_assets WHERE id=?',[c.req.param('id')]);
+    if (!asset && !incoming) return c.json({error:'Not Found',message:'Media asset not found.'},404);
+    const tenantAsset=asset||incoming;
+    if (user.role === 'client' && tenantAsset.client_id !== user.client_id) return c.json({error:'Forbidden'},403);
+    if (tenantAsset.imagekit_file_id) {
       const key = c.env?.IMAGEKIT_PRIVATE_KEY;
       if (!key) return c.json({error:'Media Storage Not Configured',message:'ImageKit private key is not configured.'},503);
-      const response = await fetch('https://api.imagekit.io/v1/files/'+encodeURIComponent(asset.imagekit_file_id),{method:'DELETE',headers:{Authorization:'Basic '+btoa(key+':')}});
+      const response = await fetch('https://api.imagekit.io/v1/files/'+encodeURIComponent(tenantAsset.imagekit_file_id),{method:'DELETE',headers:{Authorization:'Basic '+btoa(key+':')}});
       if (!response.ok && response.status !== 404) return c.json({error:'Media Delete Failed',message:'ImageKit did not confirm deletion. The library record was retained.'},502);
-    } else if (asset.data_base64) {
+    } else if (asset?.data_base64) {
       return c.json({error:'Unsupported Asset',message:'This legacy stored asset cannot be deleted through the current media provider.'},409);
     }
-    await db.execute('DELETE FROM website_assets WHERE id=?',[asset.id]);
-    await logAuditEvent(db,user.id,asset.client_id,'WEBSITE_ASSET_DELETED','WEBSITE_ASSET',asset.id,{website_id:asset.website_id},c.req.header('cf-connecting-ip')||null);
+    if(asset)await db.execute('DELETE FROM website_assets WHERE id=?',[asset.id]);
+    else await db.execute('DELETE FROM client_media_assets WHERE id=?',[incoming!.id]);
+    await logAuditEvent(db,user.id,tenantAsset.client_id,'WEBSITE_ASSET_DELETED',asset?'WEBSITE_ASSET':'CLIENT_MEDIA_ASSET',tenantAsset.id,{website_id:asset?.website_id||null},c.req.header('cf-connecting-ip')||null);
     return c.json({success:true});
   });
 }
