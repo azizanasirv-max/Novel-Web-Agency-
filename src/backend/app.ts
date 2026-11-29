@@ -1326,8 +1326,8 @@ app.get('/api/admin/messages',requireAdmin,async c=>{
     (SELECT sender_role FROM client_messages m WHERE m.client_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_sender_role,
     (SELECT created_at FROM client_messages m WHERE m.client_id=c.id ORDER BY m.created_at DESC LIMIT 1) AS last_message_at,
     (SELECT COUNT(*) FROM client_messages m WHERE m.client_id=c.id AND m.sender_role='client' AND m.read_at_admin IS NULL) AS unread_count
-    FROM clients c WHERE EXISTS(SELECT 1 FROM client_messages m WHERE m.client_id=c.id)
-    ORDER BY last_message_at DESC`);
+    FROM clients c WHERE c.status='active'
+    ORDER BY CASE WHEN last_message_at IS NULL THEN 1 ELSE 0 END,last_message_at DESC`);
   return c.json({conversations});
 });
 app.get('/api/admin/messages/:clientId',requireAdmin,async c=>{
