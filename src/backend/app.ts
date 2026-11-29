@@ -537,6 +537,16 @@ app.get('/api/admin/websites', requireAdmin, async (c) => {
   // The preview is a direct build URL, not an invitation or magic-link URL.
   const previewOrigin = 'https://novel-web-agency.aziza-naser-et.workers.dev';
   for (const website of websites as any[]) {
+    // Preserve the separately deployed, token-protected Smile client preview.
+    // The managed snapshot preview repair below must not overwrite that URL.
+    let hasSmilePreview = false;
+    try {
+      const savedPreview = new URL(website.preview_url || '');
+      hasSmilePreview = savedPreview.protocol === 'https:' &&
+        /^smile-client-preview\.[a-z0-9-]+\.workers\.dev$/.test(savedPreview.hostname) &&
+        savedPreview.pathname === '/' && Boolean(savedPreview.searchParams.get('preview_key'));
+    } catch {}
+    if (hasSmilePreview) continue;
     const build = await db.queryFirst<any>(
       'SELECT id, status, preview_token_hash, preview_expires_at FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1',
       [website.id]
@@ -753,6 +763,16 @@ app.get('/api/portal/websites', requireAuth, async (c) => {
     }
   } catch {}
   for (const website of websites as any[]) {
+    // Keep the dedicated Smile preview attached by its deployment workflow.
+    // Do not replace its access URL with a different managed-build URL.
+    let hasSmilePreview = false;
+    try {
+      const savedPreview = new URL(website.preview_url || '');
+      hasSmilePreview = savedPreview.protocol === 'https:' &&
+        /^smile-client-preview\.[a-z0-9-]+\.workers\.dev$/.test(savedPreview.hostname) &&
+        savedPreview.pathname === '/' && Boolean(savedPreview.searchParams.get('preview_key'));
+    } catch {}
+    if (hasSmilePreview) continue;
     // Repair a preview even when the saved URL is missing or stale.
     const build = await db.queryFirst<any>(
       'SELECT id, status, preview_token_hash, preview_expires_at FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1',
