@@ -71,8 +71,7 @@ export default function App() {
             try {
               const onboardingResponse = await fetch('/api/portal/onboarding');
               const onboardingData = onboardingResponse.ok ? await onboardingResponse.json() : null;
-              const stage = onboardingData?.client?.onboarding_stage || 'existing';
-              const onboardingPath = stage === 'existing' || stage === 'complete' ? '/portal' : '/welcome';
+              const onboardingPath = '/portal';
               if (requestedPath !== onboardingPath) { window.history.replaceState({}, '', onboardingPath); setCurrentPath(onboardingPath); }
             } catch { /* Keep the current authenticated route if lifecycle lookup is unavailable. */ }
           }
@@ -185,7 +184,7 @@ export default function App() {
         ) : currentPath === '/admin' && user?.role==='admin' ? (
           <AdminPage navigate={navigate} user={user} onLogout={handleLogout} />
         ) : currentPath === '/welcome' && user?.role === 'client' ? (
-          <ClientCoordinatorPage navigate={navigate} user={user} onLogout={handleLogout} />
+          <ClientDashboardPage navigate={navigate} user={user} onLogout={handleLogout} />
         ) : currentPath === '/portal' && user?.role === 'client' ? (
           <ClientDashboardPage navigate={navigate} user={user} onLogout={handleLogout} />
         ) : currentPath === '/portal/legacy' && user?.role === 'client' ? (
