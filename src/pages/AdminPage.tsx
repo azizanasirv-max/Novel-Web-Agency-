@@ -473,7 +473,7 @@ Novel Web Agency`;
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (
         <div className="space-y-8">
-          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-4">
             <div className="p-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-1">
               <div className="text-xs font-medium text-slate-500">Total Prospects</div>
               <div className="text-2xl font-bold font-mono text-slate-900 dark:text-white tabular-nums">
@@ -505,8 +505,6 @@ Novel Web Agency`;
               </div>
             </div>
 
-              <div className="text-[10px] text-slate-500">Based on each client's latest successful maintenance payment; cancellations are not yet synchronized from a payment provider.</div>
-            </div>
           </div>
           <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
             <div className="flex flex-wrap items-center justify-between gap-2"><div><h3 className="font-semibold">Workflow queue</h3><p className="mt-1 text-xs text-slate-500">Items that need the next agency action.</p></div><button onClick={()=>void fetchAllData()} className="rounded-lg border px-3 py-2 text-xs font-semibold">Refresh dashboard</button></div>
