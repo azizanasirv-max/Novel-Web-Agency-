@@ -931,7 +931,6 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
   const pendingBuildReview=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM website_builds WHERE status='ready'");
   const previewsAwaitingClient=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM website_builds WHERE status='client_review'");
   const openClientRequests=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM client_requests WHERE status IN ('submitted','in_progress')");
-  const pendingOrderPayments=await db.queryFirst<any>("SELECT COUNT(*) AS count FROM client_orders WHERE payment_status IN ('pending','partially_paid')");
   const recentActivity = await db.query<AuditEvent>('SELECT * FROM audit_events ORDER BY created_at DESC LIMIT 10');
 
   return c.json({
@@ -946,7 +945,6 @@ app.get('/api/admin/overview', requireAdmin, async (c) => {
         builds_awaiting_agency_review:Number(pendingBuildReview?.count||0),
         previews_awaiting_client_review:Number(previewsAwaitingClient?.count||0),
         open_client_requests:Number(openClientRequests?.count||0),
-        orders_awaiting_payment:Number(pendingOrderPayments?.count||0)
       }
     },
     recent_activity: recentActivity
@@ -1072,18 +1070,6 @@ app.post('/api/admin/prospects/:id/convert', requireAdmin, async (c) => {
     'UPDATE prospects SET qualification_status = ?, converted_client_id = ?, updated_at = ? WHERE id = ?',
     ['converted', clientId, now, id]
   );
-  // Initialize the existing client-order record at conversion time so the
-  // invitation, preview-first onboarding, agreement and Whop payment stages
-  // all continue against the same client tenant and order.
-  const existingOrder = await db.queryFirst<{ id: string }>(
-    'SELECT id FROM client_orders WHERE client_id = ? LIMIT 1', [clientId]
-  );
-  if (!existingOrder) {
-    await db.execute(
-      'INSERT INTO client_orders (id, client_id, created_at, updated_at) VALUES (?, ?, ?, ?)',
-      ['ord-' + crypto.randomUUID(), clientId, now, now]
-    );
-  }
   await logAuditEvent(db, c.get('user').id, clientId, 'PROSPECT_CONVERTED', 'PROSPECT', id, { email }, c.req.header('cf-connecting-ip') || null);
   const updatedClient = await db.queryFirst<Client>('SELECT * FROM clients WHERE id = ?', [clientId]);
   return c.json({ success: true, client: updatedClient, message: 'Prospect successfully converted to client tenant.' });
@@ -1779,9 +1765,12 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   const db = getDb(c.env?.DB);
   const website = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [c.req.param('id')]);
   if (!website) return c.json({ error: 'Not Found', message: 'Website not found.' }, 404);
-  const hosting=await db.queryFirst<any>("SELECT hosting_status,hosting_plan_key,paid_cents,total_cents FROM client_orders WHERE client_id=? ORDER BY updated_at DESC LIMIT 1",[website.client_id]);
-  if(hosting?.hosting_status!=='active')return c.json({error:'Hosting Subscription Required',message:"Production publishing is blocked until the client's managed hosting or care subscription is active."},409);
-  if(Number(hosting.paid_cents)<Number(hosting.total_cents))return c.json({error:'Project Balance Due',message:'The full agency project balance must be verified by Whop before production publishing.'},409);
+  // Publishing is unlocked only after the agency manually verifies both external invoice stages.
+  const paidStages=await db.queryFirst<any>(
+    "SELECT COUNT(DISTINCT invoice_stage) AS count FROM payments WHERE client_id=? AND status='succeeded' AND invoice_stage IN ('deposit','final_balance')",
+    [website.client_id]
+  );
+  if(Number(paidStages?.count||0)<2)return c.json({error:'Final Balance Required',message:'Verify the client’s 50% deposit and final 50% balance in the Payments workspace before publishing.'},409);
   const latestBuild = await db.queryFirst<any>("SELECT * FROM website_builds WHERE website_id = ? ORDER BY build_number DESC LIMIT 1", [website.id]);
   if (!latestBuild || latestBuild.status !== 'approved' || !latestBuild.client_approved_at || !latestBuild.internal_approved_at) {
     return c.json({ error: 'Build Approval Required', message: 'The latest immutable build must pass internal and client approval before publishing.' }, 409);
@@ -1792,7 +1781,6 @@ app.post('/api/admin/websites/:id/publish', requireAdmin, async (c) => {
   await db.execute("UPDATE website_builds SET status = 'published', published_at = ?, updated_at = ? WHERE id = ? AND status = 'approved'", [now, now, latestBuild.id]);
   await db.execute("UPDATE websites SET config_json = ?, status = 'active', updated_at = ? WHERE id = ?", [latestBuild.snapshot_json, now, website.id]);
   const publicUrl='https://'+String(activeDomain.domain_name).toLowerCase();
-  await db.execute("UPDATE client_orders SET delivery_url=?,project_status='delivered',project_progress=100,delivery_approved_at=COALESCE(delivery_approved_at,?),updated_at=? WHERE client_id=?",[publicUrl,now,now,website.client_id]);
   await logAuditEvent(db, c.get('user').id, website.client_id, 'WEBSITE_PUBLISHED', 'WEBSITE', website.id, { slug: website.slug, public_url: publicUrl }, c.req.header('cf-connecting-ip') || null);
   return c.json({ success: true, website: await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [website.id]), public_url: publicUrl });
 });
@@ -1930,35 +1918,3 @@ app.put('/api/portal/onboarding/business-profile', requireAuth, async (c) => {
 
 
 
-app.post('/api/portal/onboarding/payment-continue', requireAuth, async (c) => {
-  const user=c.get('user');
-  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<any>('SELECT payment_stage,onboarding_stage FROM clients WHERE id=?',[user.client_id]);
-  if(client?.payment_stage!=='paid')return c.json({error:'Conflict',message:'A verified successful Whop payment is required before continuing.'},409);
-  const latestContract=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  if(latestContract?.contract_hold)return c.json({error:'Contract On Hold',message:'Your contract requires agency review before onboarding can continue.'},409);
-  const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET onboarding_stage='onboarding',updated_at=? WHERE id=? AND onboarding_stage='payment'",[now,user.client_id]);
-  return c.json({success:true,next_stage:'onboarding',payment_status:'paid'});
-});
-
-app.post('/api/portal/onboarding/complete', requireAuth, async (c) => {
-  const user=c.get('user');
-  if(user.role!=='client'||!user.client_id)return c.json({error:'Forbidden'},403);
-  const db=getDb(c.env?.DB);
-  const client=await db.queryFirst<any>('SELECT * FROM clients WHERE id=?',[user.client_id]);
-  if(!client || client.payment_stage!=='paid' || client.onboarding_stage!=='onboarding') return c.json({error:'Conflict',message:'A verified payment or the designated test-only skip is required before finishing onboarding.'},409);
-  const latestContract=await db.queryFirst<any>("SELECT contract_hold FROM client_contracts WHERE client_id=? ORDER BY created_at DESC LIMIT 1",[user.client_id]);
-  if(latestContract?.contract_hold)return c.json({error:'Contract On Hold',message:'Your contract requires agency review before onboarding can continue.'},409);
-  const body=await c.req.json().catch(()=>({}));
-  let profile:Record<string,any>={};try{profile=JSON.parse(client.business_profile_json||'{}');}catch{}
-  profile.logo_url=boundedText(body.logo_url,1000);
-  profile.brand_assets=boundedText(body.brand_assets,2000);
-  profile.website_goals=boundedText(body.website_goals,2000);
-  profile.additional_notes=boundedText(body.additional_notes,3000);
-  const now=new Date().toISOString();
-  await db.execute("UPDATE clients SET business_profile_json=?,onboarding_stage='complete',onboarding_completed_at=?,updated_at=? WHERE id=?",[JSON.stringify(profile),now,now,user.client_id]);
-  await logAuditEvent(db,user.id,user.client_id,'CLIENT_ONBOARDING_COMPLETED','CLIENT_ONBOARDING',user.client_id,null,c.req.header('cf-connecting-ip')||null);
-  return c.json({success:true,next:'/portal'});
-});
