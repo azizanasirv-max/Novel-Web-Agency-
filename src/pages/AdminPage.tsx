@@ -64,6 +64,11 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [clientCompany, setClientCompany] = useState('');
   const [clientEmail, setClientEmail] = useState('');
   const [clientPhone,setClientPhone]=useState('');
+  const [clientFacebookUrl,setClientFacebookUrl]=useState('');
+  const [clientInstagramUrl,setClientInstagramUrl]=useState('');
+  const [clientTikTokUrl,setClientTikTokUrl]=useState('');
+  const [clientYouTubeUrl,setClientYouTubeUrl]=useState('');
+  const [clientLinkedInUrl,setClientLinkedInUrl]=useState('');
   const [clientWebsiteType,setClientWebsiteType]=useState('professional');
   const [clientBusinessDescription,setClientBusinessDescription]=useState('');
   const [clientBusinessAddress,setClientBusinessAddress]=useState('');
@@ -238,13 +243,13 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
       const res = await fetch('/api/admin/clients', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail, service_scope: clientServiceScope, onboarding: { phone:clientPhone, template:clientWebsiteType, business_description:clientBusinessDescription, address:clientBusinessAddress, services:clientServicesOffered.split(',').map(x=>x.trim()).filter(Boolean), preferred_language:clientPreferredLanguage, domain_preference:clientDomainPreference, brand_color:clientBrandColor, agreed_price_etb:clientAgreedPriceEtb?Number(clientAgreedPriceEtb):null, estimated_delivery_days:Number(clientDeliveryDays)||10, agreement_status:clientAgreementStatus, deposit_status:clientDepositStatus, internal_notes:clientInternalNotes } })
+        body: JSON.stringify({ name: clientName, company: clientCompany, contact_email: clientEmail, service_scope: clientServiceScope, onboarding: { phone:clientPhone, facebook_url:clientFacebookUrl, instagram_url:clientInstagramUrl, tiktok_url:clientTikTokUrl, youtube_url:clientYouTubeUrl, linkedin_url:clientLinkedInUrl, template:clientWebsiteType, business_description:clientBusinessDescription, address:clientBusinessAddress, services:clientServicesOffered.split(',').map(x=>x.trim()).filter(Boolean), preferred_language:clientPreferredLanguage, domain_preference:clientDomainPreference, brand_color:clientBrandColor, agreed_price_etb:clientAgreedPriceEtb?Number(clientAgreedPriceEtb):null, estimated_delivery_days:Number(clientDeliveryDays)||10, agreement_status:clientAgreementStatus, deposit_status:clientDepositStatus, internal_notes:clientInternalNotes } })
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.message || 'Failed to create client');
       setClientName('');
       setClientCompany('');
-      setClientEmail('');setClientPhone('');setClientBusinessDescription('');setClientBusinessAddress('');setClientServicesOffered('');setClientDomainPreference('');setClientWebsiteType('professional');setClientPreferredLanguage('English');setClientBrandColor('#164e3b');setClientAgreedPriceEtb('');setClientDeliveryDays('10');setClientAgreementStatus('not_sent');setClientDepositStatus('not_requested');setClientInternalNotes('');setClientServiceScope('website_only');
+      setClientEmail('');setClientPhone('');setClientFacebookUrl('');setClientInstagramUrl('');setClientTikTokUrl('');setClientYouTubeUrl('');setClientLinkedInUrl('');setClientBusinessDescription('');setClientBusinessAddress('');setClientServicesOffered('');setClientDomainPreference('');setClientWebsiteType('professional');setClientPreferredLanguage('English');setClientBrandColor('#164e3b');setClientAgreedPriceEtb('');setClientDeliveryDays('10');setClientAgreementStatus('not_sent');setClientDepositStatus('not_requested');setClientInternalNotes('');setClientServiceScope('website_only');
       setClientActionMessage(`Client account and agency onboarding profile created for ${clientEmail}. Next, send the agreement and deposit instructions externally; then create the portal link for media uploads.`);
       await fetchAllData();
     } catch (err: any) {
@@ -597,6 +602,16 @@ Novel Web Agency`;
               <select value={clientPreferredLanguage} onChange={e=>setClientPreferredLanguage(e.target.value)} className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"><option>English</option><option>Amharic</option><option>English + Amharic</option></select>
               <label className="flex items-center gap-2 rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900">Brand color <input type="color" value={clientBrandColor} onChange={e=>setClientBrandColor(e.target.value)} className="h-7 w-10"/></label>
               <input value={clientServicesOffered} onChange={e=>setClientServicesOffered(e.target.value)} placeholder="Services / products (comma separated)" className="md:col-span-2 rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+            </div>
+            <div className="space-y-2">
+              <div><h5 className="text-xs font-semibold text-slate-800 dark:text-slate-200">Social media profiles <span className="font-normal text-slate-500">(optional)</span></h5><p className="text-[11px] text-slate-500">Add the business's public profile URLs. These will be saved with onboarding and made available to the website build.</p></div>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                <input type="url" value={clientFacebookUrl} onChange={e=>setClientFacebookUrl(e.target.value)} placeholder="Facebook profile URL" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+                <input type="url" value={clientInstagramUrl} onChange={e=>setClientInstagramUrl(e.target.value)} placeholder="Instagram profile URL" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+                <input type="url" value={clientTikTokUrl} onChange={e=>setClientTikTokUrl(e.target.value)} placeholder="TikTok profile URL" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+                <input type="url" value={clientYouTubeUrl} onChange={e=>setClientYouTubeUrl(e.target.value)} placeholder="YouTube channel URL" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+                <input type="url" value={clientLinkedInUrl} onChange={e=>setClientLinkedInUrl(e.target.value)} placeholder="LinkedIn page URL" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
+              </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-2">
               <input type="number" min="0" step="1" value={clientAgreedPriceEtb} onChange={e=>{const v=e.target.value;setClientAgreedPriceEtb(v);const n=Number(v);if(n>0)setClientDeliveryDays(n<20000?'7':n<=40000?'10':'15')}} placeholder="Agreed project price (ETB)" className="rounded border bg-white px-3 py-2 text-xs dark:bg-slate-900"/>
