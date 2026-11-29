@@ -125,6 +125,11 @@ export interface Payment {
   payment_type: 'setup' | 'maintenance_subscription';
   status: 'pending' | 'succeeded' | 'failed';
   whop_transaction_id: string | null;
+  payment_method?: 'legacy' | 'cbe' | 'telebirr' | 'bank_transfer' | 'cash' | 'other';
+  transaction_reference?: string | null;
+  invoice_reference?: string | null;
+  verified_by?: string | null;
+  verified_at?: string | null;
   created_at: string;
   updated_at: string;
 }
