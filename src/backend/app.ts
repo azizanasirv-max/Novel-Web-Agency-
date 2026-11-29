@@ -565,10 +565,15 @@ app.post('/api/admin/websites', requireAdmin, async (c) => {
 
   const websiteId = 'web-' + crypto.randomUUID().slice(0, 8);
   const now = new Date().toISOString();
+  let websiteConfig=config_json||'{}';
+  if(!websiteConfig||websiteConfig==='{}'){
+    let onboarding:any={};try{onboarding=JSON.parse((targetClient as any).onboarding_json||'{}');}catch{}
+    websiteConfig=JSON.stringify({template:onboarding.template||'professional',business_profile:onboarding});
+  }
 
   await db.execute(
     'INSERT INTO websites (id, client_id, name, slug, status, config_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-    [websiteId, client_id, name, slug, 'draft', config_json || '{}', now, now]
+    [websiteId, client_id, name, slug, 'draft', websiteConfig, now, now]
   );
 
   const adminUser = c.get('user');
