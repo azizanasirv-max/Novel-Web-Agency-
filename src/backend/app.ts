@@ -125,6 +125,23 @@ app.notFound((c) => {
   }, 404);
 });
 
+// Payment-provider retirement: checkout and webhook endpoints are deliberately paused.
+// Existing payment history is retained; no replacement payment rail is enabled yet.
+app.use('/api/*', async (c, next) => {
+  const retired = new Set([
+    '/api/admin/whop-checkout-links',
+    '/api/webhooks/whop',
+    '/api/portal/onboarding/checkout-intent',
+    '/api/portal/onboarding/payment-continue',
+    '/api/portal/order/checkout',
+    '/api/portal/order/hosting-checkout',
+    '/api/portal/order/maintenance-checkout',
+    '/api/portal/order/agreement-email'
+  ]);
+  if (retired.has(c.req.path)) return c.json({ error: 'Payment Service Paused', message: 'Online payment is temporarily unavailable while Novel Web Agency evaluates local Ethiopian payment methods. No payment has been requested or taken.' }, 410);
+  await next();
+});
+
 registerOrderRoutes(app);
 registerProductionEngineRoutes(app);
 registerWebsitePromptRoutes(app);
