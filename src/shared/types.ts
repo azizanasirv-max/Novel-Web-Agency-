@@ -123,6 +123,7 @@ export interface Payment {
   amount_cents: number;
   currency: string;
   payment_type: 'setup' | 'maintenance_subscription';
+  invoice_stage?: 'deposit' | 'final_balance' | 'monthly_maintenance' | 'other';
   status: 'pending' | 'succeeded' | 'failed';
   whop_transaction_id: string | null;
   payment_method?: 'legacy' | 'cbe' | 'telebirr' | null;
