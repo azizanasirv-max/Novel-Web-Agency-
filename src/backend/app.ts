@@ -356,7 +356,7 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   if (!parse.success) return c.json({ error: 'Validation Error', details: parse.error.format() }, 400);
 
   const db = getDb(c.env?.DB);
-  const { name, company, contact_email, service_scope } = parse.data;
+  const { name, company, contact_email, service_scope, onboarding } = parse.data;
   const email = contact_email.trim().toLowerCase();
   const existingUser = await db.queryFirst<User>('SELECT * FROM users WHERE LOWER(email) = ?', [email]);
   if (existingUser && (existingUser.role !== 'client' || existingUser.client_id)) {
@@ -370,8 +370,8 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
   const clientId = 'client-' + crypto.randomUUID();
   const userId = existingUser?.id || 'user-client-' + crypto.randomUUID();
   await db.execute(
-    'INSERT INTO clients (id, name, company, contact_email, status, onboarding_stage, payment_stage, service_scope, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-    [clientId, name, company, email, 'active', 'onboarding', 'not_started', service_scope, now, now]
+    'INSERT INTO clients (id, name, company, contact_email, status, onboarding_stage, payment_stage, service_scope, onboarding_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    [clientId, name, company, email, 'active', 'onboarding', 'not_started', service_scope, JSON.stringify(onboarding || {}), now, now]
   );
   if (existingUser) {
     await db.execute('UPDATE users SET name = ?, client_id = ?, updated_at = ? WHERE id = ? AND role = ? AND client_id IS NULL',
@@ -583,8 +583,18 @@ app.post('/api/admin/websites', requireAdmin, async (c) => {
     c.req.header('cf-connecting-ip') || null
   );
 
+  // Attach any images uploaded before this website existed to the newly created website.
+  const incomingAssets=await db.query<any>('SELECT * FROM client_media_assets WHERE client_id=? ORDER BY created_at',[client_id]);
+  for(const asset of incomingAssets){
+    const assetId='asset-'+crypto.randomUUID();
+    await db.execute(
+      'INSERT INTO website_assets (id,website_id,client_id,file_name,content_type,byte_size,object_key,data_base64,created_at,imagekit_file_id,imagekit_url,imagekit_file_path,approval_status,approved_by,approved_at,media_purpose) VALUES (?,?,?,?,?,?,NULL,NULL,?,?,?,?,?,?,?,?)',
+      [assetId,websiteId,client_id,asset.file_name,asset.content_type,asset.byte_size,asset.created_at,asset.imagekit_file_id,asset.imagekit_url,asset.imagekit_file_path,asset.approval_status,asset.approved_by,asset.approved_at,asset.media_purpose]
+    );
+    await db.execute('DELETE FROM client_media_assets WHERE id=?',[asset.id]);
+  }
   const newWebsite = await db.queryFirst<Website>('SELECT * FROM websites WHERE id = ?', [websiteId]);
-  return c.json({ success: true, website: newWebsite }, 201);
+  return c.json({ success: true, website: newWebsite, transferred_media_count:incomingAssets.length }, 201);
 });
 
 /**
