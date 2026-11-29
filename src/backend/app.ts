@@ -391,7 +391,7 @@ app.post('/api/admin/clients', requireAdmin, async (c) => {
 
 // Agency assigns service scope during its own onboarding call; clients cannot change this.
 app.patch('/api/admin/clients/:id/service-scope', requireAdmin, async c => {
-  const db=getDb(c.env?.DB), id=c.req.param('id');
+  const db=getDb(c.env?.DB), id=c.req.param('id') || '';
   const body=await c.req.json().catch(()=>({}));
   const scope=String(body.service_scope||'');
   if(!['website_only','website_gbp'].includes(scope))return c.json({error:'Validation Error',message:'Choose Website only or Website + GBP.'},400);
@@ -418,7 +418,7 @@ app.get('/api/admin/gbp', requireAdmin, async c => {
 });
 
 app.put('/api/admin/gbp/:clientId', requireAdmin, async c => {
-  const db=getDb(c.env?.DB),id=c.req.param('clientId');
+  const db=getDb(c.env?.DB),id=c.req.param('clientId') || '';
   const client=await db.queryFirst<any>('SELECT id,service_scope FROM clients WHERE id=?',[id]);
   if(!client)return c.json({error:'Not Found'},404);
   if(client.service_scope!=='website_gbp')return c.json({error:'Service Not Included',message:'GBP management is not included in this client package.'},409);
