@@ -96,7 +96,6 @@ export const AdminPage: React.FC<AdminPageProps> = ({ navigate, user, onLogout }
   const [websiteMessage, setWebsiteMessage] = useState<string | null>(null);
   const [paymentClientId, setPaymentClientId] = useState('');
   const [paymentAmount, setPaymentAmount] = useState('');
-  const [paymentType, setPaymentType] = useState<'setup' | 'maintenance_subscription'>('setup');
   const [paymentStatus, setPaymentStatus] = useState<'pending' | 'succeeded' | 'failed'>('succeeded');
   const [paymentMessage, setPaymentMessage] = useState<string | null>(null);
   const [whopCheckoutLinks, setWhopCheckoutLinks] = useState({ setup: '', growth: '', essential: '' });
@@ -425,7 +424,7 @@ Novel Web Agency`;
     const amount=Number(paymentAmount);
     if(!Number.isFinite(amount)||amount<=0){setPaymentMessage('Enter a valid invoice amount.');return;}
     try {
-      const res=await fetch('/api/admin/payments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:paymentClientId,amount_cents:Math.round(amount*100),currency:'ETB',payment_type:paymentType,payment_method:(document.getElementById('external-payment-method') as HTMLSelectElement)?.value||'cbe',invoice_reference:(document.getElementById('external-invoice-reference') as HTMLInputElement)?.value||''})});
+      const res=await fetch('/api/admin/payments',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({client_id:paymentClientId,amount_cents:Math.round(amount*100),currency:'ETB',invoice_stage:(document.getElementById('external-invoice-stage') as HTMLSelectElement)?.value||'other',payment_method:(document.getElementById('external-payment-method') as HTMLSelectElement)?.value||'cbe',invoice_reference:(document.getElementById('external-invoice-reference') as HTMLInputElement)?.value||''})});
       const data=await res.json();if(!res.ok)throw new Error(data.message||'Payment record creation failed.');
       setPaymentMessage('External invoice/payment record saved as pending. Confirm only after checking the actual transaction.');setPaymentAmount('');await fetchAllData();
     } catch(err:any){setPaymentMessage(err.message||'Payment record creation failed.');}
@@ -913,7 +912,7 @@ Novel Web Agency`;
       {activeTab === 'payments' && (
         <div className="p-6 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 space-y-4">
           <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Payments & Subscriptions</h3>
-          <form onSubmit={handleCreatePayment} className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-5"><select required value={paymentClientId} onChange={e=>setPaymentClientId(e.target.value)} className="rounded-lg border bg-transparent p-2 text-xs"><option value="">Choose client</option>{clients.map(c=><option key={c.id} value={c.id}>{c.company}</option>)}</select><input required type="number" min="0.01" step="0.01" value={paymentAmount} onChange={e=>setPaymentAmount(e.target.value)} placeholder="Invoice amount (ETB)" className="rounded-lg border bg-transparent p-2 text-xs"/><select id="external-payment-method" className="rounded-lg border bg-transparent p-2 text-xs"><option value="cbe">CBE</option><option value="telebirr">TeleBirr</option></select><select value={paymentType} onChange={e=>setPaymentType(e.target.value as 'setup'|'maintenance_subscription')} className="rounded-lg border bg-transparent p-2 text-xs"><option value="setup">Website project payment</option><option value="maintenance_subscription">Monthly service invoice</option></select><input id="external-invoice-reference" placeholder="Invoice reference (optional)" className="rounded-lg border bg-transparent p-2 text-xs"/><button type="submit" className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white">Record external invoice</button></form>
+          <form onSubmit={handleCreatePayment} className="grid gap-2 rounded-xl border p-4 sm:grid-cols-2 lg:grid-cols-5"><select required value={paymentClientId} onChange={e=>setPaymentClientId(e.target.value)} className="rounded-lg border bg-transparent p-2 text-xs"><option value="">Choose client</option>{clients.map(c=><option key={c.id} value={c.id}>{c.company}</option>)}</select><input required type="number" min="0.01" step="0.01" value={paymentAmount} onChange={e=>setPaymentAmount(e.target.value)} placeholder="Invoice amount (ETB)" className="rounded-lg border bg-transparent p-2 text-xs"/><select id="external-payment-method" className="rounded-lg border bg-transparent p-2 text-xs"><option value="cbe">CBE</option><option value="telebirr">TeleBirr</option></select><select id="external-invoice-stage" className="rounded-lg border bg-transparent p-2 text-xs"><option value="deposit">Initial 50% deposit</option><option value="final_balance">Final 50% balance</option><option value="monthly_maintenance">Monthly maintenance / GBP</option><option value="other">Other invoice</option></select><input id="external-invoice-reference" placeholder="Invoice reference (optional)" className="rounded-lg border bg-transparent p-2 text-xs"/><button type="submit" className="rounded-lg bg-indigo-600 px-3 py-2 text-xs font-semibold text-white">Record external invoice</button></form>
           {paymentMessage && <div role="status" className="text-xs p-3 rounded-lg bg-slate-100 dark:bg-slate-800">{paymentMessage}</div>}
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -934,7 +933,7 @@ Novel Web Agency`;
                     <tr key={pay.id} className="hover:bg-slate-50 dark:hover:bg-slate-800/50 font-mono">
                       <td className="py-3 px-3 text-indigo-600 dark:text-indigo-400">{pay.id}</td>
                       <td className="py-3 px-3 text-slate-900 dark:text-white">{client?.company || pay.client_id}</td>
-                      <td className="py-3 px-3 uppercase text-[11px]">{pay.payment_type}</td>
+                      <td className="py-3 px-3 uppercase text-[11px]">{pay.invoice_stage||pay.payment_type}</td>
                       <td className="py-3 px-3 font-bold text-emerald-600">{(pay.amount_cents / 100).toFixed(2)} {pay.currency}</td>
                       <td className="py-3 px-3">
                         <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 uppercase">
