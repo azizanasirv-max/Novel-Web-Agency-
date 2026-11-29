@@ -936,7 +936,7 @@ Novel Web Agency`;
                       <td className="py-3 px-3 uppercase text-[11px]">{pay.invoice_stage||pay.payment_type}</td>
                       <td className="py-3 px-3 font-bold text-emerald-600">{(pay.amount_cents / 100).toFixed(2)} {pay.currency}</td>
                       <td className="py-3 px-3">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-semibold bg-emerald-100 text-emerald-800 uppercase">
+                        <span className={"px-2 py-0.5 rounded text-[10px] font-semibold uppercase "+(pay.status==='succeeded'?'bg-emerald-100 text-emerald-800':pay.status==='pending'?'bg-amber-100 text-amber-800':'bg-slate-100 text-slate-700')}>
                           {pay.status}
                         </span>
                       </td>
