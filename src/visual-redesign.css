@@ -251,3 +251,234 @@ main:has(> section.rounded-3xl) button.border { border-radius:11px !important; }
 @media(prefers-reduced-motion:reduce) {
  *,*::before,*::after { scroll-behavior:auto !important;animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important; }
 }
+
+
+/* NOVEL / CRISP MOTION SYSTEM — admin + client workspace refinement
+   Inspired by the supplied reference's confident type, layered depth and motion;
+   uses an independent ocean / ink / warm-stone palette. */
+:root {
+  --nwa-night: #172536;
+  --nwa-forest: #22384c;
+  --nwa-forest-2: #304c63;
+  --nwa-jade: #287f83;
+  --nwa-mint: #c8e7df;
+  --nwa-acid: #e5a77e;
+  --nwa-paper: #f4f5f3;
+  --nwa-white: #fff;
+  --nwa-ink: #1b2938;
+  --nwa-muted: #687888;
+  --nwa-stroke: rgba(28,49,69,.13);
+  --nwa-depth: 0 18px 48px rgba(24,43,61,.075), 0 2px 8px rgba(24,43,61,.035);
+}
+
+/* Keep dashboard surfaces crisp: no translucent text layers or backdrop blur. */
+.nwa-workspace,
+.nwa-workspace * {
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+.nwa-workspace {
+  color: var(--nwa-ink) !important;
+  background:
+    radial-gradient(ellipse at 85% 0%, rgba(190,218,216,.24), transparent 34%),
+    #f4f5f3 !important;
+  grid-template-columns: 258px minmax(0,1fr) !important;
+}
+.nwa-sidebar {
+  background: linear-gradient(165deg,#192b3d 0%,#22394d 58%,#1a2c3e 100%) !important;
+  box-shadow: 8px 0 28px rgba(24,43,61,.08) !important;
+  backdrop-filter: none !important;
+}
+.nwa-brand-mark {
+  background: linear-gradient(145deg,#d7eee7,#a9d8cd) !important;
+  color: #183847 !important;
+  box-shadow: 0 3px 0 #79afa5,0 8px 18px rgba(0,0,0,.14) !important;
+}
+.nwa-brand-copy { font-family:'Space Grotesk',sans-serif !important; letter-spacing:.045em !important; }
+.nwa-nav { gap:5px !important; }
+.nwa-nav button {
+  color:#c0ccd6 !important;
+  border:1px solid transparent !important;
+  border-radius:11px !important;
+  min-height:42px;
+  font-family:'DM Sans',sans-serif !important;
+  font-size:12px !important;
+  transition:background .22s ease,color .22s ease,border-color .22s ease,transform .22s ease !important;
+}
+.nwa-nav button:hover { background:rgba(255,255,255,.075) !important; transform:translateX(3px); color:#fff !important; }
+.nwa-nav button.active {
+  color:#fff !important;
+  background:linear-gradient(100deg,rgba(100,184,173,.22),rgba(255,255,255,.055)) !important;
+  border-color:rgba(183,226,218,.16) !important;
+  box-shadow:inset 3px 0 #9ed7ca,0 6px 18px rgba(0,0,0,.09) !important;
+}
+.nwa-nav button.active svg { color:#a9ded2 !important; }
+.nwa-sidebar-bottom { border-color:rgba(255,255,255,.14) !important; }
+.nwa-avatar { background:#d7eee7 !important;color:#234b58 !important;box-shadow:none !important; }
+.nwa-topbar {
+  background:#fbfcfa !important;
+  border-bottom:1px solid rgba(28,49,69,.1) !important;
+  box-shadow:0 3px 14px rgba(28,49,69,.025) !important;
+  backdrop-filter:none !important;
+}
+.nwa-breadcrumb { font-family:'Space Grotesk',sans-serif !important;color:#758494 !important; }
+.nwa-breadcrumb b { color:#1d3042 !important; }
+.nwa-live-label { background:#e5f1ed !important;color:#28756f !important;border:1px solid #d0e6df !important; }
+.nwa-icon-button { background:#fff !important;border-color:#dfe6e8 !important;color:#526879 !important;box-shadow:0 2px 5px rgba(25,45,62,.035) !important; }
+.nwa-content { padding:34px 38px 64px !important; }
+.nwa-workspace h1,.nwa-workspace h2,.nwa-workspace h3,.nwa-workspace h4 {
+  font-family:'Space Grotesk','Manrope',sans-serif !important;
+  color:#1b2b3b !important;
+  letter-spacing:-.045em !important;
+  text-shadow:none !important;
+}
+.nwa-workspace h1 { font-weight:700 !important; }
+.nwa-workspace p,.nwa-workspace label,.nwa-workspace td,.nwa-workspace th,
+.nwa-workspace button,.nwa-workspace input,.nwa-workspace select,.nwa-workspace textarea {
+  text-shadow:none !important;
+}
+.nwa-workspace .rounded-xl.border,
+.nwa-workspace .rounded-2xl.border,
+.nwa-workspace article.rounded-xl,
+.nwa-workspace article.rounded-2xl {
+  border-color:#e1e7e7 !important;
+  border-radius:15px !important;
+  box-shadow:0 2px 5px rgba(25,45,62,.025),0 12px 28px rgba(25,45,62,.045) !important;
+  transition:transform .24s cubic-bezier(.2,.7,.2,1),box-shadow .24s,border-color .24s !important;
+  backface-visibility:visible !important;
+}
+.nwa-workspace article.rounded-xl.border:hover,
+.nwa-workspace article.rounded-2xl.border:hover {
+  transform:translateY(-3px) !important;
+  border-color:#c7ddda !important;
+  box-shadow:0 5px 12px rgba(25,45,62,.04),0 18px 34px rgba(25,45,62,.075) !important;
+}
+.nwa-workspace .bg-white { background:#fff !important; }
+.nwa-workspace .bg-slate-50 { background:#f6f8f7 !important; }
+.nwa-workspace .text-slate-950,.nwa-workspace .text-slate-900 { color:#1d2c3b !important; }
+.nwa-workspace .text-slate-600 { color:#5f7180 !important; }
+.nwa-workspace .text-slate-500 { color:#758493 !important; }
+.nwa-workspace .text-indigo-600,.nwa-workspace .text-indigo-500 { color:#287f83 !important; }
+.nwa-workspace button.bg-indigo-600,
+.nwa-workspace a.bg-indigo-600,
+.nwa-workspace button.bg-emerald-700 {
+  background:linear-gradient(135deg,#318e8a,#246f79) !important;
+  border:1px solid rgba(29,102,105,.16) !important;
+  border-radius:10px !important;
+  box-shadow:0 2px 0 #1d626b,0 7px 16px rgba(36,111,121,.13) !important;
+  transition:transform .2s ease,box-shadow .2s ease,filter .2s ease !important;
+}
+.nwa-workspace button.bg-indigo-600:hover,
+.nwa-workspace a.bg-indigo-600:hover,
+.nwa-workspace button.bg-emerald-700:hover {
+  transform:translateY(-2px) !important;
+  filter:saturate(1.08);
+  box-shadow:0 4px 0 #1d626b,0 12px 22px rgba(36,111,121,.18) !important;
+}
+.nwa-workspace input,.nwa-workspace select,.nwa-workspace textarea {
+  color:#203344 !important;
+  background:#fff !important;
+  border:1px solid #d9e2e4 !important;
+  border-radius:10px !important;
+  box-shadow:inset 0 1px 2px rgba(20,40,55,.025) !important;
+}
+.nwa-workspace input::placeholder,.nwa-workspace textarea::placeholder { color:#9aa7b0 !important;opacity:1; }
+.nwa-workspace input:focus,.nwa-workspace select:focus,.nwa-workspace textarea:focus {
+  outline:3px solid rgba(54,143,139,.13) !important;
+  outline-offset:1px;
+  border-color:#65aaa4 !important;
+}
+.nwa-workspace table { border-collapse:separate;border-spacing:0; }
+.nwa-workspace table thead { background:#f2f6f5 !important; }
+.nwa-workspace table th {
+  color:#657987 !important;
+  font-family:'Space Grotesk',sans-serif !important;
+  font-size:10px !important;
+  letter-spacing:.075em !important;
+}
+.nwa-workspace table tbody tr { transition:background .18s ease; }
+.nwa-workspace table tbody tr:hover { background:#f4f9f7 !important; }
+.nwa-workspace .rounded-full { letter-spacing:.01em; }
+
+/* Client and admin pages: make the full content feel responsive and alive,
+   while keeping text and controls perfectly still and legible. */
+.nwa-workspace .nwa-content > *,
+.nwa-workspace .nwa-content section,
+.nwa-workspace .nwa-content article {
+  animation:nwa-soft-arrive .42s cubic-bezier(.2,.7,.2,1) both;
+}
+.nwa-workspace .nwa-content > *:nth-child(2) { animation-delay:.045s; }
+.nwa-workspace .nwa-content > *:nth-child(3) { animation-delay:.09s; }
+.nwa-workspace .nwa-content > *:nth-child(4) { animation-delay:.135s; }
+.nwa-workspace button,.nwa-workspace a,.nwa-workspace [role="button"] {
+  -webkit-tap-highlight-color:transparent;
+}
+.nwa-workspace button:active,.nwa-workspace [role="button"]:active {
+  transform:translateY(1px);
+}
+.nwa-workspace a:focus-visible,.nwa-workspace button:focus-visible {
+  outline:3px solid rgba(63,151,145,.3) !important;
+  outline-offset:3px !important;
+}
+@keyframes nwa-soft-arrive {
+  from { opacity:.72;transform:translateY(7px); }
+  to { opacity:1;transform:translateY(0); }
+}
+
+/* Remove blur/translucency from authentication panels too. */
+main:has(> section.rounded-3xl) {
+  background:
+    radial-gradient(ellipse at 50% 15%,rgba(188,220,214,.36),transparent 42%),
+    linear-gradient(145deg,#f1f5f3,#fafaf7) !important;
+}
+main:has(> section.rounded-3xl) > section {
+  background:#fff !important;
+  backdrop-filter:none !important;
+  border:1px solid #e3e9e8 !important;
+  box-shadow:0 8px 24px rgba(26,49,66,.07),0 24px 55px rgba(26,49,66,.07) !important;
+}
+main:has(> section.rounded-3xl) > section > div:first-child {
+  background:linear-gradient(145deg,#263d52,#1a2d40) !important;
+  box-shadow:0 4px 0 #142536,0 10px 22px rgba(25,45,62,.14) !important;
+}
+main:has(> section.rounded-3xl) h1 { color:#1c2e40 !important; }
+main:has(> section.rounded-3xl) input:focus {
+  border-color:#65aaa4 !important;
+  box-shadow:0 0 0 4px rgba(54,143,139,.12) !important;
+}
+main:has(> section.rounded-3xl) button.bg-indigo-600,
+main:has(> section.rounded-3xl) button.bg-slate-950 {
+  background:linear-gradient(135deg,#318e8a,#246f79) !important;
+  box-shadow:0 3px 0 #1d626b,0 10px 20px rgba(36,111,121,.14) !important;
+}
+
+/* Keep the public hero's dimensional treatment, but use the new palette. */
+.nwa-site-header { backdrop-filter:none !important;background:rgba(250,251,249,.96) !important; }
+.nwa-header-mark { background:linear-gradient(145deg,#d7eee7,#a9d8cd) !important;color:#183847 !important; }
+.nwa-header-login { background:#22384c !important; }
+.nwa-site-footer { background:#192b3d !important; }
+.nr-marquee { background:#d9eae5 !important;color:#203b49 !important; }
+.nr-final { background:linear-gradient(120deg,#d7e9e3,#c1ded6) !important; }
+.nr-final h2 { color:#1d3744 !important; }
+.nr-final-mark { color:rgba(25,58,70,.08) !important; }
+
+@media(max-width:900px) {
+  .nwa-workspace { grid-template-columns:220px minmax(0,1fr) !important; }
+  .nwa-content { padding:26px 22px 48px !important; }
+}
+@media(max-width:700px) {
+  .nwa-workspace { display:block !important; }
+  .nwa-sidebar { padding:22px 14px !important; }
+  .nwa-topbar { height:64px !important;padding:0 14px !important; }
+  .nwa-content { padding:22px 14px 42px !important; }
+  .nwa-workspace .nwa-content > * { animation:none !important; }
+}
+@media(prefers-reduced-motion:reduce) {
+  .nwa-workspace .nwa-content > *,
+  .nwa-workspace .nwa-content section,
+  .nwa-workspace .nwa-content article { animation:none !important; }
+  .nwa-workspace article.rounded-xl.border,
+  .nwa-workspace article.rounded-2xl.border,
+  .nwa-workspace button,.nwa-workspace a { transition:none !important; }
+}
