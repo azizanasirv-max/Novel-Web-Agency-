@@ -235,3 +235,114 @@ button:focus-visible,a:focus-visible{outline:2px solid #b88cff!important;outline
 .dm-person-avatar,.dm-chat-avatar,.dm-welcome>span{background:#292033!important;color:#d7b9fa!important;box-shadow:none!important;transform:none!important}
 .dm-compose button{background:#fff!important;color:#09080c!important;box-shadow:none!important}
 .dm-stream{background-image:linear-gradient(#ffffff05 1px,transparent 1px),linear-gradient(90deg,#ffffff05 1px,transparent 1px)!important;background-size:28px 28px!important}
+
+/* AURORA BRIGHTENING PASS — keep black + violet identity, introduce mineral teal */
+:root{
+ --aurora-bg:#0d0d14;
+ --aurora-surface:#171722;
+ --aurora-raised:#201f2d;
+ --aurora-line:#353344;
+ --aurora-text:#f8f7fc;
+ --aurora-muted:#b7b3c4;
+ --aurora-teal:#69d8c8;
+ --aurora-teal-soft:#a2eee2;
+}
+body,#root{background:#0d0d14!important}
+::selection{background:#69d8c8!important;color:#071412!important}
+
+/* Give workspace screens more ambient light and separation without turning them white. */
+.nwa-workspace{background:#11111a!important;color:#f8f7fc!important}
+.nwa-sidebar{background:#171621!important;border-right-color:#353344!important}
+.nwa-main{background:#11111a!important}
+.nwa-topbar{background:#171621!important;border-bottom-color:#353344!important}
+.nwa-content{background:transparent!important}
+.nwa-workspace .rounded-xl.border,
+.nwa-workspace .rounded-2xl.border,
+.nwa-workspace article.rounded-xl,
+.nwa-workspace article.rounded-2xl{
+ background:#1b1a27!important;
+ border-color:#393748!important;
+}
+.nwa-workspace .bg-white,
+.nwa-workspace [class~="bg-white"]{background:#1b1a27!important}
+.nwa-workspace .bg-slate-50,
+.nwa-workspace .bg-gray-50{background:#201f2d!important}
+.nwa-workspace .bg-slate-100,
+.nwa-workspace .bg-gray-100{background:#292738!important}
+.nwa-workspace .border-slate-200,
+.nwa-workspace .border-slate-300,
+.nwa-workspace .border-gray-200{border-color:#3b394b!important}
+.nwa-workspace .text-slate-600,
+.nwa-workspace .text-slate-500,
+.nwa-workspace .text-gray-600,
+.nwa-workspace .text-gray-500{color:#b8b4c5!important}
+.nwa-workspace .text-indigo-600,
+.nwa-workspace .text-indigo-500,
+.nwa-workspace .text-emerald-700{color:var(--aurora-teal)!important}
+.nwa-workspace .bg-indigo-50,
+.nwa-workspace .bg-emerald-50{background:#16302f!important}
+.nwa-workspace .text-indigo-700,
+.nwa-workspace .text-emerald-800{color:#a2eee2!important}
+.nwa-workspace .nwa-live-label,
+.nwa-workspace [class*="bg-indigo-50"]{border-color:#32625d!important}
+.nwa-nav button.active{background:#262039!important;border-color:#51416e!important;box-shadow:inset 2px 0 #69d8c8!important}
+.nwa-nav button.active svg{color:#69d8c8!important}
+.nwa-nav button:hover{background:#242331!important}
+.nwa-avatar,.nwa-brand-mark{box-shadow:none!important}
+.nwa-icon-button{background:#22212e!important;border-color:#403d50!important}
+.nwa-live-label{background:#17302e!important;border-color:#35665f!important;color:#a2eee2!important}
+
+/* Dashboard stats and charts: teal is reserved for live, healthy, progress and positive states. */
+.nwa-workspace [class*="text-emerald-"],
+.nwa-workspace [class*="text-teal-"]{color:#79dfd0!important}
+.nwa-workspace [class*="bg-emerald-"],
+.nwa-workspace [class*="bg-teal-"]{background:#193a36!important}
+.nwa-workspace [class*="border-emerald-"],
+.nwa-workspace [class*="border-teal-"]{border-color:#3b756d!important}
+.nwa-workspace [class*="text-indigo-"]{color:#c4a5ff!important}
+.nwa-workspace [class*="bg-indigo-"]:not(.bg-indigo-600){background:#2a2140!important}
+.nwa-workspace [class*="border-indigo-"]{border-color:#57447b!important}
+.nwa-workspace button.bg-indigo-600,
+.nwa-workspace a.bg-indigo-600{background:#fff!important;color:#0a090d!important}
+
+/* Forms and tables receive a lighter inset surface for legibility. */
+.nwa-workspace input,
+.nwa-workspace select,
+.nwa-workspace textarea{background:#12121b!important;border-color:#454255!important;color:#faf9fd!important}
+.nwa-workspace table thead{background:#252332!important}
+.nwa-workspace table td{border-color:#393748!important}
+.nwa-workspace table tbody tr:hover{background:#262535!important}
+
+/* Sign-in and editor surfaces follow the same brighter graphite/plum palette. */
+.nwa-auth-page{background:#0d0d14!important}
+.nwa-auth-page:before{background:radial-gradient(ellipse at 50% 0%,#6d43a655,transparent 72%)!important}
+.nwa-auth-card{background:#1a1925!important;border-color:#393748!important}
+.nwa-auth-card input{background:#11111a!important;border-color:#454255!important}
+.nwa-workspace-editor{background:#11111a!important}
+.nwa-workspace-editor .bg-white,
+.nwa-workspace-editor [class~="bg-white"]{background:#1b1a27!important}
+.nwa-workspace-editor .bg-slate-50,
+.nwa-workspace-editor .bg-slate-100{background:#201f2d!important}
+.nwa-workspace-editor input,
+.nwa-workspace-editor textarea,
+.nwa-workspace-editor select{background:#12121b!important;border-color:#454255!important}
+
+/* Public landing page keeps its black/violet hero; teal appears only as a precise secondary accent. */
+.nwa-redesign .nr-kicker-dot{background:#69d8c8!important;box-shadow:0 0 0 5px #69d8c81b!important}
+.nwa-redesign .nr-hero-note svg,
+.nwa-redesign .nr-status-live{color:#69d8c8!important}
+.nwa-redesign .nr-scroll-cue{color:#a2eee2!important}
+.nwa-redesign .nr-service-card:hover{border-color:#4d8e85!important}
+.nwa-redesign .nr-marquee{color:#a2eee2!important}
+.nwa-redesign .nr-card-tag{color:#a2eee2!important}
+
+/* Chat and notification components share the brighter surfaces and teal delivery states. */
+.dm-shell,.dm-layout,.dm-people,.dm-stream{background:#171621!important;border-color:#393748!important}
+.dm-search,.dm-compose,.dm-chat{background:#1b1a27!important;border-color:#393748!important}
+.dm-bubble,.dm-outgoing .dm-bubble{background:#2a2140!important;border-color:#57447b!important}
+.dm-compose button{background:#69d8c8!important;color:#071412!important}
+.dm-secure{background:#17302e!important;border-color:#35665f!important;color:#a2eee2!important}
+@media(max-width:700px){
+ .nwa-sidebar{background:#171621!important}
+ .nwa-topbar{background:#171621!important}
+}
