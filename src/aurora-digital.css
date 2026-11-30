@@ -346,3 +346,168 @@ body,#root{background:#0d0d14!important}
  .nwa-sidebar{background:#171621!important}
  .nwa-topbar{background:#171621!important}
 }
+
+
+/* ==========================================================
+   NOVEL WORKSPACE — WHITE / BLUE / ORANGE PROFESSIONAL SYSTEM
+   Typography intentionally remains Inter + Space Grotesk.
+   ========================================================== */
+:root{
+ color-scheme:light;
+ --aurora-bg:#f5f8ff;
+ --aurora-surface:#ffffff;
+ --aurora-raised:#f0f5ff;
+ --aurora-line:#dce5f2;
+ --aurora-text:#14243d;
+ --aurora-muted:#64748b;
+ --aurora-blue:#2563eb;
+ --aurora-blue-deep:#1748b5;
+ --aurora-blue-soft:#eaf1ff;
+ --aurora-orange:#f28a35;
+ --aurora-orange-soft:#fff2e7;
+}
+html,body,#root{background:#f5f8ff!important;color:#14243d!important}
+body{font-family:Inter,Arial,sans-serif!important}
+::selection{background:#2563eb!important;color:#fff!important}
+
+/* Workspace frame: clear navigation rail, clean canvas, defined content width. */
+.nwa-workspace{display:flex!important;min-height:100vh!important;background:#f5f8ff!important;color:#14243d!important}
+.nwa-sidebar{background:#fff!important;color:#334155!important;border-right:1px solid #e2eaf5!important;box-shadow:3px 0 18px #1e3a5f08!important}
+.nwa-brand{border-bottom:1px solid #edf1f7!important}
+.nwa-brand-mark{background:#2563eb!important;color:#fff!important;border-radius:10px!important}
+.nwa-brand-copy{color:#172b4d!important}
+.nwa-brand-copy small{color:#8492a8!important}
+.nwa-workspace-label{color:#8a97aa!important;font-weight:700!important;letter-spacing:.14em!important}
+.nwa-nav{gap:5px!important}
+.nwa-nav button{min-height:42px!important;border:1px solid transparent!important;border-radius:9px!important;color:#52647e!important;font-size:12px!important;font-weight:550!important;padding:0 12px!important}
+.nwa-nav button svg{color:#8292aa!important}
+.nwa-nav button:hover{background:#f3f7ff!important;color:#1d4ed8!important}
+.nwa-nav button.active{background:#eaf1ff!important;border-color:#d8e5ff!important;color:#1748b5!important;box-shadow:inset 3px 0 #2563eb!important}
+.nwa-nav button.active svg{color:#2563eb!important}
+.nwa-nav button small{background:#dce8ff!important;color:#1d4ed8!important;border-radius:20px!important}
+.nwa-sidebar-bottom{border-top:1px solid #edf1f7!important}
+.nwa-profile-copy b{color:#1e293b!important}
+.nwa-profile-copy small{color:#8290a4!important}
+.nwa-avatar{background:#eaf1ff!important;color:#1d4ed8!important;border:1px solid #d9e5fa!important}
+.nwa-logout{color:#64748b!important}
+.nwa-main{background:#f5f8ff!important;min-width:0!important}
+.nwa-topbar{height:68px!important;background:#fff!important;border-bottom:1px solid #e5ebf4!important;box-shadow:0 2px 10px #19365b05!important}
+.nwa-breadcrumb{color:#94a3b8!important;font-size:12px!important}
+.nwa-breadcrumb b{color:#1e293b!important;font-weight:650!important}
+.nwa-live-label{background:#eaf1ff!important;border:1px solid #d8e5ff!important;color:#1d4ed8!important;border-radius:7px!important;font-weight:700!important;letter-spacing:.08em!important}
+.nwa-icon-button{background:#fff!important;color:#53647c!important;border:1px solid #dfe7f1!important;border-radius:9px!important}
+.nwa-icon-button:hover{background:#f3f7ff!important;color:#1d4ed8!important}
+.nwa-content{width:100%!important;max-width:1600px!important;margin:0 auto!important;padding:32px clamp(18px,2.7vw,42px) 56px!important;color:#26364d!important}
+.nwa-content h1,.nwa-content h2,.nwa-content h3,.nwa-content h4{color:#14243d!important}
+.nwa-content h1{font-size:clamp(25px,2.2vw,32px)!important;line-height:1.18!important;font-weight:700!important;letter-spacing:-.045em!important}
+.nwa-content h2{font-size:19px!important;line-height:1.3!important;font-weight:650!important;letter-spacing:-.035em!important}
+.nwa-content h3{font-size:15px!important;font-weight:650!important;letter-spacing:-.025em!important}
+.nwa-content p{line-height:1.55}
+.nwa-content .text-slate-950,.nwa-content .text-slate-900,.nwa-content .text-slate-800{color:#1e2f49!important}
+.nwa-content .text-slate-700,.nwa-content .text-slate-600{color:#52647e!important}
+.nwa-content .text-slate-500,.nwa-content .text-slate-400{color:#8290a4!important}
+.nwa-content .text-indigo-600,.nwa-content .text-indigo-700{color:#2563eb!important}
+.nwa-content .text-emerald-700,.nwa-content .text-emerald-800{color:#147d70!important}
+
+/* Cards and KPI panels: consistent radius, fine borders, restrained elevation. */
+.nwa-content .rounded-xl.border,
+.nwa-content .rounded-2xl.border,
+.nwa-content article.rounded-xl,
+.nwa-content article.rounded-2xl,
+.nwa-content section.rounded-xl,
+.nwa-content section.rounded-2xl{
+ background:#fff!important;border-color:#e0e8f2!important;
+ box-shadow:0 3px 14px #1c3b6508!important;
+}
+.nwa-content .bg-white,.nwa-content [class~="bg-white"]{background:#fff!important}
+.nwa-content .bg-slate-50,.nwa-content .bg-gray-50{background:#f5f8fd!important}
+.nwa-content .bg-slate-100,.nwa-content .bg-gray-100{background:#edf2f9!important}
+.nwa-content .border-slate-200,.nwa-content .border-slate-300,.nwa-content .border-gray-200{border-color:#e0e8f2!important}
+.nwa-content .shadow-sm,.nwa-content .shadow-md{box-shadow:0 3px 14px #1c3b6508!important}
+.nwa-content button.bg-indigo-600,.nwa-content a.bg-indigo-600,
+.nwa-content button.bg-indigo-700,.nwa-content a.bg-indigo-700{background:#2563eb!important;color:#fff!important;border-color:#2563eb!important}
+.nwa-content button.bg-indigo-600:hover,.nwa-content a.bg-indigo-600:hover{background:#1748b5!important}
+.nwa-content button.bg-emerald-600,.nwa-content button.bg-emerald-700{background:#2563eb!important;color:#fff!important}
+.nwa-content .bg-indigo-50,.nwa-content [class*="bg-indigo-100"]{background:#eaf1ff!important}
+.nwa-content .text-indigo-800,.nwa-content .text-indigo-700{color:#1d4ed8!important}
+.nwa-content .bg-emerald-50,.nwa-content [class*="bg-emerald-100"]{background:#e9f8f4!important}
+.nwa-content .text-emerald-800,.nwa-content .text-emerald-900{color:#116b60!important}
+
+/* Orange is a controlled accent for attention, pending work and secondary actions. */
+.nwa-content .text-amber-600,.nwa-content .text-orange-600,.nwa-content .text-orange-700{color:#d66b18!important}
+.nwa-content .bg-amber-50,.nwa-content .bg-orange-50{background:#fff2e7!important}
+.nwa-content .border-amber-200,.nwa-content .border-orange-200{border-color:#f6d4b8!important}
+.nwa-content .bg-amber-100,.nwa-content .bg-orange-100{background:#fff0e2!important}
+.nwa-content .text-amber-800,.nwa-content .text-orange-800{color:#a94f0b!important}
+
+/* Tables: real admin data grids, readable hierarchy, aligned columns, calm row states. */
+.nwa-content .overflow-x-auto{max-width:100%!important;border:1px solid #e1e9f3!important;border-radius:12px!important;background:#fff!important;box-shadow:0 3px 14px #1c3b6508!important}
+.nwa-content table{width:100%!important;border-collapse:separate!important;border-spacing:0!important;color:#334155!important;font-size:12px!important;font-variant-numeric:tabular-nums!important}
+.nwa-content table thead{background:#f2f6fc!important}
+.nwa-content table thead tr{border:0!important}
+.nwa-content table thead th{padding:14px 15px!important;background:#f2f6fc!important;color:#64748b!important;font-size:10px!important;font-weight:750!important;letter-spacing:.09em!important;text-transform:uppercase!important;white-space:nowrap!important;border-bottom:1px solid #e1e9f3!important}
+.nwa-content table thead th:first-child{border-top-left-radius:11px!important}
+.nwa-content table thead th:last-child{border-top-right-radius:11px!important}
+.nwa-content table tbody tr{background:#fff!important;transition:background .15s ease!important}
+.nwa-content table tbody tr:nth-child(even){background:#fbfcfe!important}
+.nwa-content table tbody tr:hover{background:#f1f6ff!important}
+.nwa-content table tbody td{padding:14px 15px!important;color:#40516a!important;vertical-align:middle!important;border-bottom:1px solid #edf1f6!important;line-height:1.45!important}
+.nwa-content table tbody tr:last-child td{border-bottom:0!important}
+.nwa-content table tbody td:first-child{color:#1d2e47!important;font-weight:600!important}
+.nwa-content table td .font-mono,.nwa-content table .font-mono{font-size:11px!important;color:#63738a!important}
+.nwa-content table select,.nwa-content table input{min-height:34px!important;max-width:180px!important;background:#fff!important;border:1px solid #d9e2ef!important;border-radius:7px!important;color:#334155!important;padding:6px 9px!important}
+.nwa-content table button{border-radius:7px!important;font-weight:600!important}
+.nwa-content table .bg-slate-100{background:#eef2f7!important;color:#475569!important}
+.nwa-content table .bg-indigo-100{background:#eaf1ff!important;color:#1d4ed8!important}
+.nwa-content table .bg-emerald-100{background:#e8f7f1!important;color:#147d61!important}
+.nwa-content table .text-emerald-600,.nwa-content table .text-emerald-700{color:#147d61!important}
+.nwa-content table .text-indigo-600,.nwa-content table .text-indigo-700{color:#2563eb!important}
+.nwa-content table .text-red-600,.nwa-content table .text-rose-700{color:#c2413b!important}
+.nwa-content table .py-3{padding-top:13px!important;padding-bottom:13px!important}
+.nwa-content table .px-3{padding-left:15px!important;padding-right:15px!important}
+
+/* Client portal sections: unified cards, status chips and service timelines. */
+.nwa-content .rounded-xl:not(button),.nwa-content .rounded-2xl:not(button){border-color:#e1e9f3!important}
+.nwa-content .rounded-full.bg-emerald-50,.nwa-content .rounded-full.bg-slate-100{border:1px solid #dce7f4!important}
+.nwa-content input,.nwa-content select,.nwa-content textarea{background:#fff!important;color:#1e293b!important;border:1px solid #d5dfec!important;border-radius:8px!important;box-shadow:none!important}
+.nwa-content input:focus,.nwa-content select:focus,.nwa-content textarea:focus{outline:0!important;border-color:#6b9cff!important;box-shadow:0 0 0 3px #2563eb1a!important}
+.nwa-content .divide-y>*+*{border-color:#edf1f6!important}
+.nwa-content .border-t,.nwa-content .border-b{border-color:#e7edf5!important}
+
+/* Website editor, portal login and admin login use the same light brand language. */
+.nwa-workspace-editor{background:#f5f8ff!important;color:#1e293b!important}
+.nwa-workspace-editor h1,.nwa-workspace-editor h2,.nwa-workspace-editor h3{color:#14243d!important}
+.nwa-workspace-editor .bg-white,.nwa-workspace-editor [class~="bg-white"]{background:#fff!important;color:#1e293b!important}
+.nwa-workspace-editor .bg-slate-50,.nwa-workspace-editor .bg-slate-100{background:#f3f7fd!important;color:#334155!important}
+.nwa-workspace-editor .text-slate-950,.nwa-workspace-editor .text-slate-900,.nwa-workspace-editor .text-slate-800{color:#1e293b!important}
+.nwa-workspace-editor .text-slate-600,.nwa-workspace-editor .text-slate-500{color:#64748b!important}
+.nwa-workspace-editor .border,.nwa-workspace-editor [class*="border-slate"]{border-color:#e0e8f2!important}
+.nwa-workspace-editor input,.nwa-workspace-editor textarea,.nwa-workspace-editor select{background:#fff!important;color:#1e293b!important;border:1px solid #d5dfec!important}
+.nwa-workspace-editor button.bg-indigo-600{background:#2563eb!important;color:#fff!important}
+.nwa-auth-page{background:#f5f8ff!important}
+.nwa-auth-page:before{background:radial-gradient(ellipse at 50% 0%,#2563eb16,transparent 70%)!important}
+.nwa-auth-card{background:#fff!important;border:1px solid #e0e8f2!important;box-shadow:0 14px 44px #1c3b6510!important;color:#1e293b!important}
+.nwa-auth-card h1,.nwa-auth-card h2{color:#14243d!important}
+.nwa-auth-card input{background:#fff!important;color:#1e293b!important;border-color:#d5dfec!important}
+.nwa-auth-card button[type="submit"]{background:#2563eb!important;color:#fff!important}
+
+/* Messaging and modal layers also move off the dark palette. */
+.dm-shell,.dm-layout,.dm-people,.dm-stream,.dm-chat,.dm-search,.dm-compose{background:#fff!important;border-color:#e0e8f2!important;color:#26364d!important}
+.dm-heading h2,.dm-person-info b,.dm-chat-head b,.dm-welcome h3{color:#172b4d!important}
+.dm-heading p,.dm-person-info small,.dm-chat-head small,.dm-empty-list,.dm-welcome p{color:#64748b!important}
+.dm-secure{background:#eaf1ff!important;border-color:#d6e4ff!important;color:#1d4ed8!important}
+.dm-search input,.dm-compose textarea{background:#fff!important;color:#1e293b!important;border-color:#d5dfec!important}
+.dm-person{color:#334155!important}.dm-person:hover,.dm-person.is-active{background:#eef4ff!important}
+.dm-bubble,.dm-outgoing .dm-bubble{background:#edf3ff!important;border:1px solid #dce7fa!important;box-shadow:none!important}
+.dm-bubble p{color:#26364d!important}.dm-bubble small{color:#718096!important}
+.dm-person-avatar,.dm-chat-avatar,.dm-welcome>span{background:#eaf1ff!important;color:#2563eb!important;box-shadow:none!important}
+.dm-compose button{background:#2563eb!important;color:#fff!important;box-shadow:none!important}
+.dm-stream{background-image:linear-gradient(#2563eb08 1px,transparent 1px),linear-gradient(90deg,#2563eb08 1px,transparent 1px)!important}
+.fixed.inset-0 [role="dialog"],.fixed.inset-0>div>div{background:#fff!important;border-color:#e0e8f2!important;color:#1e293b!important}
+@media(max-width:700px){
+ .nwa-sidebar{background:#fff!important}
+ .nwa-topbar{background:#fff!important}
+ .nwa-content{padding:22px 14px 40px!important}
+ .nwa-content .overflow-x-auto{border-radius:10px!important}
+ .nwa-content table{min-width:720px!important}
+}
