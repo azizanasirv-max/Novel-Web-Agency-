@@ -1,0 +1,113 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=Space+Grotesk:wght@400;500;600;700&display=swap');
+
+/* NOVEL DIGITAL — complete visual override, intentionally sharp and opaque */
+:root {
+  color-scheme: dark;
+  --nd-bg:#07080d; --nd-panel:#10121b; --nd-panel-2:#151827;
+  --nd-line:rgba(180,190,255,.13); --nd-text:#f5f6ff; --nd-muted:#a0a4b8;
+  --nd-violet:#8b5cf6; --nd-cyan:#22d3ee; --nd-gradient:linear-gradient(105deg,#a78bfa 0%,#6d8cff 48%,#22d3ee 100%);
+  font-family:Inter,system-ui,sans-serif;
+}
+html { scroll-behavior:smooth; }
+body { background:#07080d!important;color:var(--nd-text)!important;font-family:Inter,system-ui,sans-serif!important;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility; }
+h1,h2,h3,h4,h5,h6 {font-family:'Space Grotesk',Inter,sans-serif!important;letter-spacing:-.045em!important;color:#f7f7ff!important;text-shadow:none!important}
+button,input,textarea,select {font-family:Inter,system-ui,sans-serif!important}
+::selection {background:#8b5cf6;color:white}
+
+/* Never use frosted glass, filters or soft-focus treatments. */
+*,*::before,*::after {text-shadow:none!important}
+*:not(svg):not(path) {backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.nwa-workspace,.nwa-main,.nwa-content,.nwa-sidebar,.nwa-topbar,
+.nwa-workspace section,.nwa-workspace article,.nwa-workspace .rounded-xl,
+.nwa-workspace .rounded-2xl {filter:none!important;backface-visibility:visible!important}
+.nwa-workspace [class*="backdrop-blur"],[class*="backdrop-blur"] {backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.nwa-workspace .nwa-content > *,.nwa-workspace .nwa-content section,.nwa-workspace .nwa-content article {animation:none!important}
+.nwa-workspace .grid>article {transform:none!important;transform-style:flat!important}
+.nwa-workspace .grid>article:hover {transform:translateY(-3px)!important}
+.nwa-workspace .grid>article>svg {filter:none!important;transform:none!important}
+
+/* Admin + client workspace */
+.nwa-workspace {min-height:100vh;display:grid;grid-template-columns:258px minmax(0,1fr);background:#090a11!important;color:var(--nd-text)!important}
+.nwa-sidebar {height:100vh;position:sticky;top:0;z-index:40;display:flex;flex-direction:column;background:#0c0e17!important;color:#e9eaff!important;padding:25px 16px;border-right:1px solid var(--nd-line)!important;box-shadow:none!important}
+.nwa-brand {padding:0 8px 30px}
+.nwa-brand-mark {width:38px;height:38px;border-radius:12px;background:var(--nd-gradient)!important;color:#090a12!important;display:grid;place-items:center;font:800 19px 'Space Grotesk';box-shadow:none!important;transform:none!important}
+.nwa-brand-copy {font:800 12px 'Space Grotesk',sans-serif!important;letter-spacing:.06em;color:#fff!important}
+.nwa-brand-copy small {display:block;font:600 9px Inter,sans-serif!important;color:#858ba8!important;letter-spacing:.16em;margin-top:4px}
+.nwa-workspace-label {padding:0 12px;color:#747b99!important;font-size:9px;font-weight:800;letter-spacing:.17em;margin:3px 0 11px}
+.nwa-nav {display:grid;gap:5px}
+.nwa-nav button {width:100%;min-height:43px;border:1px solid transparent!important;background:transparent!important;color:#a5a9c0!important;text-align:left;padding:11px 12px;border-radius:11px!important;display:flex;align-items:center;gap:11px;font-size:12px!important;font-weight:600;transition:background .2s,color .2s,border-color .2s,transform .2s!important;box-shadow:none!important}
+.nwa-nav button:hover {background:#171a29!important;color:white!important;transform:translateX(2px)}
+.nwa-nav button.active {background:linear-gradient(100deg,rgba(139,92,246,.19),rgba(34,211,238,.08))!important;color:#fff!important;border-color:rgba(167,139,250,.23)!important;box-shadow:inset 3px 0 #a78bfa!important}
+.nwa-nav button.active svg {color:#a78bfa!important}
+.nwa-nav button small {margin-left:auto;background:#25283b!important;color:#d9d9f5!important;padding:3px 7px;border-radius:20px;font-size:10px}
+.nwa-sidebar-bottom {margin-top:auto;border-top:1px solid var(--nd-line)!important;padding:17px 8px 0}
+.nwa-profile {display:flex;align-items:center;gap:10px}
+.nwa-avatar {width:35px;height:35px;border-radius:12px!important;background:#24243b!important;color:#d9c9ff!important;display:grid;place-items:center;font-weight:800;font-size:11px;flex-shrink:0}
+.nwa-profile-copy b {display:block;color:#fff!important;font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nwa-profile-copy small {display:block;color:#858ba8!important;font-size:10px;margin-top:3px}
+.nwa-logout {color:#a5a9c0!important}
+.nwa-logout:hover {background:#1b1e2d!important;color:#fff!important}
+.nwa-main {min-width:0;background:#090a11!important}
+.nwa-topbar {height:72px;background:rgba(9,10,17,.98)!important;border-bottom:1px solid var(--nd-line)!important;display:flex;align-items:center;justify-content:space-between;padding:0 36px;position:sticky;top:0;z-index:20;box-shadow:none!important}
+.nwa-breadcrumb {display:flex;align-items:center;gap:8px;color:#858ba8!important;font-size:11px}
+.nwa-breadcrumb b {color:#f3f3ff!important;font-weight:700}
+.nwa-live-label {font-size:9px;letter-spacing:.12em;font-weight:800;color:#a5f3fc!important;background:rgba(34,211,238,.09)!important;border:1px solid rgba(34,211,238,.2)!important;border-radius:20px;padding:7px 10px}
+.nwa-icon-button {width:36px;height:36px;border:1px solid var(--nd-line)!important;border-radius:11px!important;background:#111420!important;color:#c8c9e0!important;display:grid;place-items:center;box-shadow:none!important}
+.nwa-content {max-width:1600px;margin:auto;padding:34px 38px 64px;background:transparent!important}
+.nwa-workspace h1 {font-size:clamp(26px,3vw,38px)!important;font-weight:800!important}
+.nwa-workspace h2 {font-size:21px!important;font-weight:700!important}
+.nwa-workspace h3 {font-size:16px!important;font-weight:700!important}
+.nwa-workspace p,.nwa-workspace label,.nwa-workspace td,.nwa-workspace th {color:inherit}
+.nwa-workspace .text-slate-950,.nwa-workspace .text-slate-900,.nwa-workspace .text-gray-900 {color:#f4f4ff!important}
+.nwa-workspace .text-slate-800,.nwa-workspace .text-slate-700,.nwa-workspace .text-gray-700 {color:#d9dbeb!important}
+.nwa-workspace .text-slate-600,.nwa-workspace .text-slate-500,.nwa-workspace .text-gray-600,.nwa-workspace .text-gray-500 {color:#9da2b8!important}
+.nwa-workspace .bg-white,.nwa-workspace .dark\:bg-slate-900 {background:#111420!important}
+.nwa-workspace .bg-slate-50,.nwa-workspace .bg-gray-50 {background:#151827!important}
+.nwa-workspace .bg-slate-100,.nwa-workspace .bg-gray-100 {background:#1a1d2d!important}
+.nwa-workspace .border-slate-200,.nwa-workspace .border-slate-300,.nwa-workspace .border-gray-200 {border-color:var(--nd-line)!important}
+.nwa-workspace .rounded-xl.border,.nwa-workspace .rounded-2xl.border,.nwa-workspace article.rounded-xl,.nwa-workspace article.rounded-2xl {background:#111420!important;border:1px solid var(--nd-line)!important;border-radius:16px!important;box-shadow:0 10px 30px rgba(0,0,0,.16)!important;transition:transform .22s,border-color .22s,background .22s!important}
+.nwa-workspace .rounded-xl.border:hover,.nwa-workspace .rounded-2xl.border:hover,.nwa-workspace article.rounded-xl:hover,.nwa-workspace article.rounded-2xl:hover {border-color:rgba(167,139,250,.34)!important}
+.nwa-workspace button.bg-indigo-600,.nwa-workspace a.bg-indigo-600,.nwa-workspace button.bg-emerald-700 {background:var(--nd-gradient)!important;color:#080911!important;border:0!important;border-radius:11px!important;font-weight:800!important;box-shadow:0 6px 22px rgba(111,95,255,.18)!important}
+.nwa-workspace button.bg-indigo-600:hover,.nwa-workspace a.bg-indigo-600:hover {filter:brightness(1.08)!important;transform:translateY(-2px)}
+.nwa-workspace .text-indigo-600,.nwa-workspace .text-indigo-500,.nwa-workspace .text-emerald-700 {color:#a78bfa!important}
+.nwa-workspace input,.nwa-workspace select,.nwa-workspace textarea {color:#f3f4ff!important;background:#0b0d16!important;border:1px solid #30334a!important;border-radius:10px!important;box-shadow:none!important}
+.nwa-workspace input::placeholder,.nwa-workspace textarea::placeholder {color:#747b95!important;opacity:1}
+.nwa-workspace input:focus,.nwa-workspace select:focus,.nwa-workspace textarea:focus {outline:3px solid rgba(139,92,246,.18)!important;border-color:#9b7bff!important}
+.nwa-workspace table {border-collapse:separate;border-spacing:0}
+.nwa-workspace table thead {background:#171a28!important}
+.nwa-workspace table th {color:#a4a8c0!important;font-family:'Space Grotesk',sans-serif!important;font-size:10px!important;letter-spacing:.08em}
+.nwa-workspace table td {border-color:var(--nd-line)!important}
+.nwa-workspace table tbody tr:hover {background:#171a28!important}
+.nwa-workspace .divide-slate-200>:not([hidden])~:not([hidden]) {border-color:var(--nd-line)!important}
+.nwa-workspace .shadow,.nwa-workspace .shadow-sm,.nwa-workspace .shadow-md,.nwa-workspace .shadow-lg,.nwa-workspace .shadow-xl {box-shadow:0 10px 30px rgba(0,0,0,.18)!important}
+.nwa-workspace .bg-indigo-50,.nwa-workspace .bg-emerald-50 {background:rgba(139,92,246,.12)!important}
+.nwa-workspace .text-indigo-700,.nwa-workspace .text-emerald-800 {color:#c4b5fd!important}
+
+/* Auth screens and every modal: opaque, high-contrast surfaces */
+main:has(> section.rounded-3xl) {background:#080910!important}
+main:has(> section.rounded-3xl)>section {background:#111420!important;border:1px solid var(--nd-line)!important;box-shadow:0 24px 70px rgba(0,0,0,.42)!important;backdrop-filter:none!important}
+.fixed.inset-0[class*="backdrop-blur"],.fixed.inset-0[class*="bg-slate-900/60"] {backdrop-filter:none!important;background:rgba(4,5,10,.9)!important}
+.fixed.inset-0 [role="dialog"],.fixed.inset-0>div>div {background:#111420!important;border-color:var(--nd-line)!important;color:#f4f4ff!important}
+.nwa-workspace .nwa-sidebar-scrim {background:rgba(3,4,9,.88)!important;backdrop-filter:none!important}
+
+/* Public website: black digital canvas, fine grid, violet-to-cyan light */
+.nwa-redesign,.nwa-public {background:#07080d!important;color:#f5f6ff!important}
+.nwa-redesign .nr-hero,.nwa-hero {background:#080910!important;color:#f7f7ff!important}
+.nwa-redesign .nr-hero:before,.nwa-hero:before {background-image:linear-gradient(rgba(160,170,220,.055) 1px,transparent 1px),linear-gradient(90deg,rgba(160,170,220,.055) 1px,transparent 1px),radial-gradient(ellipse at 78% 20%,rgba(34,211,238,.12),transparent 40%),radial-gradient(ellipse at 20% 80%,rgba(139,92,246,.16),transparent 42%),linear-gradient(145deg,#07080d,#0a0d18)!important;background-size:58px 58px,58px 58px,auto,auto,auto!important}
+.nwa-redesign .nr-hero h1,.nwa-hero h1 {color:#f8f8ff!important;font-family:'Space Grotesk',Inter,sans-serif!important;letter-spacing:-.06em!important}
+.nwa-redesign .nr-hero h1 span,.nwa-hero h1 span,.nwa-redesign .gradient-text {background:var(--nd-gradient)!important;background-clip:text!important;-webkit-background-clip:text!important;color:transparent!important}
+.nwa-redesign .nr-hero p,.nwa-hero p {color:#a4a8ba!important}
+.nwa-site-header {background:rgba(8,9,16,.98)!important;border-bottom:1px solid var(--nd-line)!important;backdrop-filter:none!important;box-shadow:none!important}
+.nwa-header-name,.nwa-site-header a,.nwa-site-header button {color:#f1f2ff!important}
+.nwa-header-mark {background:var(--nd-gradient)!important;color:#080910!important;box-shadow:none!important;transform:none!important}
+.nwa-header-login,.nwa-redesign a.nr-button-primary,.nwa-redesign button.nr-button-primary {background:var(--nd-gradient)!important;color:#080910!important;box-shadow:0 8px 28px rgba(111,95,255,.2)!important}
+.nwa-site-footer {background:#090b13!important;color:#c7c9db!important;border-top:1px solid var(--nd-line)!important}
+.nwa-redesign section,.nwa-public section {scroll-margin-top:90px}
+.nwa-redesign .rounded-2xl,.nwa-redesign .rounded-3xl,.nwa-public .rounded-2xl,.nwa-public .rounded-3xl {border-color:var(--nd-line)!important}
+.nwa-redesign [class*="backdrop-blur"],.nwa-public [class*="backdrop-blur"] {backdrop-filter:none!important}
+.nwa-redesign .nr-card,.nwa-public .nr-card {background:#111420!important;border:1px solid var(--nd-line)!important;box-shadow:none!important}
+.nwa-redesign button,.nwa-redesign a,.nwa-workspace button,.nwa-workspace a {transition:background .2s,color .2s,border-color .2s,transform .2s!important}
+.nwa-redesign button:focus-visible,.nwa-redesign a:focus-visible,.nwa-workspace button:focus-visible,.nwa-workspace a:focus-visible {outline:3px solid rgba(34,211,238,.45)!important;outline-offset:3px}
+@media(max-width:900px){.nwa-workspace{grid-template-columns:220px minmax(0,1fr)!important}.nwa-content{padding:27px 22px 48px!important}.nwa-topbar{padding:0 22px!important}}
+@media(max-width:700px){.nwa-workspace{display:block!important}.nwa-sidebar{padding:22px 14px!important}.nwa-topbar{height:64px!important;padding:0 14px!important}.nwa-content{padding:22px 14px 42px!important}.nwa-live-label{display:none!important}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
