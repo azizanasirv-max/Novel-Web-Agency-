@@ -203,9 +203,9 @@ export const WebsiteWorkspacePage: React.FC<{ user: any; navigate: (path: string
     finally { setBusy(false); }
   };
 
-  if (!websites.length) return <div className="max-w-5xl mx-auto px-4 py-10"><button onClick={() => navigate(isAdmin ? '/admin' : '/portal')} className="text-sm text-indigo-600">← Back to dashboard</button><div className="mt-8 rounded-2xl border bg-white dark:bg-slate-900 p-8"><h1 className="text-xl font-bold">Website workspace</h1><p className="mt-2 text-sm text-slate-500">No website is assigned yet. The agency will create your website here.</p></div></div>;
+  if (!websites.length) return <div className="nwa-workspace-editor"><button onClick={() => navigate(isAdmin ? '/admin' : '/portal')} className="text-sm text-indigo-600">← Back to dashboard</button><div className="mt-8 rounded-2xl border bg-white dark:bg-slate-900 p-8"><h1 className="text-xl font-bold">Website workspace</h1><p className="mt-2 text-sm text-slate-500">No website is assigned yet. The agency will create your website here.</p></div></div>;
 
-  return <div className="max-w-6xl mx-auto px-4 py-8 space-y-6">
+  return <div className="nwa-workspace-editor space-y-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <div><button onClick={() => navigate(isAdmin ? '/admin' : '/portal')} className="text-sm text-indigo-600 inline-flex items-center gap-1"><ArrowLeft size={15}/> Dashboard</button><h1 className="text-2xl font-bold mt-2">Website workspace</h1><p className="text-sm text-slate-500">Edit your website content and manage its domain.</p></div>
       {current?.status === 'active' && <a className="inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-sm" target="_blank" rel="noreferrer" href={'/site/' + encodeURIComponent(current.slug)}>View live website <ExternalLink size={15}/></a>}

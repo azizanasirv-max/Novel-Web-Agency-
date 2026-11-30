@@ -39,8 +39,8 @@ export const ClientLoginPage:React.FC<{navigate:(path:string)=>void;onLoginSucce
  };
 
  if(verifying)return <BrandLoader label="Verifying your client portal access" fullScreen/>;
- return <main className="mx-auto flex min-h-[65vh] max-w-xl items-center px-4 py-12">
-  <section className="w-full rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-9">
+ return <main className="nwa-auth-page">
+  <section className="nwa-auth-card">
    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-600 text-white"><ShieldCheck size={23}/></div>
    <h1 className="mt-5 text-center text-2xl font-semibold tracking-tight text-slate-950">Client portal sign-in</h1>
    <p className="mt-2 text-center text-sm leading-6 text-slate-600">Use your secure client portal link to sign in to your private workspace.</p>

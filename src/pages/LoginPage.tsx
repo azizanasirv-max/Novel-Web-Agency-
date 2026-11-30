@@ -15,8 +15,8 @@ export const LoginPage:React.FC<LoginPageProps>=({navigate,onLoginSuccess})=>{
   }catch(e:any){setError(e.message||'Sign-in failed.');}
   finally{setLoading(false);}
  };
- return <main className="mx-auto flex min-h-[68vh] max-w-xl items-center px-4 py-12">
-  <section className="w-full rounded-3xl border border-slate-200 bg-white p-7 shadow-sm sm:p-9">
+ return <main className="nwa-auth-page">
+  <section className="nwa-auth-card">
    <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-600 text-white"><ShieldCheck size={23}/></div>
    <h1 className="mt-5 text-center text-2xl font-semibold tracking-tight text-slate-950">Administrator sign-in</h1>
    <p className="mt-2 text-center text-sm leading-6 text-slate-600">This secure sign-in is reserved for the Novel Web Agency administrator. Client accounts cannot authenticate here.</p>
