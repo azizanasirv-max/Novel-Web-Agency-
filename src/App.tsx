@@ -3,6 +3,7 @@ import { Header } from './components/Header';
 import { Footer } from './components/Footer';
 import { HomePage } from './pages/HomePage';
 import { ProspectPreviewPage } from './pages/ProspectPreviewPage';
+import { AbduEVPreviewPage } from './pages/AbduEVPreviewPage';
 import { LoginPage } from './pages/LoginPage';
 import { AdminPage } from './pages/AdminPage';
 import { WebsiteWorkspacePage } from './pages/WebsiteWorkspacePage';
@@ -12,6 +13,7 @@ import { BrandLoader } from './components/BrandLoader';
 
 export default function App() {
   const initialPath=window.location.pathname || '/';
+  const isAbduPreview = initialPath === '/preview/abdu-ev';
   const prospectRoutes: Record<string, 'ea-sewer' | 'ps-plumbing' | 'mike-fish-plumbing'> = {
     '/preview/ea-sewer': 'ea-sewer',
     '/preview/ps-plumbing': 'ps-plumbing',
@@ -157,7 +159,7 @@ export default function App() {
 
   return (
     <div className={currentPath === '/welcome' ? "min-h-screen flex flex-col bg-white text-slate-950" : "min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors"}>
-      {!['/welcome','/admin','/portal','/portal/legacy'].includes(currentPath) && !prospectRoutes[currentPath] && <Header
+      {!['/welcome','/admin','/portal','/portal/legacy'].includes(currentPath) && !prospectRoutes[currentPath] && currentPath !== '/preview/abdu-ev' && <Header
         currentPath={currentPath}
         navigate={navigate}
         user={user}
@@ -191,7 +193,7 @@ export default function App() {
         )}
       </main>
 
-      {!user && currentPath !== '/welcome' && !prospectRoutes[currentPath] && <Footer />}
+      {!user && currentPath !== '/welcome' && !prospectRoutes[currentPath] && currentPath !== '/preview/abdu-ev' && <Footer />}
     </div>
   );
 }
