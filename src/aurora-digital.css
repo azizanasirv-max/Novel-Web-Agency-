@@ -206,3 +206,32 @@ button:focus-visible,a:focus-visible{outline:2px solid #b88cff!important;outline
 @media(prefers-reduced-motion:reduce){
  *,*::before,*::after{scroll-behavior:auto!important;animation:none!important;transition:none!important}
 }
+
+/* Website editor is a workspace route too: same shell language, no legacy paper panels. */
+.nwa-workspace-editor{width:min(1500px,100%)!important;max-width:1500px!important;margin:0 auto!important;padding:34px clamp(18px,3vw,42px) 60px!important;color:#f5f3fa!important;background:#08080d!important;min-height:100vh!important}
+.nwa-workspace-editor h1,.nwa-workspace-editor h2,.nwa-workspace-editor h3{font-family:'Space Grotesk',Inter,sans-serif!important;color:#f7f5fb!important}
+.nwa-workspace-editor .bg-white,.nwa-workspace-editor [class~="bg-white"]{background:#111018!important;color:#f5f3fa!important}
+.nwa-workspace-editor .text-slate-950,.nwa-workspace-editor .text-slate-900,.nwa-workspace-editor .text-slate-800,.nwa-workspace-editor .text-slate-700{color:#e7e2ed!important}
+.nwa-workspace-editor .text-slate-600,.nwa-workspace-editor .text-slate-500{color:#a09aab!important}
+.nwa-workspace-editor .border,.nwa-workspace-editor [class*="border-slate"]{border-color:#302c39!important}
+.nwa-workspace-editor input,.nwa-workspace-editor textarea,.nwa-workspace-editor select{background:#09090f!important;color:#f5f3fa!important;border:1px solid #393443!important;border-radius:8px!important;box-shadow:none!important}
+.nwa-workspace-editor button.bg-indigo-600{background:#fff!important;color:#09080c!important;border:1px solid #fff!important;border-radius:8px!important}
+.nwa-workspace-editor .bg-slate-50,.nwa-workspace-editor .bg-slate-100{background:#191620!important;color:#e7e2ed!important}
+.nwa-workspace-editor .text-indigo-600{color:#c39bfa!important}
+.dm-shell{--dm-ink:#f3eff8!important;--dm-muted:#a09aab!important;--dm-line:#302c39!important;background:#111018!important;border:1px solid #302c39!important;border-radius:13px!important;box-shadow:none!important;color:#f3eff8!important}
+.dm-heading h2{color:#f5f1fa!important;font-family:'Space Grotesk'!important}
+.dm-heading p,.dm-heading .dm-eyebrow{color:#a49daf!important}
+.dm-secure{background:#21182e!important;border-color:#45305d!important;color:#d7c0f6!important}
+.dm-layout{background:#0c0b12!important;border-color:#302c39!important;box-shadow:none!important;transform:none!important}
+.dm-people,.dm-stream{background:#0c0b12!important;border-color:#302c39!important}
+.dm-search,.dm-compose,.dm-chat{background:#111018!important;border-color:#302c39!important}
+.dm-search input,.dm-compose textarea{background:#09090f!important;color:#f5f3fa!important;border-color:#393443!important}
+.dm-person{color:#e6e0ed!important}.dm-person:hover,.dm-person.is-active{background:#21182e!important}
+.dm-person-info b,.dm-chat-head b,.dm-welcome h3{color:#f3eff8!important}
+.dm-person-info small,.dm-chat-head small,.dm-empty-list,.dm-welcome p{color:#a09aab!important}
+.dm-chat-head,.dm-compose{border-color:#302c39!important}
+.dm-bubble,.dm-outgoing .dm-bubble{background:#21182e!important;border-color:#49365e!important;box-shadow:none!important}
+.dm-bubble p{color:#f0eaf8!important}.dm-bubble small{color:#b8a9c9!important}
+.dm-person-avatar,.dm-chat-avatar,.dm-welcome>span{background:#292033!important;color:#d7b9fa!important;box-shadow:none!important;transform:none!important}
+.dm-compose button{background:#fff!important;color:#09080c!important;box-shadow:none!important}
+.dm-stream{background-image:linear-gradient(#ffffff05 1px,transparent 1px),linear-gradient(90deg,#ffffff05 1px,transparent 1px)!important;background-size:28px 28px!important}
