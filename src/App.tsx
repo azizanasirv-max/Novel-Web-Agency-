@@ -13,7 +13,6 @@ import { BrandLoader } from './components/BrandLoader';
 
 export default function App() {
   const initialPath=window.location.pathname || '/';
-  const isAbduPreview = initialPath === '/preview/abdu-ev';
   const prospectRoutes: Record<string, 'ea-sewer' | 'ps-plumbing' | 'mike-fish-plumbing'> = {
     '/preview/ea-sewer': 'ea-sewer',
     '/preview/ps-plumbing': 'ps-plumbing',
@@ -186,7 +185,7 @@ export default function App() {
           <ClientDashboardPage navigate={navigate} user={user} />
             ) : currentPath === '/website-editor' && user?.role === 'admin' ? (
           <WebsiteWorkspacePage navigate={navigate} user={user} />
-        ) : prospectRoutes[currentPath] ? (
+        ) : currentPath === '/preview/abdu-ev' ? (\n          <AbduEVPreviewPage />\n        ) : prospectRoutes[currentPath] ? (
           <ProspectPreviewPage prospect={prospectRoutes[currentPath]} />
         ) : (
           <HomePage navigate={navigate} user={user} />
