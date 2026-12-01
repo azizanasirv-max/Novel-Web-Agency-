@@ -194,7 +194,7 @@ jobs:
           LOCAL_OUTPUT_DIR: output/whisper-cache
           NUM_CLIPS: ${{ inputs.num_clips }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_VISION_MODEL: openrouter/free
+          OPENROUTER_VISION_MODEL: google/gemma-4-26b-a4b-it:free
         run: |
           set -euo pipefail
           python .github/scripts/run_ai_clipper.py "$SOURCE_VIDEO" \
