@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   process-video:
-    name: Download with MeTube, generate shorts, package artifact
+    name: Download with yt-dlp, generate shorts, package artifact
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
@@ -86,107 +86,70 @@ jobs:
         env:
           YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
         run: |
+          set -euo pipefail
           if [ -n "${YOUTUBE_COOKIES:-}" ]; then
             umask 077
-            printf '%s\n' "$YOUTUBE_COOKIES" > downloads/.youtube-cookies.txt
+            printf '%s\\n' "$YOUTUBE_COOKIES" > downloads/.youtube-cookies.txt
             echo "Private YouTube cookies are configured for this run."
           else
-            echo "No YouTube cookies secret configured; attempting unauthenticated download."
+            echo "No YOUTUBE_COOKIES secret configured; trying unauthenticated yt-dlp."
           fi
 
-      - name: Start MeTube downloader
-        if: ${{ !endsWith(inputs.video_url, '.mp4') }}
+      - name: Install yt-dlp
         run: |
-          docker pull ghcr.io/alexta69/metube:latest
-          docker_args=(run -d \
-            --name cloud-clipper-metube \
-            -p 8081:8081 \
-            -v "$GITHUB_WORKSPACE/downloads:/downloads")
+          set -euo pipefail
+          python -m pip install --upgrade yt-dlp
+          yt-dlp --version
+
+      - name: Download source video with yt-dlp
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: |
+          set -euo pipefail
+          cookie_args=()
           if [ -s downloads/.youtube-cookies.txt ]; then
-            docker_args+=(-e 'YTDL_OPTIONS={"cookiefile":"/downloads/.youtube-cookies.txt"}')
+            cookie_args+=(--cookies downloads/.youtube-cookies.txt)
           fi
-          docker "${docker_args[@]}" ghcr.io/alexta69/metube:latest
 
-          for attempt in $(seq 1 60); do
-            if curl --silent --fail http://127.0.0.1:8081/ >/dev/null; then
-              echo "MeTube is ready."
-              exit 0
-            fi
-            sleep 2
-          done
+          echo "Starting direct yt-dlp download..."
+          source_video="$(yt-dlp
+            --no-playlist
+            --no-warnings
+            --quiet
+            --progress
+            --newline
+            --retries 10
+            --fragment-retries 10
+            --retry-sleep "http:exp=1:20"
+            --retry-sleep "fragment:exp=1:20"
+            --socket-timeout 30
+            --force-overwrites
+            --format "bv*+ba/b"
+            --merge-output-format mp4
+            --remux-video mp4
+            --output "downloads/source-video.%(ext)s"
+            --print after_move:filepath
+            "${cookie_args[@]}"
+            "$VIDEO_URL")"
 
-          docker logs cloud-clipper-metube || true
-          echo "MeTube did not become ready."
-          exit 1
+          if [ -z "$source_video" ] || [ ! -s "$source_video" ]; then
+            echo "yt-dlp did not produce a valid source video."
+            echo "If YouTube requested sign-in, configure the YOUTUBE_COOKIES repository secret."
+            exit 1
+          fi
 
-      - name: Submit video URL to MeTube
-        if: ${{ !endsWith(inputs.video_url, '.mp4') }}
-        env:
-          VIDEO_URL: ${{ inputs.video_url }}
-        run: |
-          curl --fail-with-body --silent --show-error \
-            -H "Content-Type: application/json" \
-            -d "$(python -c 'import json,os; print(json.dumps({"url":os.environ["VIDEO_URL"],"quality":"best"}))')" \
-            http://127.0.0.1:8081/add
-          echo "Video submitted to MeTube."
+          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$source_video")"
+          size="$(stat -c '%s' "$source_video")"
+          if [ -z "$duration" ] || [ "$size" -le 0 ]; then
+            echo "Downloaded file failed media validation."
+            exit 1
+          fi
 
-      - name: Download direct video file
-        if: ${{ endsWith(inputs.video_url, '.mp4') }}
-        env:
-          VIDEO_URL: ${{ inputs.video_url }}
-        run: |
-          set -euo pipefail
-          output="downloads/source-video.mp4"
-          curl --fail --location --retry 3 --retry-delay 2 --connect-timeout 30 --max-time 1800 "$VIDEO_URL" -o "$output"
-          test -s "$output"
-          file "$output"
-          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$output")"
-          size="$(stat -c '%s' "$output")"
-          if [ -z "$duration" ] || [ "$size" -le 0 ]; then echo "Downloaded file failed media validation."; exit 1; fi
-          printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$output" "$duration" "$size" > output/source-info.txt
-          echo "SOURCE_VIDEO=$output" >> "$GITHUB_ENV"
-          echo "Direct video download complete: $output"
-
-      - name: Wait for MeTube download to finish (live status)
-        if: ${{ !endsWith(inputs.video_url, '.mp4') }}
-        env:
-          VIDEO_URL: ${{ inputs.video_url }}
-        run: |
-          set -euo pipefail
-          deadline=$((SECONDS + 2400))
-          last_report=0
-          downloaded=""
-          echo "Polling MeTube /history every 5 seconds; maximum wait: 40 minutes."
-          while [ "$SECONDS" -lt "$deadline" ]; do
-            history="$(curl --silent --show-error --fail --max-time 15 http://127.0.0.1:8081/history 2>/dev/null || true)"
-            if [ -n "$history" ]; then
-              state="$(printf '%s' "$history" | python -c 'import json,sys,os; h=json.load(sys.stdin); u=os.environ["VIDEO_URL"]; rows=h.get("queue",[])+h.get("pending",[])+h.get("done",[]); x=next((v for v in rows if v.get("url")==u),None); print("not-listed" if x is None else "ERROR:"+str(x.get("error") or x.get("msg") or "download failed") if x.get("status")=="error" else "|".join(str(x.get(k) or "") for k in ("status","percent","speed","eta","title")))' 2>/dev/null || echo history-unavailable)"
-              if [[ "$state" == ERROR:* ]]; then echo "MeTube error: ${state#ERROR:}"; docker logs cloud-clipper-metube --tail 120 || true; exit 1; fi
-              if [ "$state" != "not-listed" ] && [ "$state" != "history-unavailable" ]; then
-                IFS='|' read -r status percent speed eta title <<< "$state"
-                if (( SECONDS - last_report >= 15 )); then echo "MeTube: $status | $percent | speed: ${speed:-n/a} | ETA: ${eta:-n/a} | $title"; last_report=$SECONDS; fi
-              elif [ "$state" = "not-listed" ] && (( SECONDS - last_report >= 15 )); then echo "Waiting for MeTube queue entry..."; last_report=$SECONDS; fi
-            else
-              if (( SECONDS - last_report >= 15 )); then echo "MeTube history endpoint unavailable; retrying..."; last_report=$SECONDS; fi
-            fi
-            done_status="$(printf '%s' "$history" | python -c 'import json,sys,os; h=json.load(sys.stdin); x=next((v for v in h.get("done",[]) if v.get("url")==os.environ["VIDEO_URL"]),None); print(x.get("status", "") if x else "")' 2>/dev/null || true)"
-            if [ "$done_status" = "finished" ]; then
-              downloaded="$(find downloads -type f \( -iname '*.mp4' -o -iname '*.mkv' -o -iname '*.webm' -o -iname '*.mov' \) -size +0c -print -quit)"
-              if [ -n "$downloaded" ]; then break; fi
-              echo "MeTube says finished; waiting for the file to appear..."
-            fi
-            sleep 5
-          done
-          if [ -z "$downloaded" ]; then echo "Timed out waiting for MeTube. Recent logs:"; docker logs cloud-clipper-metube --tail 160 || true; exit 1; fi
-          test -s "$downloaded"
-          echo "Download complete: $downloaded"
-          echo "SOURCE_VIDEO=$downloaded" >> "$GITHUB_ENV"
-          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$downloaded")"
-          size="$(stat -c '%s' "$downloaded")"
-          if [ -z "$duration" ] || [ "$size" -le 0 ]; then echo "Downloaded file failed media validation."; exit 1; fi
-          printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$downloaded" "$duration" "$size" > output/source-info.txt
-          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$downloaded"
-
+          printf 'Source file: %s\\nDuration seconds: %s\\nSize bytes: %s\\n' "$source_video" "$duration" "$size" > output/source-info.txt
+          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$source_video"
+          echo "SOURCE_VIDEO=$source_video" >> "$GITHUB_ENV"
+          echo "Download and media validation completed."
+          
       - name: Generate transcript-selected vertical shorts (local Whisper + smart reframing)
         env:
           LOCAL_WHISPER_MODEL: base
@@ -203,10 +166,6 @@ jobs:
           test -s output/highlights.json
           test -n "$(find clips -maxdepth 1 -type f -name 'short_*.mp4' -size +0c -print -quit)"
           echo "AI clip selection and rendering completed."
-
-      - name: Stop MeTube
-        if: always()
-        run: docker rm -f cloud-clipper-metube >/dev/null 2>&1 || true
 
       - name: Upload all shorts as one downloadable ZIP artifact
         uses: actions/upload-artifact@v4
