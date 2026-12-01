@@ -66,42 +66,20 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
-          mkdir -p downloads ai-shorts output clips
+          mkdir -p downloads output clips output/whisper-cache
 
-      - name: Checkout AI YouTube Shorts Generator
-        run: |
-          set -euo pipefail
-          git clone https://github.com/Anil-matcha/AI-Youtube-Shorts-Generator.git ai-shorts
-          git -C ai-shorts checkout 1142a747b0056da5551970e88ca9f1ec85deafc5
-          echo "Using pinned AI YouTube Shorts Generator commit:"
-          git -C ai-shorts log -1 --oneline
-
-      - name: Install AI clipping dependencies
+      - name: Install lean local transcription and reframing dependencies
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install -r ai-shorts/requirements.txt
-          python -m pip install -r ai-shorts/requirements-local.txt
-          # faster-whisper currently calls av.open(..., metadata_errors="ignore").
-          # PyAV 19 removed that parameter; pin the compatible PyAV 18 line.
-          python -m pip install --force-reinstall "av>=14.4,<19"
-          # Upstream face cropper requires the OpenCV 4.x Haar-cascade API.
-          python -m pip uninstall -y opencv-python opencv-python-headless opencv-contrib-python || true
-          python -m pip install --no-deps "opencv-python-headless==4.10.0.84"
+          python -m pip install "faster-whisper>=1.1,<2" "av>=14.4,<19" "opencv-python-headless==4.10.0.84"
           python - <<'PY'
-          import cv2
-          print(f"OpenCV {cv2.__version__}; CascadeClassifier={hasattr(cv2, 'CascadeClassifier')}")
+          import cv2, av, faster_whisper, sys
+          print(f"Python {sys.version.split()[0]} | OpenCV {cv2.__version__} | PyAV {av.__version__}")
           if not hasattr(cv2, "CascadeClassifier"):
-              raise SystemExit("OpenCV Haar-cascade API unavailable.")
-          PY
-          python - <<'PY'
-          import av, sys
-          major = int(av.__version__.split(".", 1)[0])
-          print(f"Python {sys.version.split()[0]} | PyAV {av.__version__}")
-          if major >= 19:
-              raise SystemExit("Incompatible PyAV: faster-whisper requires PyAV <19 until its decoder call is updated.")
-          if "metadata_errors" not in (av.open.__doc__ or ""):
-              raise SystemExit("Installed PyAV does not expose metadata_errors; Whisper decode would fail.")
+              raise SystemExit("OpenCV face detection is unavailable.")
+          if int(av.__version__.split(".", 1)[0]) >= 19:
+              raise SystemExit("PyAV 19+ is incompatible with this faster-whisper decoder path.")
           PY
 
       - name: Prepare optional YouTube authentication
@@ -209,7 +187,7 @@ jobs:
           printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$downloaded" "$duration" "$size" > output/source-info.txt
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$downloaded"
 
-      - name: Generate transcript-selected vertical shorts (Whisper + OpenCV)
+      - name: Generate transcript-selected vertical shorts (local Whisper + smart reframing)
         env:
           LOCAL_WHISPER_MODEL: base
           LOCAL_WHISPER_DEVICE: cpu
@@ -235,7 +213,7 @@ jobs:
           path: |
             clips/*.mp4
             output/highlights.json
-            output/whisper-cache/*.srt
+            output/whisper-cache/*.json
             output/source-info.txt
           if-no-files-found: error
           retention-days: 3
