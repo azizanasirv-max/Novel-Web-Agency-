@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Video URL to send to MeTube"
+        description: "Video URL to download and process"
         required: true
         type: string
         default: "https://dlmultimedia.esa.int/download/public/videos/2024/11/004/2411_004_AR_EN.mp4"
@@ -89,7 +89,7 @@ jobs:
           set -euo pipefail
           if [ -n "${YOUTUBE_COOKIES:-}" ]; then
             umask 077
-            printf '%s\\n' "$YOUTUBE_COOKIES" > downloads/.youtube-cookies.txt
+            printf '%s\n' "$YOUTUBE_COOKIES" > downloads/.youtube-cookies.txt
             echo "Private YouTube cookies are configured for this run."
           else
             echo "No YOUTUBE_COOKIES secret configured; trying unauthenticated yt-dlp."
@@ -145,7 +145,7 @@ jobs:
             exit 1
           fi
 
-          printf 'Source file: %s\\nDuration seconds: %s\\nSize bytes: %s\\n' "$source_video" "$duration" "$size" > output/source-info.txt
+          printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$source_video" "$duration" "$size" > output/source-info.txt
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$source_video"
           echo "SOURCE_VIDEO=$source_video" >> "$GITHUB_ENV"
           echo "Download and media validation completed."
