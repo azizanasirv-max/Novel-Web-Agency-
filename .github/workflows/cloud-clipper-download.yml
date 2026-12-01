@@ -118,12 +118,8 @@ jobs:
           fi
 
           echo "Starting direct yt-dlp download..."
-          source_video="$(yt-dlp
+          yt_args=(
             --no-playlist
-            --no-warnings
-            --quiet
-            --progress
-            --newline
             --retries 10
             --fragment-retries 10
             --retry-sleep "http:exp=1:20"
@@ -135,8 +131,13 @@ jobs:
             --remux-video mp4
             --output "downloads/source-video.%(ext)s"
             --print after_move:filepath
-            "${cookie_args[@]}"
-            "$VIDEO_URL")"
+          )
+          if [ "${#cookie_args[@]}" -gt 0 ]; then
+            yt_args+=( "${cookie_args[@]}" )
+          fi
+
+          yt-dlp "${yt_args[@]}" "$VIDEO_URL" | tee downloads/yt-dlp-result.txt
+          source_video="$(tail -n 1 downloads/yt-dlp-result.txt)"
 
           if [ -z "$source_video" ] || [ ! -s "$source_video" ]; then
             echo "yt-dlp did not produce a valid source video."
