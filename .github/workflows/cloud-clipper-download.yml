@@ -72,7 +72,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          python -m pip install "faster-whisper>=1.1,<2" "av>=14.4,<19" "opencv-python-headless==4.10.0.84"
+          python -m pip install "faster-whisper>=1.1,<2" "av>=14.4,<19" "opencv-python-headless==4.10.0.84" "requests>=2.31,<3"
           python - <<'PY'
           import cv2, av, faster_whisper, sys
           print(f"Python {sys.version.split()[0]} | OpenCV {cv2.__version__} | PyAV {av.__version__}")
@@ -193,6 +193,8 @@ jobs:
           LOCAL_WHISPER_DEVICE: cpu
           LOCAL_OUTPUT_DIR: output/whisper-cache
           NUM_CLIPS: ${{ inputs.num_clips }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_VISION_MODEL: openrouter/free
         run: |
           set -euo pipefail
           python .github/scripts/run_ai_clipper.py "$SOURCE_VIDEO" \
@@ -213,6 +215,8 @@ jobs:
           path: |
             clips/*.mp4
             output/highlights.json
+            output/visual-analysis.json
+            output/visual-plans.json
             output/whisper-cache/*.json
             output/source-info.txt
           if-no-files-found: error
