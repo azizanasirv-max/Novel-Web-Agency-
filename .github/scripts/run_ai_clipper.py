@@ -143,7 +143,7 @@ def main():
     if cache_path.exists():
         try:
             cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            if cached.get("source_sha256") == source_hash and cached.get("segments"):
+            if cached.get("source_sha256") == source_hash and cached.get("transcript", {}).get("segments"):
                 transcript = cached["transcript"]
                 print("[Whisper] Reusing transcript cache; no transcription rerun.", flush=True)
         except (ValueError, OSError, KeyError):
@@ -180,9 +180,10 @@ def main():
     Path("output/highlights.json").write_text(json.dumps({
         "source_video": str(source),
         "privacy": {
-            "remote_media_upload": False,
+            "source_video_frames_sent_to_vision_api": True,
+            "audio_and_transcript_sent_to_vision_api": False,
             "transcription": "local_faster_whisper",
-            "visual_analysis": "local_opencv",
+            "visual_analysis": "sampled_frames_via_openrouter_with_local_fallback",
         },
         "transcription": {
             "engine": "faster-whisper",
@@ -196,6 +197,12 @@ def main():
             "selected": selected,
         },
     }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    from visual_analysis import analyse as analyse_visuals
+    visual_cache = Path("output/visual-analysis.json")
+    visual_plans = analyse_visuals(source, selected, visual_cache)
+    plan_path = Path("output/visual-plans.json")
+    plan_path.write_text(json.dumps(visual_plans, ensure_ascii=False, indent=2), encoding="utf-8")
 
     Path("clips").mkdir(exist_ok=True)
     script = Path(".github/scripts/smart_reframe.py").resolve()
@@ -213,6 +220,8 @@ def main():
             "--output", str(output),
             "--start", str(item["start_time"]),
             "--end", str(item["end_time"]),
+            "--plan", str(plan_path),
+            "--clip-index", str(index - 1),
             "--crf", "20",
             "--preset", "veryfast",
         ], check=True)
