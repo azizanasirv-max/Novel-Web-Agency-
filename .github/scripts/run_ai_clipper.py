@@ -1,14 +1,19 @@
 #!/usr/bin/env python3
-"""Transcript-driven Shorts selection with Whisper and the upstream OpenCV cropper.
+"""OpenShorts local transcription, highlight selection and smart reframing.
 
-No Gemini, Groq, GPT-OSS, or other remote vision/LLM API is called.
-Whisper supplies timestamped speech; local scoring finds hook-rich, coherent
-45-90 second passages; the upstream OpenCV cropper handles vertical framing.
+Privacy default for mixed-source videos:
+- Audio stays on the GitHub runner and is transcribed locally with faster-whisper.
+- No voices, faces, frames, or transcripts are uploaded to OpenRouter.
+- Visual reframing is performed locally; API-based visual analysis is deliberately
+  not enabled for mixed footage until a separate explicit consent/safety mode exists.
 """
 import argparse
+import hashlib
 import json
+import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 HOOK_PATTERNS = [
@@ -20,8 +25,18 @@ HOOK_PATTERNS = [
 ]
 FILLER = {"um", "uh", "you know", "like", "sort of", "kind of", "okay", "so", "yeah"}
 
+
 def fail(message):
     raise SystemExit(message)
+
+
+def sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
 
 def segment_score(text):
     clean = text.strip()
@@ -40,16 +55,14 @@ def segment_score(text):
     if re.search(r"\b(I realized|I discovered|I learned|the truth is|here's the thing)\b", lower):
         score += 3
     filler_count = sum(lower.count(f) for f in FILLER)
-    score -= min(filler_count * 0.35, 2)
-    return score
+    return score - min(filler_count * 0.35, 2)
+
 
 def select_highlights(transcript, count):
     segments = transcript.get("segments") or []
     if len(segments) < 2:
         fail("Whisper produced too few speech segments to select coherent clips.")
     duration = float(transcript.get("duration") or segments[-1].get("end", 0))
-    # Evaluate every speech-aligned window in the 40-100s range. Do not require
-    # Whisper to emit short sentence-sized segments; its VAD may group long turns.
     candidates = []
     for i, first in enumerate(segments):
         start = float(first.get("start", 0))
@@ -60,30 +73,27 @@ def select_highlights(transcript, count):
             length = end - start
             if length > 100:
                 break
-            if length < 40:
+            if length < 25:
                 continue
             selected = segments[i:j + 1]
             texts = [str(s.get("text", "")).strip() for s in selected if str(s.get("text", "")).strip()]
             joined = " ".join(texts)
-            words = re.findall(r"[A-Za-z0-9']+", joined)
-            if len(words) < 12:
+            if len(re.findall(r"[A-Za-z0-9']+", joined)) < 12:
                 continue
             scores = [segment_score(t) for t in texts]
             opening = sum(scores[:min(4, len(scores))]) / max(1, min(4, len(scores)))
             density = sum(scores) / max(1, len(scores))
-            punctuation = 1.5 if re.search(r"[.!?][\\"')\\]]?$", texts[-1]) else 0.0
-            duration_fit = 2.0 - abs(length - 65.0) / 35.0
+            punctuation = 1.5 if re.search(r"[.!?][\"')\]]?$", texts[-1]) else 0.0
+            duration_fit = 2.0 - abs(length - 60.0) / 40.0
             total = opening * 2.0 + density * 1.2 + punctuation + duration_fit
             candidates.append({
-                "title": re.sub(r"\\s+", " ", joined)[:72].strip() or "Selected highlight",
+                "title": re.sub(r"\s+", " ", joined)[:72].strip() or "Selected highlight",
                 "start_time": round(start, 3),
                 "end_time": round(end, 3),
                 "score": max(1, min(100, int(total * 2.2))),
                 "hook_sentence": " ".join(texts[:2])[:240],
-                "virality_reason": "Transcript-scored for opening strength, information density, and a complete speech passage.",
+                "virality_reason": "Locally transcript-scored for opening strength, information density and a complete speech passage.",
             })
-    # Rank and select with overlap suppression. If the speech is continuous,
-    # progressively relax the overlap threshold to still provide distinct clips.
     candidates.sort(key=lambda x: x["score"], reverse=True)
     chosen = []
     for threshold in (0.25, 0.50, 0.75):
@@ -91,38 +101,20 @@ def select_highlights(transcript, count):
             if item in chosen:
                 continue
             s, e = item["start_time"], item["end_time"]
-            if any(min(e, x["end_time"]) - max(s, x["start_time"]) > threshold * min(e-s, x["end_time"]-x["start_time"]) for x in chosen):
+            if any(
+                min(e, x["end_time"]) - max(s, x["start_time"])
+                > threshold * min(e - s, x["end_time"] - x["start_time"])
+                for x in chosen
+            ):
                 continue
             chosen.append(item)
             if len(chosen) >= count:
                 break
         if len(chosen) >= count:
             break
-    # Last-resort speech-aligned windows for sparse transcripts, spaced across
-    # the actual speech range (not arbitrary fixed timestamp cuts).
-    if len(chosen) < count:
-        for i, first in enumerate(segments):
-            start = float(first.get("start", 0))
-            target_end = start + 65.0
-            possible = [s for s in segments[i:] if 40 <= float(s.get("end", start)) - start <= 100]
-            if not possible:
-                continue
-            last = min(possible, key=lambda s: abs(float(s["end"]) - target_end))
-            end = float(last["end"])
-            if any(min(end, x["end_time"]) - max(start, x["start_time"]) > 0.2 * min(end-start, x["end_time"]-x["start_time"]) for x in chosen):
-                continue
-            text = " ".join(str(s.get("text", "")) for s in segments[i:] if float(s.get("start", 0)) <= end)
-            chosen.append({
-                "title": re.sub(r"\\s+", " ", text)[:72].strip() or "Speech highlight",
-                "start_time": round(start, 3), "end_time": round(end, 3),
-                "score": 35, "hook_sentence": text[:240],
-                "virality_reason": "Additional non-overlapping speech-aligned window; transcript was sparse.",
-            })
-            if len(chosen) >= count:
-                break
     chosen.sort(key=lambda x: x["score"], reverse=True)
     if not chosen:
-        fail("Transcript scoring could not find any valid speech-aligned highlight windows.")
+        fail("Transcript scoring could not find valid speech-aligned highlight windows.")
     return chosen[:count], candidates
 
 
@@ -134,68 +126,102 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.num_clips <= 10:
         fail("--num-clips must be from 1 to 10.")
-    source = str(Path(args.source_video).resolve())
-    if not Path(source).is_file():
+    source = Path(args.source_video).resolve()
+    if not source.is_file():
         fail(f"Source video does not exist: {source}")
-    generator_dir = Path("ai-shorts").resolve()
-    if not (generator_dir / "shorts_generator").is_dir():
-        fail("AI YouTube Shorts Generator repository was not checked out into ai-shorts/.")
-    import os, sys
-    os.environ.setdefault("LOCAL_OUTPUT_DIR", "output/whisper-cache")
-    os.environ.setdefault("LOCAL_WHISPER_MODEL", "base")
-    os.environ.setdefault("LOCAL_WHISPER_DEVICE", "cpu")
-    sys.path.insert(0, str(generator_dir))
-    from shorts_generator.local.transcriber import transcribe_local
-    from shorts_generator.local.clipper import crop_highlights_local
+    if args.aspect_ratio != "9:16":
+        fail("This smart reframe build currently supports 9:16 output only.")
 
-    print("[Whisper] Starting local transcription...", flush=True)
-    transcript = transcribe_local(source)
-    segments = transcript.get("segments") or []
-    print(f"[Whisper] Complete: {len(segments)} timestamped segments; duration={transcript.get('duration', 0)}s", flush=True)
-    if not segments:
-        fail("Whisper returned no speech segments.")
-    print("[Transcript selector] Scoring hook strength, information density, and complete speech passages...", flush=True)
-    selected, candidates = select_highlights(transcript, args.num_clips)
-    print(f"[Transcript selector] Evaluated {len(candidates)} candidates; selected {len(selected)} non-overlapping clips.", flush=True)
-    Path("output").mkdir(exist_ok=True)
-    Path("output/highlights.json").write_text(json.dumps({
-        "source_video": source,
-        "transcription": {"engine": "faster-whisper", "segments": segments, "duration": transcript.get("duration", 0)},
-        "selection": {"engine": "local-transcript-scoring", "candidates": candidates, "selected": selected},
-    }, indent=2), encoding="utf-8")
+    import faster_whisper
+    from faster_whisper import WhisperModel
 
-    print("[OpenCV cropper] Rendering selected clips with face-aware vertical framing...", flush=True)
-    rendered = crop_highlights_local(source, selected, aspect_ratio=args.aspect_ratio, out_dir="clips")
-    successful = [item for item in rendered if item.get("clip_url") and Path(item["clip_url"]).is_file()]
-    if not successful:
-        fail("Selected transcript highlights, but OpenCV cropper produced no clips.")
-
-    normalized = []
-    for item in successful:
-        clip_path = Path(item["clip_url"])
-        temp_path = clip_path.with_name(clip_path.stem + ".1080x1920.mp4")
-        command = [
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-i", str(clip_path),
-            "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(temp_path),
-        ]
+    cache_dir = Path("output/whisper-cache")
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    cache_path = cache_dir / "transcript.json"
+    source_hash = sha256_file(source)
+    transcript = None
+    if cache_path.exists():
         try:
-            subprocess.run(command, check=True)
-            os.replace(temp_path, clip_path)
-            probe = subprocess.check_output([
-                "ffprobe", "-v", "error", "-select_streams", "v:0",
-                "-show_entries", "stream=width,height", "-of", "json", str(clip_path)
-            ], text=True)
-            dims = json.loads(probe)["streams"][0]
-            if dims.get("width") != 1080 or dims.get("height") != 1920:
-                fail(f"Resolution validation failed for {clip_path}: {dims}")
-            normalized.append(item)
-            print(f"[Render] Verified 1080x1920: {clip_path}", flush=True)
-        except Exception as exc:
-            temp_path.unlink(missing_ok=True)
-            fail(f"Could not normalize/verify {clip_path}: {exc}")
-    print(f"[Complete] {len(normalized)} transcript-selected clips rendered.", flush=True)
+            cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            if cached.get("source_sha256") == source_hash and cached.get("segments"):
+                transcript = cached["transcript"]
+                print("[Whisper] Reusing transcript cache; no transcription rerun.", flush=True)
+        except (ValueError, OSError, KeyError):
+            transcript = None
+
+    if transcript is None:
+        model_name = os.getenv("LOCAL_WHISPER_MODEL", "base")
+        device = os.getenv("LOCAL_WHISPER_DEVICE", "cpu")
+        compute_type = "int8" if device == "cpu" else "float16"
+        print(f"[Whisper] Local transcription: model={model_name}, device={device}, compute={compute_type}", flush=True)
+        model = WhisperModel(model_name, device=device, compute_type=compute_type)
+        segments_iter, info = model.transcribe(
+            str(source), beam_size=3, vad_filter=True,
+            condition_on_previous_text=False,
+        )
+        segments = [
+            {"start": float(s.start), "end": float(s.end), "text": (s.text or "").strip()}
+            for s in segments_iter
+        ]
+        transcript = {
+            "duration": float(getattr(info, "duration", 0.0)) or (segments[-1]["end"] if segments else 0.0),
+            "segments": segments,
+            "language": getattr(info, "language", None),
+        }
+        if not segments:
+            fail("Whisper returned no speech segments.")
+        cache_path.write_text(json.dumps({
+            "source_sha256": source_hash, "transcript": transcript
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"[Whisper] Cached {len(segments)} transcript segments.", flush=True)
+
+    print("[Selector] Ranking complete speech passages locally...", flush=True)
+    selected, candidates = select_highlights(transcript, args.num_clips)
+    Path("output/highlights.json").write_text(json.dumps({
+        "source_video": str(source),
+        "privacy": {
+            "remote_media_upload": False,
+            "transcription": "local_faster_whisper",
+            "visual_analysis": "local_opencv",
+        },
+        "transcription": {
+            "engine": "faster-whisper",
+            "language": transcript.get("language"),
+            "segments": transcript["segments"],
+            "duration": transcript.get("duration", 0),
+        },
+        "selection": {
+            "engine": "local-transcript-scoring",
+            "candidates": candidates,
+            "selected": selected,
+        },
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    Path("clips").mkdir(exist_ok=True)
+    script = Path(".github/scripts/smart_reframe.py").resolve()
+    rendered = []
+    for index, item in enumerate(selected, 1):
+        output = Path("clips") / f"short_{index:02d}.mp4"
+        print(
+            f"[Smart reframe] {index}/{len(selected)} "
+            f"{item['start_time']:.2f}s–{item['end_time']:.2f}s: {item['title']}",
+            flush=True,
+        )
+        subprocess.run([
+            sys.executable, str(script),
+            "--input", str(source),
+            "--output", str(output),
+            "--start", str(item["start_time"]),
+            "--end", str(item["end_time"]),
+            "--crf", "20",
+            "--preset", "veryfast",
+        ], check=True)
+        rendered.append(str(output))
+
+    if not rendered:
+        fail("No clips were rendered.")
+    print(f"[Complete] {len(rendered)} clips rendered at 1080x1920.", flush=True)
+
 
 if __name__ == "__main__":
     main()
