@@ -97,7 +97,12 @@ def analyse(video, clips, cache_path):
             return {}
         response.raise_for_status()
         data = response.json()
-        raw = data["choices"][0]["message"]["content"].strip()
+        raw = data["choices"][0]["message"]["content"]
+        if isinstance(raw, list):
+            raw = "".join(part.get("text", "") for part in raw if isinstance(part, dict))
+        raw = str(raw).strip()
+        tick = chr(96)
+        raw = raw.removeprefix(tick * 3 + "json").removeprefix(tick * 3).removesuffix(tick * 3).strip()
         parsed = json.loads(raw)
         frame_map = {f["id"]: f for f in frames}
         plans = {}
