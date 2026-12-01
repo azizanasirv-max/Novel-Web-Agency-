@@ -153,10 +153,17 @@ def main():
     split = any(item.get("layout") == "split" for item in plan)
     targets = []
     if split:
+        # Collapse repeated frame detections by semantic role so the two panels
+        # show two distinct story elements, not duplicate views of one subject.
+        by_role = {}
         for item in plan:
-            targets.extend(item.get("targets", []))
-        targets.sort(key=lambda t: t.get("priority", 1), reverse=True)
-        # Split composition only when model supplied two credible story targets.
+            for target in item.get("targets", []):
+                role = str(target.get("role", "visual")).lower()
+                current = by_role.get(role)
+                if current is None or target.get("priority", 1) > current.get("priority", 1):
+                    by_role[role] = target
+        targets = sorted(by_role.values(), key=lambda t: t.get("priority", 1), reverse=True)
+        # Split only when two distinct targets are available.
         split = len(targets) >= 2
 
     if split:
