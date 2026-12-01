@@ -4,7 +4,7 @@ import base64, hashlib, json, os
 from pathlib import Path
 import cv2, requests
 
-MODEL = "qwen/qwen2.5-vl-32b-instruct:free"
+MODEL = "google/gemma-4-26b-a4b-it:free"
 
 def file_hash(path):
     h = hashlib.sha256()
