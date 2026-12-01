@@ -95,11 +95,17 @@ jobs:
             echo "No YOUTUBE_COOKIES secret configured; trying unauthenticated yt-dlp."
           fi
 
-      - name: Install yt-dlp
+      - name: Set up Deno for YouTube JavaScript challenges
+        uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+
+      - name: Install yt-dlp with YouTube EJS support
         run: |
           set -euo pipefail
-          python -m pip install --upgrade yt-dlp
+          python -m pip install --upgrade "yt-dlp[default]"
           yt-dlp --version
+          deno --version
 
       - name: Download source video with yt-dlp
         env:
