@@ -204,13 +204,35 @@ def main():
     ]
     subprocess.run(cmd, check=True)
     probe = subprocess.check_output([
-        "ffprobe", "-v", "error", "-select_streams", "v:0",
-        "-show_entries", "stream=width,height", "-of", "json", str(output)
+        "ffprobe", "-v", "error", "-show_streams", "-show_format",
+        "-of", "json", str(output)
     ], text=True)
-    streams = json.loads(probe).get("streams", [])
-    if not streams or (streams[0].get("width"), streams[0].get("height")) != (1080, 1920):
+    media = json.loads(probe)
+    streams = media.get("streams", [])
+    video_streams = [stream for stream in streams if stream.get("codec_type") == "video"]
+    audio_streams = [stream for stream in streams if stream.get("codec_type") == "audio"]
+    if not video_streams or (video_streams[0].get("width"), video_streams[0].get("height")) != (1080, 1920):
         raise RuntimeError("Output did not pass 1080x1920 validation.")
-    print(f"[Reframe] Validated {output.name}: 1080x1920, audio muxed.", flush=True)
+    source_probe = subprocess.check_output([
+        "ffprobe", "-v", "error", "-select_streams", "a:0",
+        "-show_entries", "stream=codec_type", "-of", "json", str(source)
+    ], text=True)
+    source_has_audio = bool(json.loads(source_probe).get("streams", []))
+    if source_has_audio and not audio_streams:
+        raise RuntimeError("Source has audio but the rendered clip has no audio stream.")
+    actual_duration = float(media.get("format", {}).get("duration", 0))
+    expected_duration = end - start
+    if actual_duration <= 0 or abs(actual_duration - expected_duration) > max(1.25, expected_duration * 0.04):
+        raise RuntimeError(
+            f"Output duration mismatch: expected about {expected_duration:.2f}s, got {actual_duration:.2f}s."
+        )
+    if not output.exists() or output.stat().st_size < 50000:
+        raise RuntimeError("Rendered clip is missing or unexpectedly small.")
+    print(
+        f"[Quality] {output.name}: 1080x1920, {actual_duration:.2f}s, "
+        f"audio={'present' if audio_streams else 'none'}; validation passed.",
+        flush=True,
+    )
 
 
 if __name__ == "__main__":
