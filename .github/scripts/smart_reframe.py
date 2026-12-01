@@ -194,10 +194,11 @@ def main():
             print("[Reframe] AI-guided cinematic crop path.", flush=True)
 
     output.parent.mkdir(parents=True, exist_ok=True)
+    filter_option = "-filter_complex" if split else "-vf"
     cmd = [
         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
         "-ss", f"{start:.3f}", "-i", str(source),
-        "-t", f"{end-start:.3f}", "-vf", vf,
+        "-t", f"{end-start:.3f}", filter_option, vf,
         "-c:v", "libx264", "-preset", args.preset, "-crf", str(args.crf),
         "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
         "-movflags", "+faststart", str(output),
