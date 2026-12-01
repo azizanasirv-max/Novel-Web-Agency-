@@ -1,0 +1,100 @@
+name: Clipping Engine - Static and Render Tests
+
+on:
+  push:
+    branches:
+      - clipping
+    paths:
+      - ".github/scripts/**"
+      - ".github/workflows/clipping-engine-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout clipping branch
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install FFmpeg and lightweight CV dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          python -m pip install "opencv-python-headless==4.10.0.84" "requests>=2.31,<3"
+
+      - name: Compile all Python scripts
+        run: |
+          python -m py_compile .github/scripts/run_ai_clipper.py
+          python -m py_compile .github/scripts/smart_reframe.py
+          python -m py_compile .github/scripts/visual_analysis.py
+
+      - name: Generate synthetic landscape test video
+        run: |
+          mkdir -p test-output
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i "testsrc2=size=1920x1080:rate=30:duration=6" \
+            -f lavfi -i "sine=frequency=880:duration=6" \
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p \
+            -c:a aac test-output/source.mp4
+          test -s test-output/source.mp4
+
+      - name: Test local fallback crop and output quality validation
+        run: |
+          printf '{}' > test-output/empty-plan.json
+          python .github/scripts/smart_reframe.py \
+            --input test-output/source.mp4 \
+            --output test-output/single.mp4 \
+            --start 0 --end 5 --plan test-output/empty-plan.json
+          ffprobe -v error -show_entries stream=codec_type,width,height \
+            -of compact test-output/single.mp4
+
+      - name: Test adaptive stacked split-screen rendering
+        run: |
+          cat > test-output/split-plan.json <<'JSON'
+          {
+            "0": [
+              {
+                "timestamp": 1.0,
+                "layout": "split",
+                "targets": [
+                  {"role": "primary", "bbox": [0.08, 0.15, 0.28, 0.65], "priority": 5},
+                  {"role": "secondary", "bbox": [0.64, 0.10, 0.30, 0.75], "priority": 4}
+                ]
+              },
+              {
+                "timestamp": 3.5,
+                "layout": "split",
+                "targets": [
+                  {"role": "primary", "bbox": [0.08, 0.15, 0.28, 0.65], "priority": 5},
+                  {"role": "secondary", "bbox": [0.64, 0.10, 0.30, 0.75], "priority": 4}
+                ]
+              }
+            ]
+          }
+          JSON
+          python .github/scripts/smart_reframe.py \
+            --input test-output/source.mp4 \
+            --output test-output/split.mp4 \
+            --start 0 --end 5 \
+            --plan test-output/split-plan.json --clip-index 0
+          ffprobe -v error -show_entries stream=codec_type,width,height \
+            -of compact test-output/split.mp4
+
+      - name: Upload test renders
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: clipping-engine-test-renders
+          path: test-output/*.mp4
+          if-no-files-found: warn
+          retention-days: 3
