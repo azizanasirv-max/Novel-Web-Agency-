@@ -164,7 +164,7 @@ def main():
         a = panel_crop(first, width, height, 1080, 960)
         b = panel_crop(second, width, height, 1080, 960)
         filters = (
-            f"crop={a[2]}:{a[3]}:{a[0]}:{a[1]},scale=1080:960:flags=lanczos,setsar=1[top];"
+            f"[0:v]crop={a[2]}:{a[3]}:{a[0]}:{a[1]},scale=1080:960:flags=lanczos,setsar=1[top];"
             f"[0:v]crop={b[2]}:{b[3]}:{b[0]}:{b[1]},scale=1080:960:flags=lanczos,setsar=1[bottom];"
             "[top][bottom]vstack=inputs=2,setsar=1"
         )
