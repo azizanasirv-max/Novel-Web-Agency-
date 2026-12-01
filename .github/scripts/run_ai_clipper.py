@@ -180,7 +180,7 @@ def main():
     Path("output/highlights.json").write_text(json.dumps({
         "source_video": str(source),
         "privacy": {
-            "source_video_frames_sent_to_vision_api": True,
+            "sampled_frames_may_be_sent_to_vision_api": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
             "audio_and_transcript_sent_to_vision_api": False,
             "transcription": "local_faster_whisper",
             "visual_analysis": "sampled_frames_via_openrouter_with_local_fallback",
