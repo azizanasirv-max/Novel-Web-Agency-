@@ -159,7 +159,7 @@ def select_highlights(transcript, count):
         fail("Transcript scoring could not find valid speech-aligned highlight windows.")
     return chosen[:count], candidates
 
-def _wrap_caption(text, width=34):
+def _wrap_caption(text, width=28):
     words = re.findall(r"\S+", str(text).strip())
     lines, current = [], ""
     for word in words:
@@ -171,10 +171,7 @@ def _wrap_caption(text, width=34):
             current = candidate
     if current:
         lines.append(current)
-    if len(lines) > 2:
-        lines = [lines[0], " ".join(lines[1:])]
-    return "\n".join(lines)
-
+    return r"\N".join(lines[:2])
 
 def write_clip_captions(segments, clip, output_path):
     start, end = float(clip["start_time"]), float(clip["end_time"])
@@ -188,7 +185,7 @@ def write_clip_captions(segments, clip, output_path):
         current.append(item)
         joined = " ".join(str(part.get("text", "")).strip() for part in current)
         span = float(current[-1].get("end", 0)) - float(current[0].get("start", 0))
-        if re.search(r"""[.!?]["')\]]?$""", joined) or span >= 3.8 or len(re.findall(r"\S+", joined)) >= 12:
+        if re.search(r"""[.!?]["')\]]?$""", joined) or span >= 2.8 or len(re.findall(r"\S+", joined)) >= 7:
             groups.append(current)
             current = []
     if current:
