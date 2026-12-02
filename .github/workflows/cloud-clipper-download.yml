@@ -28,7 +28,7 @@ concurrency:
 
 jobs:
   process-video:
-    name: Download with yt-dlp, generate shorts, package artifact
+    name: Download with SaveAPI, generate shorts, package artifact
     runs-on: ubuntu-latest
     timeout-minutes: 180
 
@@ -82,69 +82,117 @@ jobs:
               raise SystemExit("PyAV 19+ is incompatible with this faster-whisper decoder path.")
           PY
 
-      - name: Prepare optional YouTube authentication
-        env:
-          YOUTUBE_COOKIES: ${{ secrets.YOUTUBE_COOKIES }}
-        run: |
-          set -euo pipefail
-          if [ -n "${YOUTUBE_COOKIES:-}" ]; then
-            umask 077
-            printf '%s\n' "$YOUTUBE_COOKIES" > downloads/.youtube-cookies.txt
-            echo "Private YouTube cookies are configured for this run."
-          else
-            echo "No YOUTUBE_COOKIES secret configured; trying unauthenticated yt-dlp."
-          fi
-
-      - name: Set up Deno for YouTube JavaScript challenges
-        uses: denoland/setup-deno@v2
-        with:
-          deno-version: v2.x
-
-      - name: Install yt-dlp with YouTube EJS support
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade "yt-dlp[default]"
-          yt-dlp --version
-          deno --version
-
-      - name: Download source video with yt-dlp
+      - name: Download source video with SaveAPI
         env:
           VIDEO_URL: ${{ inputs.video_url }}
+          SAVEAPI_API_KEY: ${{ secrets.SAVEAPI_API_KEY }}
         run: |
           set -euo pipefail
-          cookie_args=()
-          if [ -s downloads/.youtube-cookies.txt ]; then
-            cookie_args+=(--cookies downloads/.youtube-cookies.txt)
-          fi
-
-          echo "Starting direct yt-dlp download..."
-          yt_args=(
-            --no-playlist
-            --retries 10
-            --fragment-retries 10
-            --retry-sleep "http:exp=1:20"
-            --retry-sleep "fragment:exp=1:20"
-            --socket-timeout 30
-            --force-overwrites
-            --format "bv*+ba/b"
-            --merge-output-format mp4
-            --remux-video mp4
-            --output "downloads/source-video.%(ext)s"
-            --print after_move:filepath
-          )
-          if [ "${#cookie_args[@]}" -gt 0 ]; then
-            yt_args+=( "${cookie_args[@]}" )
-          fi
-
-          yt-dlp "${yt_args[@]}" "$VIDEO_URL" | tee downloads/yt-dlp-result.txt
-          source_video="$(tail -n 1 downloads/yt-dlp-result.txt)"
-
-          if [ -z "$source_video" ] || [ ! -s "$source_video" ]; then
-            echo "yt-dlp did not produce a valid source video."
-            echo "If YouTube requested sign-in, configure the YOUTUBE_COOKIES repository secret."
+          if [ -z "${SAVEAPI_API_KEY:-}" ]; then
+            echo "::error::SAVEAPI_API_KEY repository secret is missing."
             exit 1
           fi
 
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import sys
+          from pathlib import Path
+          from urllib.parse import urlparse
+          import requests
+
+          api_root = "https://api.saveapi.org/v1/youtube"
+          headers = {"Authorization": f"Bearer {os.environ['SAVEAPI_API_KEY']}"}
+          video_url = os.environ["VIDEO_URL"].strip()
+          session = requests.Session()
+
+          def api_get(endpoint, params, timeout):
+              response = session.get(
+                  f"{api_root}/{endpoint}",
+                  headers=headers,
+                  params=params,
+                  timeout=timeout,
+              )
+              try:
+                  payload = response.json()
+              except ValueError:
+                  raise RuntimeError(
+                      f"SaveAPI {endpoint} returned non-JSON HTTP {response.status_code}"
+                  )
+              if not response.ok or not payload.get("success"):
+                  error = payload.get("error") or {}
+                  code = error.get("code", f"HTTP_{response.status_code}")
+                  message = error.get("message", "No error message supplied")
+                  raise RuntimeError(f"SaveAPI {endpoint} failed: {code}: {message}")
+              remaining = response.headers.get("X-Credits-Remaining")
+              if remaining:
+                  print(f"[SaveAPI] Credits remaining: {remaining}", flush=True)
+              return payload
+
+          print("[SaveAPI] Checking available YouTube renditions...", flush=True)
+          info = api_get("info", {"url": video_url}, 45)
+          formats = info.get("formats") or []
+          if not formats:
+              raise RuntimeError("SaveAPI returned no downloadable video formats.")
+
+          def quality_number(item):
+              value = str(item.get("quality", ""))
+              match = re.search(r"(\\d+)", value)
+              return int(match.group(1)) if match else -1
+
+          video_formats = [
+              item for item in formats
+              if item.get("quality") and item.get("type", "video") == "video"
+          ]
+          if not video_formats:
+              video_formats = [item for item in formats if item.get("quality")]
+          if not video_formats:
+              raise RuntimeError("SaveAPI's format list contains no usable quality labels.")
+
+          # Prefer the highest available rendition up to 1080p; use a higher one
+          # only when 1080p or lower is not offered.
+          eligible = [item for item in video_formats if 0 < quality_number(item) <= 1080]
+          chosen = max(eligible or video_formats, key=quality_number)
+          quality = str(chosen["quality"])
+          print(f"[SaveAPI] Requesting {quality} source video...", flush=True)
+
+          made = api_get("create", {"url": video_url, "quality": quality}, 90)
+          download_url = made.get("url")
+          if not download_url:
+              raise RuntimeError("SaveAPI create response did not contain a download URL.")
+
+          parsed = urlparse(download_url)
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise RuntimeError("SaveAPI returned an invalid download URL.")
+
+          destination = Path("downloads/source-video.mp4")
+          destination.parent.mkdir(parents=True, exist_ok=True)
+
+          def stream_file(url):
+              with session.get(url, stream=True, timeout=(30, 300)) as response:
+                  if response.status_code == 410:
+                      return False
+                  response.raise_for_status()
+                  with destination.open("wb") as output:
+                      for chunk in response.iter_content(chunk_size=1024 * 1024):
+                          if chunk:
+                              output.write(chunk)
+              return destination.is_file() and destination.stat().st_size > 0
+
+          print("[SaveAPI] Streaming the signed MP4 to the GitHub runner...", flush=True)
+          if not stream_file(download_url):
+              destination.unlink(missing_ok=True)
+              print("[SaveAPI] Signed link expired; requesting a fresh link once...", flush=True)
+              made = api_get("create", {"url": video_url, "quality": quality}, 90)
+              download_url = made.get("url")
+              if not download_url or not stream_file(download_url):
+                  raise RuntimeError("SaveAPI download link expired or produced an empty file.")
+
+          print(f"[SaveAPI] Downloaded {destination.stat().st_size} bytes at {quality}.", flush=True)
+          PY
+
+          source_video="downloads/source-video.mp4"
           duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$source_video")"
           size="$(stat -c '%s' "$source_video")"
           if [ -z "$duration" ] || [ "$size" -le 0 ]; then
@@ -152,11 +200,11 @@ jobs:
             exit 1
           fi
 
-          printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$source_video" "$duration" "$size" > output/source-info.txt
+          printf 'Source file: %s\\nDuration seconds: %s\\nSize bytes: %s\\n' "$source_video" "$duration" "$size" > output/source-info.txt
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$source_video"
           echo "SOURCE_VIDEO=$source_video" >> "$GITHUB_ENV"
-          echo "Download and media validation completed."
-          
+          echo "SaveAPI download and media validation completed."
+
       - name: Generate transcript-selected vertical shorts (local Whisper + smart reframing)
         env:
           LOCAL_WHISPER_MODEL: base
