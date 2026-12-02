@@ -16,7 +16,7 @@ fn main() {
 
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
-    if args.len() != 3 {
+    if args.len() != 4 {
         return Err("usage: openclipper-analyze.exe <video-path> <start-seconds> <end-seconds> <output-json>".into());
     }
     let video = &args[0];
