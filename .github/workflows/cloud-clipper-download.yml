@@ -86,9 +86,9 @@ jobs:
           if not 1 <= count <= 10:
               raise SystemExit("Number of clips must be from 1 to 10.")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"video_url={url}\\n")
-              out.write("confirm_rights=true\\n")
-              out.write(f"num_clips={count}\\n")
+              out.write(f"video_url={url}\n")
+              out.write("confirm_rights=true\n")
+              out.write(f"num_clips={count}\n")
           print(f"Authorized request loaded: {count} clips.")
           PY
 
