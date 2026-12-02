@@ -135,23 +135,54 @@ jobs:
               raise RuntimeError("SaveAPI did not return a valid HTTPS download URL.")
           destination = Path("downloads/source-video.mp4")
 
+          import time
+
           def stream(src):
-              with s.get(src, stream=True, timeout=(30, 300)) as r:
-                  if r.status_code == 410:
-                      return False
-                  r.raise_for_status()
-                  with destination.open("wb") as f:
-                      for chunk in r.iter_content(1024 * 1024):
-                          if chunk:
-                              f.write(chunk)
-              return destination.exists() and destination.stat().st_size > 0
+              # SaveAPI's tunnel can transiently return 502/504 while its upstream
+              # stream is being prepared. Those responses are explicitly retryable.
+              for attempt in range(1, 7):
+                  destination.unlink(missing_ok=True)
+                  try:
+                      with s.get(src, stream=True, timeout=(30, 300)) as response:
+                          if response.status_code == 410:
+                              return False
+                          if response.status_code == 429:
+                              wait = int(response.headers.get("Retry-After", "15"))
+                              if attempt == 6:
+                                  response.raise_for_status()
+                              print(f"[SaveAPI] Rate limited; retrying in {wait}s (attempt {attempt}/6).", flush=True)
+                              time.sleep(min(max(wait, 1), 90))
+                              continue
+                          if response.status_code in (500, 502, 503, 504):
+                              if attempt == 6:
+                                  response.raise_for_status()
+                              delay = min(5 * (2 ** (attempt - 1)), 60)
+                              print(f"[SaveAPI] Temporary tunnel/upstream HTTP {response.status_code}; retrying same link in {delay}s (attempt {attempt}/6).", flush=True)
+                              time.sleep(delay)
+                              continue
+                          response.raise_for_status()
+                          with destination.open("wb") as f:
+                              for chunk in response.iter_content(1024 * 1024):
+                                  if chunk:
+                                      f.write(chunk)
+                      if destination.exists() and destination.stat().st_size > 0:
+                          return True
+                      raise RuntimeError("SaveAPI returned an empty MP4 stream.")
+                  except requests.RequestException as exc:
+                      if attempt == 6:
+                          raise RuntimeError(f"SaveAPI tunnel failed after 6 attempts: {type(exc).__name__}: {exc}") from exc
+                      delay = min(5 * (2 ** (attempt - 1)), 60)
+                      print(f"[SaveAPI] Network error ({type(exc).__name__}); retrying same link in {delay}s (attempt {attempt}/6).", flush=True)
+                      time.sleep(delay)
+              return False
 
           print("[SaveAPI] Downloading MP4 to runner...")
           if not stream(download_url):
-              print("[SaveAPI] Link expired; requesting one fresh link.")
+              print("[SaveAPI] Link expired (410); requesting one fresh link.")
               made = api("create", {"url": url, "quality": quality})
-              if not made.get("url") or not stream(made["url"]):
-                  raise RuntimeError("SaveAPI download link expired or returned an empty file.")
+              fresh_url = made.get("url")
+              if not fresh_url or not stream(fresh_url):
+                  raise RuntimeError("SaveAPI fresh download link expired or returned an empty file.")
           print(f"[SaveAPI] Downloaded {destination.stat().st_size:,} bytes ({quality}).")
           PY
           ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 downloads/source-video.mp4
