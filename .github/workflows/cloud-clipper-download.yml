@@ -153,8 +153,17 @@ jobs:
           # Prefer the highest available rendition up to 1080p; use a higher one
           # only when 1080p or lower is not offered.
           eligible = [item for item in video_formats if 0 < quality_number(item) <= 1080]
-          chosen = max(eligible or video_formats, key=quality_number)
+          exact_1080 = [item for item in eligible if quality_number(item) == 1080]
+          chosen = max(exact_1080 or eligible or video_formats, key=quality_number)
           quality = str(chosen["quality"])
+          selected_height = quality_number(chosen)
+          if selected_height < 1080:
+              print(
+                  f"[SaveAPI] WARNING: 1080p is not listed; using highest available rendition {quality}.",
+                  flush=True,
+              )
+          else:
+              print("[SaveAPI] 1080p rendition selected.", flush=True)
           print(f"[SaveAPI] Requesting {quality} source video...", flush=True)
 
           made = api_get("create", {"url": video_url, "quality": quality}, 90)
