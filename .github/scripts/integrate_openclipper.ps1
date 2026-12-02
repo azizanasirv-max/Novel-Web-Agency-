@@ -23,7 +23,7 @@ if ($CargoText -notmatch '(?m)^name\s*=\s*"openclipper-analyze"') {
 $Build = Join-Path $Tauri "build.rs"
 $BuildText = Get-Content $Build -Raw
 $Old = 'println!("cargo:rustc-link-search=native=C:\\ffmpeg\\vcpkg\\installed\\x64-windows-static\\lib");'
-$New = 'let ffmpeg_lib_dir = std::env::var("FFMPEG_DIR").map(PathBuf::from).unwrap_or_else(|_| PathBuf::from("C:/vcpkg/installed/x64-windows-static"));' + [Environment]::NewLine + '        println!("cargo:rustc-link-search=native={}", ffmpeg_lib_dir.join("lib").display());'
+$New = 'let ffmpeg_lib_dir = std::env::var("FFMPEG_DIR").map(std::path::PathBuf::from).unwrap_or_else(|_| std::path::PathBuf::from("C:/vcpkg/installed/x64-windows-static"));' + [Environment]::NewLine + '        println!("cargo:rustc-link-search=native={}", ffmpeg_lib_dir.join("lib").display());'
 if ($BuildText.Contains($Old)) {
   $BuildText = $BuildText.Replace($Old, $New)
   Set-Content -Path $Build -Value $BuildText -NoNewline
