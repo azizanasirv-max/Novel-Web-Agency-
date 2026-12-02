@@ -214,13 +214,14 @@ jobs:
           echo "SOURCE_VIDEO=$source_video" >> "$GITHUB_ENV"
           echo "SaveAPI download and media validation completed."
 
-      - name: Generate transcript-selected vertical shorts (local Whisper + smart reframing)
+      - name: Generate AI-ranked vertical shorts (local Whisper + OpenRouter + smart reframing)
         env:
           LOCAL_WHISPER_MODEL: base
           LOCAL_WHISPER_DEVICE: cpu
           LOCAL_OUTPUT_DIR: output/whisper-cache
           NUM_CLIPS: ${{ inputs.num_clips }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_SELECTION_MODEL: google/gemma-4-26b-a4b-it:free
           OPENROUTER_VISION_MODEL: google/gemma-4-26b-a4b-it:free
         run: |
           set -euo pipefail
@@ -231,7 +232,7 @@ jobs:
           test -n "$(find clips -maxdepth 1 -type f -name 'short_*.mp4' -size +0c -print -quit)"
           echo "AI clip selection and rendering completed."
 
-      - name: Upload all shorts as one downloadable ZIP artifact
+      - name: Deliver rendered MP4 shorts as one downloadable artifact
         uses: actions/upload-artifact@v4
         with:
           name: cloud-clipper-shorts
