@@ -1,6 +1,14 @@
 name: OpenClipper Native Cloud Clipper
 
 on:
+  push:
+    branches: [clipping]
+    paths:
+      - '.github/workflows/openclipper-native-clipper.yml'
+      - '.github/scripts/integrate_openclipper.ps1'
+      - '.github/scripts/openclipper_analyze.rs'
+      - '.github/scripts/openclipper_prepare.py'
+      - '.github/scripts/run_openclipper_pipeline.py'
   workflow_dispatch:
     inputs:
       video_url:
@@ -42,6 +50,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate input and processing permission
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           VIDEO_URL: ${{ inputs.video_url }}
@@ -170,6 +179,7 @@ jobs:
           Write-Host "Native analyzer smoke test passed with $(@($result.subjectSamples).Count) samples."
 
       - name: Download source video with SaveAPI
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           VIDEO_URL: ${{ inputs.video_url }}
@@ -183,6 +193,7 @@ jobs:
           "SOURCE_VIDEO=downloads\source-video.mp4" | Out-File -FilePath $env:GITHUB_ENV -Append
 
       - name: Run local Whisper, native tracking, split-screen and captions
+        if: github.event_name == 'workflow_dispatch'
         shell: pwsh
         env:
           NUM_CLIPS: ${{ inputs.num_clips }}
@@ -200,6 +211,7 @@ jobs:
           }
 
       - name: Upload final vertical MP4 clips and diagnostics
+        if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
           name: openclipper-native-shorts
