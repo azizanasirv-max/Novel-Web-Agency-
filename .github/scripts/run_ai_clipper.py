@@ -58,53 +58,95 @@ def segment_score(text):
     return score - min(filler_count * 0.35, 2)
 
 
+def _ends_sentence(text):
+    return bool(re.search(r"[.!?][\\"')\\]]?$", str(text).strip()))
+
+
+def _refine_window(segments, first_index, last_index, duration):
+    # Keep a complete thought: recover a short lead-in when the chosen first
+    # Whisper segment begins mid-sentence, and carry the ending to punctuation.
+    first = first_index
+    last = last_index
+    raw_start = float(segments[first].get("start", 0))
+    raw_end = float(segments[last].get("end", raw_start))
+
+    while first > 0:
+        previous = segments[first - 1]
+        gap = raw_start - float(previous.get("end", raw_start))
+        if gap > 1.15 or raw_start - float(previous.get("start", raw_start)) > 2.8:
+            break
+        if _ends_sentence(previous.get("text", "")):
+            break
+        first -= 1
+        raw_start = float(segments[first].get("start", raw_start))
+
+    while last + 1 < len(segments) and not _ends_sentence(segments[last].get("text", "")):
+        following = segments[last + 1]
+        gap = float(following.get("start", raw_end)) - raw_end
+        if gap > 1.15 or float(following.get("end", raw_end)) - raw_end > 3.8:
+            break
+        last += 1
+        raw_end = float(segments[last].get("end", raw_end))
+
+    # A tiny amount of natural breathing room prevents hard syllable cuts.
+    start = max(0.0, float(segments[first].get("start", 0)) - 0.18)
+    end = min(duration, float(segments[last].get("end", raw_end)) + 0.28)
+    return first, last, start, end
+
+
 def select_highlights(transcript, count):
     segments = transcript.get("segments") or []
     if len(segments) < 2:
         fail("Whisper produced too few speech segments to select coherent clips.")
     duration = float(transcript.get("duration") or segments[-1].get("end", 0))
     candidates = []
-    for i, first in enumerate(segments):
-        start = float(first.get("start", 0))
-        if start >= duration:
+    for i, first_segment in enumerate(segments):
+        if float(first_segment.get("start", 0)) >= duration:
             continue
         for j in range(i, len(segments)):
-            end = float(segments[j].get("end", start))
+            first, last, start, end = _refine_window(segments, i, j, duration)
             length = end - start
             if length > 100:
                 break
-            if length < 25:
+            if length < 18:
                 continue
-            selected = segments[i:j + 1]
-            texts = [str(s.get("text", "")).strip() for s in selected if str(s.get("text", "")).strip()]
+            selected = segments[first:last + 1]
+            texts = [str(item.get("text", "")).strip() for item in selected if str(item.get("text", "")).strip()]
             joined = " ".join(texts)
             if len(re.findall(r"[A-Za-z0-9']+", joined)) < 12:
                 continue
             scores = [segment_score(t) for t in texts]
-            opening = sum(scores[:min(4, len(scores))]) / max(1, min(4, len(scores)))
+            opening_text = " ".join(texts[:2]).strip()
+            opening_words = re.findall(r"[A-Za-z']+", opening_text.lower())
+            opening = sum(scores[:min(3, len(scores))]) / max(1, min(3, len(scores)))
+            if opening_words and opening_words[0] in {"and", "but", "so", "because", "then", "which", "that", "or", "um", "uh"}:
+                opening -= 2.5
+            if opening_text and opening_text[0].islower():
+                opening -= 0.8
             density = sum(scores) / max(1, len(scores))
-            punctuation = 1.5 if re.search(r"[.!?][\"')\]]?$", texts[-1]) else 0.0
-            duration_fit = 2.0 - abs(length - 60.0) / 40.0
-            total = opening * 2.0 + density * 1.2 + punctuation + duration_fit
+            punctuation = 2.0 if _ends_sentence(texts[-1]) else 0.0
+            duration_fit = 2.0 - abs(length - 55.0) / 42.0
+            # Opening quality is weighted more heavily; complete endings are rewarded.
+            total = opening * 2.7 + density * 1.0 + punctuation * 1.8 + duration_fit
             candidates.append({
-                "title": re.sub(r"\s+", " ", joined)[:72].strip() or "Selected highlight",
+                "title": re.sub(r"\\s+", " ", joined)[:72].strip() or "Selected highlight",
                 "start_time": round(start, 3),
                 "end_time": round(end, 3),
-                "score": max(1, min(100, int(total * 2.2))),
+                "score": max(1, min(100, int(total * 2.0))),
                 "hook_sentence": " ".join(texts[:2])[:240],
-                "virality_reason": "Locally transcript-scored for opening strength, information density and a complete speech passage.",
+                "virality_reason": "Scored for a strong opening, a complete spoken thought, information density and a sentence-complete ending.",
             })
-    candidates.sort(key=lambda x: x["score"], reverse=True)
+    candidates.sort(key=lambda item: item["score"], reverse=True)
     chosen = []
     for threshold in (0.25, 0.50, 0.75):
         for item in candidates:
             if item in chosen:
                 continue
-            s, e = item["start_time"], item["end_time"]
+            start, end = item["start_time"], item["end_time"]
             if any(
-                min(e, x["end_time"]) - max(s, x["start_time"])
-                > threshold * min(e - s, x["end_time"] - x["start_time"])
-                for x in chosen
+                min(end, chosen_item["end_time"]) - max(start, chosen_item["start_time"])
+                > threshold * min(end - start, chosen_item["end_time"] - chosen_item["start_time"])
+                for chosen_item in chosen
             ):
                 continue
             chosen.append(item)
@@ -112,11 +154,10 @@ def select_highlights(transcript, count):
                 break
         if len(chosen) >= count:
             break
-    chosen.sort(key=lambda x: x["score"], reverse=True)
+    chosen.sort(key=lambda item: item["score"], reverse=True)
     if not chosen:
         fail("Transcript scoring could not find valid speech-aligned highlight windows.")
     return chosen[:count], candidates
-
 
 def main():
     parser = argparse.ArgumentParser()
