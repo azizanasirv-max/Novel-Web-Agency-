@@ -88,14 +88,17 @@ jobs:
       - name: Stage ONNX Runtime DirectML DLL
         shell: pwsh
         run: |
-          $native = Join-Path $env:GITHUB_WORKSPACE "OpenClipper\third_party\onnxruntime-directml\runtimes\win-x64\native"
+          $native = Join-Path $env:GITHUB_WORKSPACE "OpenClipper\third_party\onnxruntime-directml\1.23.0\runtimes\win-x64\native"
           New-Item -ItemType Directory -Force -Path $native | Out-Null
           Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/1.23.0" -OutFile "$env:TEMP\ort-directml.zip"
           Expand-Archive "$env:TEMP\ort-directml.zip" "$env:TEMP\ort-directml" -Force
           $dll = Get-ChildItem "$env:TEMP\ort-directml" -Recurse -Filter onnxruntime.dll | Where-Object { $_.FullName -match "runtimes\\win-x64\\native" } | Select-Object -First 1
           if (!$dll) { throw "DirectML ONNX Runtime package did not contain the Windows x64 DLL." }
-          Copy-Item $dll.FullName (Join-Path $native "onnxruntime.dll") -Force
-          "OPEN_CLIPPER_ORT_DLL=$(Join-Path $native 'onnxruntime.dll')" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Get-ChildItem (Split-Path $dll.FullName) -Filter "*.dll" | ForEach-Object {
+            Copy-Item $_.FullName $native -Force
+          }
+          if (!(Test-Path (Join-Path $native "onnxruntime.dll"))) { throw "ONNX Runtime DLL was not copied." }
+          if (!(Test-Path (Join-Path $native "DirectML.dll"))) { throw "DirectML execution provider DLL was not copied." }
 
       - name: Stage sherpa-onnx Windows shared libraries
         shell: pwsh
@@ -127,6 +130,10 @@ jobs:
           cargo build --release --bin openclipper-analyze
           if ($LASTEXITCODE -ne 0) { throw "OpenClipper native analyzer build failed." }
           if (!(Test-Path "target\release\openclipper-analyze.exe")) { throw "Analyzer executable was not produced." }
+          $runtime = "..\third_party\onnxruntime-directml\1.23.0\runtimes\win-x64\native"
+          Copy-Item "$runtime\*.dll" "target\release\" -Force
+          if (!(Test-Path "target\release\onnxruntime_ort.dll")) { throw "OpenClipper did not stage the dedicated ONNX Runtime 1.23 DLL." }
+          if (!(Test-Path "target\release\DirectML.dll")) { throw "DirectML runtime dependency is missing beside the analyzer." }
 
       - name: Verify analyzer binary and bundled vision models
         shell: pwsh
