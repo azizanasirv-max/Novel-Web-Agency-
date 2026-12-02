@@ -6,6 +6,7 @@ import math
 import subprocess
 from pathlib import Path
 import cv2
+import numpy as np
 
 
 def clamp(value, low, high):
@@ -74,7 +75,77 @@ def ai_crop_points(plan, width, height, crop_w, crop_h):
     return [(points[i][0], xs[i], ys[i]) for i in range(len(points))]
 
 
-def local_crop_points(video, start, end, width, height, crop_w, crop_h, sample_fps):
+def detect_content_bounds(video, start, end, width, height, sample_fps):
+    """Detect persistent near-black letterbox/pillarbox borders over sampled frames."""
+    cap = cv2.VideoCapture(str(video))
+    if not cap.isOpened():
+        return 0, 0, width, height
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    first, last = int(start * fps), max(int(start * fps), int(end * fps) - 1)
+    step = max(1, int(round(fps / max(0.25, sample_fps))))
+    row_masks, col_masks = [], []
+    for frame_no in range(first, last + 1, step):
+        cap.set(cv2.CAP_PROP_POS_FRAMES, frame_no)
+        ok, frame = cap.read()
+        if not ok:
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        dark = gray < 18
+        row_masks.append(np.mean(dark, axis=1) >= 0.985)
+        col_masks.append(np.mean(dark, axis=0) >= 0.985)
+        if len(row_masks) >= 12:
+            break
+    cap.release()
+    if not row_masks:
+        return 0, 0, width, height
+    rows = np.mean(np.stack(row_masks), axis=0) >= 0.80
+    cols = np.mean(np.stack(col_masks), axis=0) >= 0.80
+    def border_run(mask, reverse=False):
+        values = mask[::-1] if reverse else mask
+        count = 0
+        for value in values:
+            if not value:
+                break
+            count += 1
+        return count if 4 <= count <= int(len(mask) * 0.35) else 0
+    top, bottom = border_run(rows), border_run(rows, True)
+    left, right = border_run(cols), border_run(cols, True)
+    left -= left % 2
+    top -= top % 2
+    right -= right % 2
+    bottom -= bottom % 2
+    crop_w, crop_h = width - left - right, height - top - bottom
+    if crop_w < width * 0.50 or crop_h < height * 0.50:
+        return 0, 0, width, height
+    return left, top, crop_w - crop_w % 2, crop_h - crop_h % 2
+
+
+def remap_plan_to_content(plan, original_width, original_height, crop_x, crop_y, crop_w, crop_h):
+    """Translate normalized visual targets into coordinates of the cropped content."""
+    adjusted = []
+    for item in plan:
+        mapped = dict(item)
+        targets = []
+        for target in item.get("targets", []):
+            try:
+                x, y, w, h = [float(v) for v in target["bbox"]]
+            except (KeyError, TypeError, ValueError):
+                continue
+            x1 = max(0.0, x * original_width - crop_x)
+            y1 = max(0.0, y * original_height - crop_y)
+            x2 = min(float(crop_w), (x + w) * original_width - crop_x)
+            y2 = min(float(crop_h), (y + h) * original_height - crop_y)
+            if x2 <= x1 or y2 <= y1:
+                continue
+            mapped_target = dict(target)
+            mapped_target["bbox"] = [x1 / crop_w, y1 / crop_h, (x2-x1) / crop_w, (y2-y1) / crop_h]
+            targets.append(mapped_target)
+        mapped["targets"] = targets
+        adjusted.append(mapped)
+    return adjusted
+
+
+def local_crop_points(video, start, end, width, height, crop_w, crop_h, sample_fps, crop_x=0, crop_y=0):
     cap = cv2.VideoCapture(str(video))
     fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
     cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
@@ -88,6 +159,7 @@ def local_crop_points(video, start, end, width, height, crop_w, crop_h, sample_f
         if not ok:
             break
         if (frame_no - first) % step == 0:
+            frame = frame[crop_y:crop_y + height, crop_x:crop_x + width]
             faces = cascade.detectMultiScale(
                 cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY),
                 scaleFactor=1.12, minNeighbors=5, minSize=(36, 36)
@@ -152,7 +224,21 @@ def main():
     if end <= start:
         raise ValueError("Invalid clip interval.")
 
-    plan = load_plan(args.plan, args.clip_index)
+    original_width, original_height = width, height
+    crop_x, crop_y, content_w, content_h = detect_content_bounds(
+        source, start, end, width, height, args.sample_fps
+    )
+    if (crop_x, crop_y, content_w, content_h) != (0, 0, original_width, original_height):
+        print(
+            f"[Reframe] Removed persistent black borders: left={crop_x}, top={crop_y}, "
+            f"content={content_w}x{content_h}.", flush=True
+        )
+    width, height = content_w, content_h
+    plan = remap_plan_to_content(
+        load_plan(args.plan, args.clip_index),
+        original_width, original_height, crop_x, crop_y, content_w, content_h
+    )
+    source_crop = f"crop={content_w}:{content_h}:{crop_x}:{crop_y}"
     split = any(item.get("layout") == "split" for item in plan)
     targets = []
     if split:
@@ -176,9 +262,9 @@ def main():
         # Each source crop is independently resized to the exact panel canvas.
         # This deliberately fills every pixel of both panels (no fit/pad mode).
         filters = (
-            f"[0:v]crop={a[2]}:{a[3]}:{a[0]}:{a[1]},"
+            f"[0:v]{source_crop},crop={a[2]}:{a[3]}:{a[0]}:{a[1]},"
             "scale=1080:960:flags=lanczos,setsar=1[top];"
-            f"[0:v]crop={b[2]}:{b[3]}:{b[0]}:{b[1]},"
+            f"[0:v]{source_crop},crop={b[2]}:{b[3]}:{b[0]}:{b[1]},"
             "scale=1080:960:flags=lanczos,setsar=1[bottom];"
             "[top][bottom]vstack=inputs=2,scale=1080:1920:flags=lanczos,setsar=1"
         )
@@ -189,12 +275,16 @@ def main():
         crop_w = int(crop_h * 9 / 16)
         crop_w -= crop_w % 2
         if width / height <= 9 / 16:
-            vf = "scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1"
+            vf = (
+                f"{source_crop},scale=1080:1920:force_original_aspect_ratio=increase:"
+                "flags=lanczos,crop=1080:1920,setsar=1"
+            )
         else:
             points = ai_crop_points(plan, width, height, crop_w, crop_h)
             if not points:
                 points = local_crop_points(
-                    source, start, end, width, height, crop_w, crop_h, args.sample_fps
+                    source, start, end, width, height, crop_w, crop_h, args.sample_fps,
+                    crop_x=crop_x, crop_y=crop_y
                 )
                 print("[Reframe] Local multi-face tracking fallback.", flush=True)
             max_x, max_y = width - crop_w, height - crop_h
@@ -202,7 +292,7 @@ def main():
             ys = [(t, clamp(y, 0, max_y)) for t, x, y in points]
             x_expr, y_expr = expression(xs), expression(ys)
             vf = (
-                f"crop={crop_w}:{crop_h}:x='{x_expr}':y='{y_expr}',"
+                f"{source_crop},crop={crop_w}:{crop_h}:x='{x_expr}':y='{y_expr}',"
                 "scale=1080:1920:flags=lanczos,setsar=1"
             )
             print("[Reframe] AI-guided cinematic crop path.", flush=True)
@@ -215,9 +305,9 @@ def main():
         escaped_caption_path = str(caption_path).replace("\\\\", "\\\\\\\\").replace(":", "\\\\:")
         caption_filter = (
             "subtitles=filename='" + escaped_caption_path +
-            "':force_style='FontName=DejaVu Sans,FontSize=30,PrimaryColour=&H00FFFFFF,"
+            "':force_style='FontName=DejaVu Sans,FontSize=32,PrimaryColour=&H00FFFFFF,"
             "BorderStyle=1,Outline=2,OutlineColour=&H80000000,Shadow=0,"
-            "Alignment=2,MarginV=170,MarginL=90,MarginR=90,WrapStyle=2'"
+            "Alignment=2,MarginV=320,MarginL=140,MarginR=140,WrapStyle=2,PlayResX=1080,PlayResY=1920'"
         )
         vf += "," + caption_filter
         print("[Captions] Burned in smaller lower-third captions.", flush=True)
