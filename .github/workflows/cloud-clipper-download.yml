@@ -138,7 +138,7 @@ jobs:
 
           def quality_number(item):
               value = str(item.get("quality", ""))
-              match = re.search(r"(\\d+)", value)
+              match = re.search(r"(\d+)", value)
               return int(match.group(1)) if match else -1
 
           video_formats = [
@@ -200,7 +200,7 @@ jobs:
             exit 1
           fi
 
-          printf 'Source file: %s\\nDuration seconds: %s\\nSize bytes: %s\\n' "$source_video" "$duration" "$size" > output/source-info.txt
+          printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$source_video" "$duration" "$size" > output/source-info.txt
           ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$source_video"
           echo "SOURCE_VIDEO=$source_video" >> "$GITHUB_ENV"
           echo "SaveAPI download and media validation completed."
