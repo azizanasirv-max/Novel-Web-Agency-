@@ -159,10 +159,19 @@ def select_highlights(transcript, count):
         fail("Transcript scoring could not find valid speech-aligned highlight windows.")
     return chosen[:count], candidates
 
-def _wrap_caption(text, width=28):
-    words = re.findall(r"\S+", str(text).strip())
+def _wrap_caption(text, width=22):
+    # Hard-wrap long tokens as well as normal phrases so ASS never clips
+    # unbroken URLs, usernames, or unusually long words at the frame edges.
+    words = re.findall(r"\\S+", str(text).strip())
     lines, current = [], ""
-    for word in words:
+    for original in words:
+        word = original
+        while len(word) > width:
+            if current:
+                lines.append(current)
+                current = ""
+            lines.append(word[:width])
+            word = word[width:]
         candidate = (current + " " + word).strip()
         if len(candidate) > width and current:
             lines.append(current)
@@ -171,7 +180,7 @@ def _wrap_caption(text, width=28):
             current = candidate
     if current:
         lines.append(current)
-    return "\n".join(lines)
+    return "\\n".join(lines)
 
 def write_clip_captions(segments, clip, output_path):
     start, end = float(clip["start_time"]), float(clip["end_time"])
