@@ -1,55 +1,37 @@
-use std::env;
-use std::fs;
-use std::path::Path;
-use std::sync::atomic::AtomicBool;
-use std::sync::Arc;
-
+use std::{env, fs, path::Path, sync::{atomic::AtomicBool, Arc}};
 use tauri_app_lib::video::smart_crop::pipeline::{analyze, VisionAblationConfig};
 use tauri_app_lib::video::smart_crop::vision::NativeVisionError;
 
 fn main() {
-    if let Err(error) = run() {
-        eprintln!("[OpenClipper native analysis] {error}");
+    if let Err(e) = run() {
+        eprintln!("[OpenClipper analyzer] {e}");
         std::process::exit(1);
     }
 }
-
 fn run() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = env::args().skip(1).collect();
     if args.len() != 4 {
-        return Err("usage: openclipper-analyze.exe <video-path> <start-seconds> <end-seconds> <output-json>".into());
+        return Err("usage: openclipper-analyze.exe <video> <start-sec> <end-sec> <output-json>".into());
     }
-    let video = &args[0];
-    let start: f64 = args[1].parse()?;
-    let end: f64 = args[2].parse()?;
-    let output = &args[3];
-    if !Path::new(video).is_file() || end <= start {
-        return Err("input video or analysis range is invalid".into());
+    let (video, start, end, out) = (&args[0], args[1].parse::<f64>()?, args[2].parse::<f64>()?, &args[3]);
+    if !Path::new(video).is_file() || !start.is_finite() || !end.is_finite() || end <= start {
+        return Err("Invalid video path or analysis range.".into());
     }
-
-    let resource_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let cancelled = Arc::new(AtomicBool::new(false));
-    let mut face_samples = Vec::new();
-    let mut subject_samples = Vec::new();
-
-    eprintln!("[OpenClipper] Native detection and ByteTrack analysis: {start:.2}s–{end:.2}s");
+    let mut faces = Vec::new();
+    let mut subjects = Vec::new();
+    eprintln!("[OpenClipper] Native WinML/DirectML analysis {start:.2}–{end:.2}s");
     let summary = analyze(
-        video.to_string(),
-        start,
-        end,
-        resource_dir,
-        cancelled,
-        true,
-        false,
-        VisionAblationConfig::default(),
+        video.clone(), start, end, Path::new(env!("CARGO_MANIFEST_DIR")),
+        cancelled, true, false, VisionAblationConfig::default(),
         |update| {
             let value = serde_json::to_value(update)
-                .map_err(|e| NativeVisionError::new("serialize_failed", e.to_string(), true))?;
+                .map_err(|error| NativeVisionError::new("serialize_failed", error.to_string(), true))?;
             if let Some(items) = value.get("faceSamples").and_then(|v| v.as_array()) {
-                face_samples.extend(items.iter().cloned());
+                faces.extend(items.iter().cloned());
             }
             if let Some(items) = value.get("subjectSamples").and_then(|v| v.as_array()) {
-                subject_samples.extend(items.iter().cloned());
+                subjects.extend(items.iter().cloned());
             }
             if let Some(percent) = value.get("percent").and_then(|v| v.as_u64()) {
                 eprintln!("[OpenClipper] {percent}%");
@@ -57,23 +39,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(())
         },
     )?;
-
-    let payload = serde_json::json!({
-        "engine": "OpenClipper native WinML/DirectML pipeline",
-        "summary": summary,
-        "faceSamples": face_samples,
-        "subjectSamples": subject_samples
-    });
-    let output_path = Path::new(output);
-    if let Some(parent) = output_path.parent() {
-        fs::create_dir_all(parent)?;
+    if subjects.is_empty() {
+        return Err("Native analysis returned no tracked subject samples.".into());
     }
-    fs::write(output_path, serde_json::to_vec_pretty(&payload)?)?;
-    eprintln!(
-        "[OpenClipper] Wrote {} face samples and {} subject samples to {}",
-        payload["faceSamples"].as_array().map_or(0, Vec::len),
-        payload["subjectSamples"].as_array().map_or(0, Vec::len),
-        output_path.display()
-    );
+    let payload = serde_json::json!({
+        "engine": "OpenClipper native WinML/DirectML + ByteTrack",
+        "summary": summary,
+        "faceSamples": faces,
+        "subjectSamples": subjects
+    });
+    let output = Path::new(out);
+    if let Some(parent) = output.parent() { fs::create_dir_all(parent)?; }
+    fs::write(output, serde_json::to_vec_pretty(&payload)?)?;
+    eprintln!("[OpenClipper] Exported {} tracked samples.", subjects.len());
     Ok(())
 }
