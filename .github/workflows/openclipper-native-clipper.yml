@@ -1,0 +1,195 @@
+name: OpenClipper Native Cloud Clipper
+
+on:
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "YouTube video URL"
+        required: true
+        type: string
+      confirm_rights:
+        description: "I own this video or have permission to process it"
+        required: true
+        type: boolean
+        default: false
+      num_clips:
+        description: "Number of selected clips (1-10)"
+        required: true
+        type: number
+        default: 5
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openclipper-native-cloud-clipper
+  cancel-in-progress: false
+
+jobs:
+  native-clip:
+    name: Build OpenClipper native engine and render clips
+    runs-on: windows-2022
+    timeout-minutes: 300
+    env:
+      VCPKG_ROOT: C:\vcpkg
+      VCPKG_DEFAULT_TRIPLET: x64-windows-static
+      VCPKGRS_TRIPLET: x64-windows-static
+      FFMPEG_DIR: C:\vcpkg\installed\x64-windows-static
+      LOCAL_WHISPER_MODEL: base
+
+    steps:
+      - name: Checkout clipping branch
+        uses: actions/checkout@v4
+
+      - name: Validate input and processing permission
+        shell: pwsh
+        env:
+          VIDEO_URL: \${{ inputs.video_url }}
+          CONFIRM_RIGHTS: \${{ inputs.confirm_rights }}
+          NUM_CLIPS: \${{ inputs.num_clips }}
+        run: |
+          if ($env:CONFIRM_RIGHTS -ne "true") { throw "Confirm that you own this video or have permission to process it." }
+          $uri = [uri]$env:VIDEO_URL
+          if ($uri.Scheme -ne "https") { throw "Video URL must use HTTPS." }
+          $count = [int]$env:NUM_CLIPS
+          if ($count -lt 1 -or $count -gt 10) { throw "Number of clips must be from 1 to 10." }
+
+      - name: Set up Python, Node and Rust
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.91.0"
+          targets: x86_64-pc-windows-msvc
+
+      - name: Prepare vcpkg and install static FFmpeg
+        shell: pwsh
+        run: |
+          if (!(Test-Path "$env:VCPKG_ROOT\vcpkg.exe")) {
+            if (Test-Path $env:VCPKG_ROOT) { Remove-Item $env:VCPKG_ROOT -Recurse -Force }
+            git clone https://github.com/microsoft/vcpkg $env:VCPKG_ROOT
+            & "$env:VCPKG_ROOT\bootstrap-vcpkg.bat" -disableMetrics
+          }
+          & "$env:VCPKG_ROOT\vcpkg.exe" install "ffmpeg[avcodec,avdevice,avfilter,avformat,swresample,swscale]:x64-windows-static"
+          if ($LASTEXITCODE -ne 0) { throw "vcpkg FFmpeg installation failed." }
+          if (!(Test-Path "$env:FFMPEG_DIR\lib\avformat.lib")) { throw "Static FFmpeg libraries were not installed." }
+
+      - name: Checkout pinned OpenClipper source
+        uses: actions/checkout@v4
+        with:
+          repository: GrepCut/OpenClipper
+          ref: f2321441cb00288e6cab47e75325cc85dd5d4d09
+          path: OpenClipper
+
+      - name: Stage ONNX Runtime DirectML DLL
+        shell: pwsh
+        run: |
+          $native = Join-Path $env:GITHUB_WORKSPACE "OpenClipper\third_party\onnxruntime-directml\runtimes\win-x64\native"
+          New-Item -ItemType Directory -Force -Path $native | Out-Null
+          Invoke-WebRequest "https://www.nuget.org/api/v2/package/Microsoft.ML.OnnxRuntime.DirectML/1.23.0" -OutFile "$env:TEMP\ort-directml.zip"
+          Expand-Archive "$env:TEMP\ort-directml.zip" "$env:TEMP\ort-directml" -Force
+          $dll = Get-ChildItem "$env:TEMP\ort-directml" -Recurse -Filter onnxruntime.dll | Where-Object { $_.FullName -match "runtimes\\win-x64\\native" } | Select-Object -First 1
+          if (!$dll) { throw "DirectML ONNX Runtime package did not contain the Windows x64 DLL." }
+          Copy-Item $dll.FullName (Join-Path $native "onnxruntime.dll") -Force
+          "OPEN_CLIPPER_ORT_DLL=$(Join-Path $native 'onnxruntime.dll')" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Stage sherpa-onnx Windows shared libraries
+        shell: pwsh
+        run: |
+          $archive = "$env:TEMP\sherpa-win.tar.bz2"
+          Invoke-WebRequest "https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.13.4/sherpa-onnx-v1.13.4-win-x64-shared-MT-Release-lib.tar.bz2" -OutFile $archive
+          $extract = "$env:TEMP\sherpa-win"
+          New-Item -ItemType Directory -Force -Path $extract | Out-Null
+          tar -xjf $archive -C $extract
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract sherpa-onnx runtime archive." }
+          $lib = Get-ChildItem $extract -Directory -Recurse | Where-Object { $_.Name -eq "lib" } | Select-Object -First 1
+          if (!$lib) { throw "sherpa-onnx archive did not contain a lib directory." }
+          $destination = Join-Path $env:GITHUB_WORKSPACE "OpenClipper\third_party\sherpa-onnx-directml\install\lib"
+          New-Item -ItemType Directory -Force -Path $destination | Out-Null
+          Copy-Item "$($lib.FullName)\*" $destination -Recurse -Force
+          if (!(Test-Path (Join-Path $destination "sherpa-onnx-c-api.lib"))) { throw "sherpa-onnx import library is missing." }
+          "SHERPA_ONNX_LIB_DIR=$destination" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Integrate native analyzer into OpenClipper Rust crate
+        shell: pwsh
+        run: |
+          .github\scripts\integrate_openclipper.ps1
+          if ($LASTEXITCODE -ne 0) { throw "OpenClipper Rust crate integration failed." }
+
+      - name: Build native OpenClipper analyzer
+        shell: pwsh
+        working-directory: OpenClipper\src-tauri
+        run: |
+          cargo build --release --bin openclipper-analyze
+          if ($LASTEXITCODE -ne 0) { throw "OpenClipper native analyzer build failed." }
+          if (!(Test-Path "target\release\openclipper-analyze.exe")) { throw "Analyzer executable was not produced." }
+
+      - name: Verify analyzer binary and bundled vision models
+        shell: pwsh
+        working-directory: OpenClipper\src-tauri
+        run: |
+          $models = Get-ChildItem "resources\models\clipper-vision" -Filter "*.onnx"
+          if ($models.Count -lt 5) { throw "OpenClipper vision model bundle is incomplete." }
+          if (!(Test-Path "resources\models\clipper-vision\manifest.json")) { throw "Vision model manifest missing." }
+          cargo test --release --lib --no-run
+          if ($LASTEXITCODE -ne 0) { throw "OpenClipper native library compile verification failed." }
+
+      - name: Install FFmpeg runtime and Python pipeline dependencies
+        shell: pwsh
+        run: |
+          choco install ffmpeg-full -y --no-progress
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg executable installation failed." }
+          "C:\ProgramData\chocolatey\bin" | Out-File -FilePath $env:GITHUB_PATH -Append
+          python -m pip install --upgrade pip
+          python -m pip install "faster-whisper>=1.1,<2" "av>=14.4,<19" "opencv-python-headless==4.10.0.84" "requests>=2.31,<3"
+          ffmpeg -version
+          ffprobe -version
+
+      - name: Download source video with SaveAPI
+        shell: pwsh
+        env:
+          VIDEO_URL: \${{ inputs.video_url }}
+          DLGRAM_API_KEY: \${{ secrets.DLGRAM_API_KEY }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:DLGRAM_API_KEY)) { throw "DLGRAM_API_KEY repository secret is missing." }
+          python .github\scripts\saveapi_download.py
+          if ($LASTEXITCODE -ne 0) { throw "SaveAPI download failed." }
+          $probe = & ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 downloads\source-video.mp4
+          if ($LASTEXITCODE -ne 0 -or [double]$probe -le 0) { throw "Downloaded video failed media validation." }
+          "SOURCE_VIDEO=downloads\source-video.mp4" | Out-File -FilePath $env:GITHUB_ENV -Append
+
+      - name: Run local Whisper, native tracking, split-screen and captions
+        shell: pwsh
+        env:
+          NUM_CLIPS: \${{ inputs.num_clips }}
+          OPEN_CLIPPER_ANALYZER: OpenClipper\src-tauri\target\release\openclipper-analyze.exe
+        run: |
+          python .github\scripts\run_openclipper_pipeline.py "$env:SOURCE_VIDEO" --num-clips "$env:NUM_CLIPS" --analyzer "$env:OPEN_CLIPPER_ANALYZER"
+          if ($LASTEXITCODE -ne 0) { throw "OpenClipper clipping pipeline failed." }
+          $clips = @(Get-ChildItem clips -Filter "short_*.mp4")
+          if ($clips.Count -lt 1) { throw "No MP4 clips were produced." }
+          foreach ($clip in $clips) {
+            $probeJson = & ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of json $clip.FullName
+            if ($LASTEXITCODE -ne 0) { throw "ffprobe failed for $($clip.Name)" }
+            $stream = ($probeJson | ConvertFrom-Json).streams[0]
+            if ($stream.width -ne 1080 -or $stream.height -ne 1920) { throw "Invalid dimensions in $($clip.Name)" }
+          }
+
+      - name: Upload final vertical MP4 clips and diagnostics
+        uses: actions/upload-artifact@v4
+        with:
+          name: openclipper-native-shorts
+          path: |
+            clips/short_*.mp4
+            clips/captions_*.srt
+            output/highlights.json
+            output/visual-plans.json
+            output/native-analysis/*.json
+            output/clip-sources/*.mp4
+            output/whisper-cache/*.json
+          if-no-files-found: error
+          retention-days: 5
