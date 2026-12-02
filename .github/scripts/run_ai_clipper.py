@@ -59,7 +59,7 @@ def segment_score(text):
 
 
 def _ends_sentence(text):
-    return bool(re.search(r"[.!?][\\"')\\]]?$", str(text).strip()))
+    return bool(re.search(r"""[.!?]["\')\\]]?$""", str(text).strip()))
 
 
 def _refine_window(segments, first_index, last_index, duration):
@@ -129,7 +129,7 @@ def select_highlights(transcript, count):
             # Opening quality is weighted more heavily; complete endings are rewarded.
             total = opening * 2.7 + density * 1.0 + punctuation * 1.8 + duration_fit
             candidates.append({
-                "title": re.sub(r"\\s+", " ", joined)[:72].strip() or "Selected highlight",
+                "title": re.sub(r"\s+", " ", joined)[:72].strip() or "Selected highlight",
                 "start_time": round(start, 3),
                 "end_time": round(end, 3),
                 "score": max(1, min(100, int(total * 2.0))),
