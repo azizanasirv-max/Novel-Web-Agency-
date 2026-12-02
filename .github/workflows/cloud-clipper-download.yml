@@ -20,6 +20,7 @@ on:
 
 permissions:
   contents: read
+  packages: read
 
 concurrency:
   group: reelsaw-clipper
@@ -214,25 +215,11 @@ jobs:
           fi
           echo "[Groq] API key accepted; whisper-large-v3 is available."
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
-          # GHCR occasionally drops the manifest connection (EOF). Retry the
-          # image pull explicitly so transient registry/network faults recover.
+          # Authenticate to GHCR before pulling. This avoids the anonymous
+          # registry-token path that can terminate manifest requests with EOF.
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           image="ghcr.io/osbytes/reelsaw:0.58.0"
-          pulled=false
-          for attempt in $(seq 1 6); do
-            if docker pull "$image"; then
-              pulled=true
-              break
-            fi
-            if [ "$attempt" -lt 6 ]; then
-              delay=$((attempt * 10))
-              echo "[Reelsaw] GHCR pull failed; retrying in ${delay}s (attempt ${attempt}/6)."
-              sleep "$delay"
-            fi
-          done
-          if [ "$pulled" != "true" ]; then
-            echo "::error::Could not pull Reelsaw image from GHCR after 6 attempts."
-            exit 1
-          fi
+          docker pull "$image"
           docker run --pull=never -d --name reelsaw-app --network host \
             -e NODE_ENV=production \
             -e PORT=3000 \
