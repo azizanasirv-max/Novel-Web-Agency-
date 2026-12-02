@@ -222,7 +222,7 @@ jobs:
             -e STAGE_CONCURRENCY=4 \
             -e REFINE_SCENES=true \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
-            ghcr.io/osbytes/reelsaw:v0.58.0
+            ghcr.io/osbytes/reelsaw:0.58.0
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
               echo "[Reelsaw] Health check passed."
