@@ -1,6 +1,11 @@
 name: Cloud Clipper - SaveAPI + Reelsaw + MP4 delivery
 
 on:
+  push:
+    branches:
+      - clipping
+    paths:
+      - clip-request.json
   workflow_dispatch:
     inputs:
       video_url:
@@ -50,11 +55,48 @@ jobs:
       - name: Checkout clipping branch
         uses: actions/checkout@v4
 
+      - name: Load and validate authorized request
+        id: request
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VIDEO_URL: ${{ inputs.video_url }}
+          INPUT_CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+          INPUT_NUM_CLIPS: ${{ inputs.num_clips }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          if os.environ["EVENT_NAME"] == "push":
+              request = json.loads(Path("clip-request.json").read_text(encoding="utf-8"))
+              if request.get("confirm_rights") is not True:
+                  raise SystemExit("Request rejected: explicit rights confirmation is required.")
+              url = str(request.get("video_url", "")).strip()
+              clips = str(request.get("num_clips", 5))
+          else:
+              url = os.environ.get("INPUT_VIDEO_URL", "").strip()
+              if os.environ.get("INPUT_CONFIRM_RIGHTS", "").lower() != "true":
+                  raise SystemExit("Explicit rights confirmation is required.")
+              clips = os.environ.get("INPUT_NUM_CLIPS", "5")
+          from urllib.parse import urlparse
+          parsed = urlparse(url)
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise SystemExit("Request must contain a valid HTTPS video URL.")
+          count = int(float(clips))
+          if not 1 <= count <= 10:
+              raise SystemExit("Number of clips must be from 1 to 10.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"video_url={url}\\n")
+              out.write("confirm_rights=true\\n")
+              out.write(f"num_clips={count}\\n")
+          print(f"Authorized request loaded: {count} clips.")
+          PY
+
       - name: Validate request and install media tools
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
-          CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
-          NUM_CLIPS: ${{ inputs.num_clips }}
+          VIDEO_URL: ${{ steps.request.outputs.video_url }}
+          CONFIRM_RIGHTS: ${{ steps.request.outputs.confirm_rights }}
+          NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
         run: |
           set -euo pipefail
           sudo apt-get update
@@ -79,7 +121,7 @@ jobs:
 
       - name: Download original MP4 through SaveAPI
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_URL: ${{ steps.request.outputs.video_url }}
           DLGRAM_API_KEY: ${{ secrets.DLGRAM_API_KEY }}
         run: |
           set -euo pipefail
@@ -324,7 +366,7 @@ jobs:
 
       - name: Run Reelsaw selection, transcription, reframing and rendering
         env:
-          NUM_CLIPS: ${{ inputs.num_clips }}
+          NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
           REELSAW_URL: http://127.0.0.1:3000
         run: |
           set -euo pipefail
