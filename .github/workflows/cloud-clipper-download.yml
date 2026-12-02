@@ -267,8 +267,13 @@ jobs:
           password = secrets.token_urlsafe(32)
 
           # The first account on a fresh Reelsaw instance becomes its administrator.
+          auth_headers = {
+              "Origin": base,
+              "Referer": base + "/",
+          }
           signup = session.post(
               base + "/api/auth/sign-up/email",
+              headers=auth_headers,
               json={"name": "GitHub Actions", "email": email, "password": password},
               timeout=45,
           )
@@ -276,6 +281,7 @@ jobs:
               raise RuntimeError(f"Reelsaw first-account setup failed: HTTP {signup.status_code}: {signup.text[:500]}")
           key_response = session.post(
               base + "/api/auth/api-key/create",
+              headers=auth_headers,
               json={"name": "temporary-github-actions"},
               timeout=45,
           )
