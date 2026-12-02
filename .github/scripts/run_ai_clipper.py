@@ -239,7 +239,57 @@ def main():
         },
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    from visual_analysis import analyse as analyse_visuals
+
+def _wrap_caption(text, width=34):
+    words = re.findall(r"\\S+", str(text).strip())
+    lines, current = [], ""
+    for word in words:
+        candidate = (current + " " + word).strip()
+        if len(candidate) > width and current:
+            lines.append(current)
+            current = word
+        else:
+            current = candidate
+    if current:
+        lines.append(current)
+    if len(lines) > 2:
+        lines = [lines[0], " ".join(lines[1:])]
+    return "\\n".join(lines)
+
+
+def write_clip_captions(segments, clip, output_path):
+    start, end = float(clip["start_time"]), float(clip["end_time"])
+    selected = [
+        item for item in segments
+        if float(item.get("end", 0)) > start and float(item.get("start", 0)) < end
+        and str(item.get("text", "")).strip()
+    ]
+    groups, current = [], []
+    for item in selected:
+        current.append(item)
+        text = " ".join(str(part.get("text", "")).strip() for part in current)
+        span = float(current[-1].get("end", 0)) - float(current[0].get("start", 0))
+        if re.search(r"[.!?][\\"')\\]]?$", text) or span >= 3.8 or len(re.findall(r"\\S+", text)) >= 12:
+            groups.append(current)
+            current = []
+    if current:
+        groups.append(current)
+    def stamp(seconds):
+        millis = max(0, int(round(seconds * 1000)))
+        hours, millis = divmod(millis, 3600000)
+        minutes, millis = divmod(millis, 60000)
+        seconds_int, millis = divmod(millis, 1000)
+        return f"{hours:02d}:{minutes:02d}:{seconds_int:02d},{millis:03d}"
+    blocks = []
+    for index, group in enumerate(groups, 1):
+        cue_start = max(0.0, float(group[0].get("start", start)) - start)
+        cue_end = min(end - start, float(group[-1].get("end", end)) - start)
+        if cue_end <= cue_start:
+            continue
+        text = _wrap_caption(" ".join(str(part.get("text", "")).strip() for part in group))
+        blocks.append(f"{index}\\n{stamp(cue_start)} --> {stamp(cue_end)}\\n{text}")
+    Path(output_path).write_text("\\n\\n".join(blocks) + ("\\n" if blocks else ""), encoding="utf-8")
+\n    from visual_analysis import analyse as analyse_visuals
     visual_cache = Path("output/visual-analysis.json")
     visual_plans = analyse_visuals(source, selected, visual_cache)
     plan_path = Path("output/visual-plans.json")
@@ -249,7 +299,7 @@ def main():
     script = Path(".github/scripts/smart_reframe.py").resolve()
     rendered = []
     for index, item in enumerate(selected, 1):
-        output = Path("clips") / f"short_{index:02d}.mp4"
+        output = Path("clips") / f"short_{index:02d}.mp4"\n        captions = Path("clips") / f"captions_{index:02d}.srt"\n        write_clip_captions(transcript["segments"], item, captions)
         print(
             f"[Smart reframe] {index}/{len(selected)} "
             f"{item['start_time']:.2f}s–{item['end_time']:.2f}s: {item['title']}",
@@ -262,7 +312,7 @@ def main():
             "--start", str(item["start_time"]),
             "--end", str(item["end_time"]),
             "--plan", str(plan_path),
-            "--clip-index", str(index - 1),
+            "--clip-index", str(index - 1),\n            "--captions", str(captions),
             "--crf", "20",
             "--preset", "veryfast",
         ], check=True)
