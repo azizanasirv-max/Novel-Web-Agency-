@@ -1,4 +1,4 @@
-name: Cloud Clipper - Download, Auto Clip, Export
+name: Cloud Clipper - SaveAPI + Reelsaw + MP4 delivery
 
 on:
   workflow_dispatch:
@@ -7,7 +7,6 @@ on:
         description: "Video URL to download and process"
         required: true
         type: string
-        default: "https://dlmultimedia.esa.int/download/public/videos/2024/11/004/2411_004_AR_EN.mp4"
       confirm_rights:
         description: "I own this video or have permission to download and process it"
         required: true
@@ -23,225 +22,377 @@ permissions:
   contents: read
 
 concurrency:
-  group: cloud-clipper
+  group: reelsaw-clipper
   cancel-in-progress: false
 
 jobs:
   process-video:
-    name: Download with SaveAPI, generate shorts, package artifact
+    name: SaveAPI download -> Reelsaw pipeline -> MP4 artifact
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: reelsaw
+          POSTGRES_PASSWORD: reelsaw-ci
+          POSTGRES_DB: reelsaw
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reelsaw -d reelsaw"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 30
 
     steps:
-      - name: Checkout Cloud Clipper repository
+      - name: Checkout clipping branch
         uses: actions/checkout@v4
 
-      - name: Set up compatible Python runtime
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Validate input
+      - name: Validate request and install media tools
         env:
           VIDEO_URL: ${{ inputs.video_url }}
           CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
           NUM_CLIPS: ${{ inputs.num_clips }}
         run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg curl jq
           python - <<'PY'
           import os
           from urllib.parse import urlparse
-          if os.environ.get("CONFIRM_RIGHTS", "").lower() != "true":
+          if os.getenv("CONFIRM_RIGHTS", "").lower() != "true":
               raise SystemExit("Confirm that you own this video or have permission to process it.")
-          parsed = urlparse(os.environ.get("VIDEO_URL", "").strip())
-          if parsed.scheme != "https" or not parsed.hostname:
+          u = urlparse(os.getenv("VIDEO_URL", "").strip())
+          if u.scheme != "https" or not u.hostname:
               raise SystemExit("Enter a valid HTTPS video URL.")
-          try: count = int(float(os.environ.get("NUM_CLIPS", "5")))
-          except ValueError: raise SystemExit("Number of clips must be an integer from 1 to 10.")
-          if not 1 <= count <= 10: raise SystemExit("Number of clips must be from 1 to 10.")
-          print(f"Input accepted. Requested AI-selected clips: {count}.")
+          n = int(float(os.getenv("NUM_CLIPS", "5")))
+          if not 1 <= n <= 10:
+              raise SystemExit("Number of clips must be from 1 to 10.")
+          print(f"Request accepted: {n} clips.")
           PY
+          mkdir -p downloads output/reelsaw-clips
 
-      - name: Prepare workspace and install FFmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
-          mkdir -p downloads output clips output/whisper-cache
+      - name: Install Python HTTP client
+        run: python -m pip install --disable-pip-version-check "requests>=2.31,<3"
 
-      - name: Install lean local transcription and reframing dependencies
-        run: |
-          set -euo pipefail
-          python -m pip install --upgrade pip
-          python -m pip install "faster-whisper>=1.1,<2" "av>=14.4,<19" "opencv-python-headless==4.10.0.84" "requests>=2.31,<3"
-          python - <<'PY'
-          import cv2, av, faster_whisper, sys
-          print(f"Python {sys.version.split()[0]} | OpenCV {cv2.__version__} | PyAV {av.__version__}")
-          if not hasattr(cv2, "CascadeClassifier"):
-              raise SystemExit("OpenCV face detection is unavailable.")
-          if int(av.__version__.split(".", 1)[0]) >= 19:
-              raise SystemExit("PyAV 19+ is incompatible with this faster-whisper decoder path.")
-          PY
-
-      - name: Download source video with SaveAPI
+      - name: Download original MP4 through SaveAPI
         env:
           VIDEO_URL: ${{ inputs.video_url }}
           DLGRAM_API_KEY: ${{ secrets.DLGRAM_API_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${DLGRAM_API_KEY:-}" ]; then
-            echo "::error::DLGRAM_API_KEY repository secret is missing."
-            exit 1
-          fi
-
           python - <<'PY'
-          import json
-          import os
-          import re
-          import sys
+          import os, re
           from pathlib import Path
           from urllib.parse import urlparse
           import requests
 
-          api_root = "https://api.saveapi.org/v1/youtube"
-          headers = {"Authorization": f"Bearer {os.environ['DLGRAM_API_KEY']}"}
-          video_url = os.environ["VIDEO_URL"].strip()
-          session = requests.Session()
+          key = os.environ.get("DLGRAM_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("DLGRAM_API_KEY repository secret is missing.")
+          url = os.environ["VIDEO_URL"].strip()
+          root = "https://api.saveapi.org/v1/youtube"
+          s = requests.Session()
+          headers = {"Authorization": f"Bearer {key}"}
 
-          def api_get(endpoint, params, timeout):
-              response = session.get(
-                  f"{api_root}/{endpoint}",
-                  headers=headers,
-                  params=params,
-                  timeout=timeout,
-              )
+          def api(endpoint, params):
+              r = s.get(f"{root}/{endpoint}", headers=headers, params=params, timeout=(20, 90))
               try:
-                  payload = response.json()
+                  data = r.json()
               except ValueError:
-                  raise RuntimeError(
-                      f"SaveAPI {endpoint} returned non-JSON HTTP {response.status_code}"
-                  )
-              if not response.ok or not payload.get("success"):
-                  error = payload.get("error") or {}
-                  code = error.get("code", f"HTTP_{response.status_code}")
-                  message = error.get("message", "No error message supplied")
-                  raise RuntimeError(f"SaveAPI {endpoint} failed: {code}: {message}")
-              remaining = response.headers.get("X-Credits-Remaining")
+                  raise RuntimeError(f"SaveAPI {endpoint} returned HTTP {r.status_code} without JSON.")
+              if not r.ok or not data.get("success"):
+                  err = data.get("error") or {}
+                  raise RuntimeError(f"SaveAPI {endpoint}: {err.get('code', r.status_code)} {err.get('message', 'request failed')}")
+              remaining = r.headers.get("X-Credits-Remaining")
               if remaining:
-                  print(f"[SaveAPI] Credits remaining: {remaining}", flush=True)
-              return payload
+                  print(f"[SaveAPI] Credits remaining: {remaining}")
+              return data
 
-          print("[SaveAPI] Checking available YouTube renditions...", flush=True)
-          info = api_get("info", {"url": video_url}, 45)
-          formats = info.get("formats") or []
-          if not formats:
+          print("[SaveAPI] Checking available source renditions...")
+          formats = api("info", {"url": url}).get("formats") or []
+          def height(item):
+              m = re.search(r"(\d+)", str(item.get("quality", "")))
+              return int(m.group(1)) if m else -1
+          candidates = [x for x in formats if x.get("quality") and x.get("type", "video") == "video"]
+          if not candidates:
+              candidates = [x for x in formats if x.get("quality")]
+          if not candidates:
               raise RuntimeError("SaveAPI returned no downloadable video formats.")
-
-          def quality_number(item):
-              value = str(item.get("quality", ""))
-              match = re.search(r"(\d+)", value)
-              return int(match.group(1)) if match else -1
-
-          video_formats = [
-              item for item in formats
-              if item.get("quality") and item.get("type", "video") == "video"
-          ]
-          if not video_formats:
-              video_formats = [item for item in formats if item.get("quality")]
-          if not video_formats:
-              raise RuntimeError("SaveAPI's format list contains no usable quality labels.")
-
-          # Prefer the highest available rendition up to 1080p; use a higher one
-          # only when 1080p or lower is not offered.
-          eligible = [item for item in video_formats if 0 < quality_number(item) <= 1080]
-          exact_1080 = [item for item in eligible if quality_number(item) == 1080]
-          chosen = max(exact_1080 or eligible or video_formats, key=quality_number)
-          quality = str(chosen["quality"])
-          selected_height = quality_number(chosen)
-          if selected_height < 1080:
-              print(
-                  f"[SaveAPI] WARNING: 1080p is not listed; using highest available rendition {quality}.",
-                  flush=True,
-              )
+          under_1080 = [x for x in candidates if 0 < height(x) <= 1080]
+          exact = [x for x in under_1080 if height(x) == 1080]
+          chosen = max(exact or under_1080 or candidates, key=height)
+          quality = chosen["quality"]
+          if height(chosen) < 1080:
+              print(f"[SaveAPI] 1080p unavailable; using {quality}.")
           else:
-              print("[SaveAPI] 1080p rendition selected.", flush=True)
-          print(f"[SaveAPI] Requesting {quality} source video...", flush=True)
-
-          made = api_get("create", {"url": video_url, "quality": quality}, 90)
+              print("[SaveAPI] 1080p source selected.")
+          made = api("create", {"url": url, "quality": quality})
           download_url = made.get("url")
-          if not download_url:
-              raise RuntimeError("SaveAPI create response did not contain a download URL.")
-
-          parsed = urlparse(download_url)
+          parsed = urlparse(download_url or "")
           if parsed.scheme != "https" or not parsed.hostname:
-              raise RuntimeError("SaveAPI returned an invalid download URL.")
-
+              raise RuntimeError("SaveAPI did not return a valid HTTPS download URL.")
           destination = Path("downloads/source-video.mp4")
-          destination.parent.mkdir(parents=True, exist_ok=True)
 
-          def stream_file(url):
-              with session.get(url, stream=True, timeout=(30, 300)) as response:
-                  if response.status_code == 410:
+          def stream(src):
+              with s.get(src, stream=True, timeout=(30, 300)) as r:
+                  if r.status_code == 410:
                       return False
-                  response.raise_for_status()
-                  with destination.open("wb") as output:
-                      for chunk in response.iter_content(chunk_size=1024 * 1024):
+                  r.raise_for_status()
+                  with destination.open("wb") as f:
+                      for chunk in r.iter_content(1024 * 1024):
                           if chunk:
-                              output.write(chunk)
-              return destination.is_file() and destination.stat().st_size > 0
+                              f.write(chunk)
+              return destination.exists() and destination.stat().st_size > 0
 
-          print("[SaveAPI] Streaming the signed MP4 to the GitHub runner...", flush=True)
-          if not stream_file(download_url):
-              destination.unlink(missing_ok=True)
-              print("[SaveAPI] Signed link expired; requesting a fresh link once...", flush=True)
-              made = api_get("create", {"url": video_url, "quality": quality}, 90)
-              download_url = made.get("url")
-              if not download_url or not stream_file(download_url):
-                  raise RuntimeError("SaveAPI download link expired or produced an empty file.")
-
-          print(f"[SaveAPI] Downloaded {destination.stat().st_size} bytes at {quality}.", flush=True)
+          print("[SaveAPI] Downloading MP4 to runner...")
+          if not stream(download_url):
+              print("[SaveAPI] Link expired; requesting one fresh link.")
+              made = api("create", {"url": url, "quality": quality})
+              if not made.get("url") or not stream(made["url"]):
+                  raise RuntimeError("SaveAPI download link expired or returned an empty file.")
+          print(f"[SaveAPI] Downloaded {destination.stat().st_size:,} bytes ({quality}).")
           PY
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 downloads/source-video.mp4
+          test -s downloads/source-video.mp4
 
-          source_video="downloads/source-video.mp4"
-          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 "$source_video")"
-          size="$(stat -c '%s' "$source_video")"
-          if [ -z "$duration" ] || [ "$size" -le 0 ]; then
-            echo "Downloaded file failed media validation."
-            exit 1
-          fi
-
-          printf 'Source file: %s\nDuration seconds: %s\nSize bytes: %s\n' "$source_video" "$duration" "$size" > output/source-info.txt
-          ffprobe -v error -show_entries stream=codec_type,codec_name,width,height -of default=noprint_wrappers=1 "$source_video"
-          echo "SOURCE_VIDEO=$source_video" >> "$GITHUB_ENV"
-          echo "SaveAPI download and media validation completed."
-
-      - name: Generate AI-ranked vertical shorts (local Whisper + OpenRouter + smart reframing)
+      - name: Start Reelsaw application container
         env:
-          LOCAL_WHISPER_MODEL: base
-          LOCAL_WHISPER_DEVICE: cpu
-          LOCAL_OUTPUT_DIR: output/whisper-cache
-          NUM_CLIPS: ${{ inputs.num_clips }}
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_SELECTION_MODEL: google/gemma-4-26b-a4b-it:free
-          OPENROUTER_VISION_MODEL: google/gemma-4-26b-a4b-it:free
         run: |
           set -euo pipefail
-          python .github/scripts/run_ai_clipper.py "$SOURCE_VIDEO" \
-            --num-clips "$NUM_CLIPS" \
-            --aspect-ratio 9:16
-          test -s output/highlights.json
-          test -n "$(find clips -maxdepth 1 -type f -name 'short_*.mp4' -size +0c -print -quit)"
-          echo "AI clip selection and rendering completed."
+          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+            echo "::error::OPENROUTER_API_KEY repository secret is missing."
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/reelsaw-data"
+          docker run -d --name reelsaw-app --network host \
+            -e NODE_ENV=production \
+            -e PORT=3000 \
+            -e APP_URL=http://127.0.0.1:3000 \
+            -e DATABASE_URL=postgres://reelsaw:reelsaw-ci@127.0.0.1:5432/reelsaw \
+            -e BETTER_AUTH_SECRET="$(openssl rand -base64 36)" \
+            -e DATA_DIR=/data \
+            -e SIGNUP_MODE=open \
+            -e EMAIL_DRIVER=none \
+            -e OPENAI_COMPATIBLE_NAME=openrouter \
+            -e OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1 \
+            -e OPENAI_COMPATIBLE_API_KEY="$OPENROUTER_API_KEY" \
+            -e OPENAI_COMPATIBLE_STRUCTURED_OUTPUTS=true \
+            -e AI_MODEL=openrouter:google/gemma-4-26b-a4b-it:free \
+            -e ANALYZE_JUDGE_MODEL=openrouter:google/gemma-4-26b-a4b-it:free \
+            -e TRANSCRIPTION_MODEL=openrouter:openai/whisper-large-v3-turbo \
+            -e ANALYZE_CONCURRENCY=4 \
+            -e ANALYZE_SCORE_SAMPLES=1 \
+            -e ANALYZE_PAIRWISE=off \
+            -e TRANSCRIBE_CONCURRENCY=3 \
+            -e RENDER_CONCURRENCY=2 \
+            -e STAGE_CONCURRENCY=4 \
+            -e REFINE_SCENES=true \
+            -v "$RUNNER_TEMP/reelsaw-data:/data" \
+            ghcr.io/osbytes/reelsaw:v0.56.2
+          for i in $(seq 1 60); do
+            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
+              echo "[Reelsaw] Health check passed."
+              exit 0
+            fi
+            sleep 5
+          done
+          docker logs reelsaw-app
+          echo "::error::Reelsaw did not become healthy."
+          exit 1
 
-      - name: Deliver rendered MP4 shorts as one downloadable artifact
+      - name: Create temporary Reelsaw API key and upload SaveAPI MP4
+        env:
+          REELSAW_URL: http://127.0.0.1:3000
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, secrets, string
+          from pathlib import Path
+          import requests
+
+          base = os.environ["REELSAW_URL"]
+          session = requests.Session()
+          email = f"actions-{secrets.token_hex(8)}@example.invalid"
+          password = secrets.token_urlsafe(32)
+
+          # The first account on a fresh Reelsaw instance becomes its administrator.
+          signup = session.post(
+              base + "/api/auth/sign-up/email",
+              json={"name": "GitHub Actions", "email": email, "password": password},
+              timeout=45,
+          )
+          if not signup.ok:
+              raise RuntimeError(f"Reelsaw first-account setup failed: HTTP {signup.status_code}: {signup.text[:500]}")
+          key_response = session.post(
+              base + "/api/auth/api-key/create",
+              json={"name": "temporary-github-actions"},
+              timeout=45,
+          )
+          if not key_response.ok:
+              raise RuntimeError(
+                  "Reelsaw API-key creation failed. "
+                  f"HTTP {key_response.status_code}: {key_response.text[:500]}"
+              )
+          key_data = key_response.json()
+          api_key = key_data.get("key") or (key_data.get("data") or {}).get("key")
+          if not api_key or not api_key.startswith("rs_"):
+              raise RuntimeError("Reelsaw did not return a usable rs_ API key.")
+          headers = {"Authorization": f"Bearer {api_key}", "x-filename": "source-video.mp4"}
+          with Path("downloads/source-video.mp4").open("rb") as source:
+              uploaded = requests.post(
+                  base + "/api/upload",
+                  headers=headers,
+                  data=source,
+                  timeout=(60, 1800),
+              )
+          if not uploaded.ok:
+              raise RuntimeError(f"Reelsaw upload failed: HTTP {uploaded.status_code}: {uploaded.text[:500]}")
+          upload_data = uploaded.json()
+          upload_id = upload_data.get("uploadId") or (upload_data.get("data") or {}).get("uploadId")
+          if not upload_id:
+              raise RuntimeError(f"Reelsaw upload response omitted uploadId: {json.dumps(upload_data)[:500]}")
+          Path("output/reelsaw-auth.json").write_text(
+              json.dumps({"api_key": api_key, "upload_id": upload_id}),
+              encoding="utf-8",
+          )
+          print("[Reelsaw] Temporary account and API key created; source MP4 uploaded.")
+          PY
+
+      - name: Run Reelsaw selection, transcription, reframing and rendering
+        env:
+          NUM_CLIPS: ${{ inputs.num_clips }}
+          REELSAW_URL: http://127.0.0.1:3000
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, time
+          from pathlib import Path
+          import requests
+
+          base = os.environ["REELSAW_URL"]
+          auth = json.loads(Path("output/reelsaw-auth.json").read_text())
+          headers = {
+              "Authorization": f"Bearer {auth['api_key']}",
+              "Accept": "application/json, text/event-stream",
+              "Content-Type": "application/json",
+          }
+          session = requests.Session()
+
+          def call_tool(name, arguments):
+              response = session.post(
+                  base + "/api/mcp",
+                  headers=headers,
+                  json={
+                      "jsonrpc": "2.0",
+                      "id": int(time.time() * 1000) % 2_000_000_000,
+                      "method": "tools/call",
+                      "params": {"name": name, "arguments": arguments},
+                  },
+                  timeout=(30, 900),
+              )
+              if not response.ok:
+                  raise RuntimeError(f"Reelsaw {name} failed: HTTP {response.status_code}: {response.text[:1000]}")
+              payloads = []
+              for line in response.text.splitlines():
+                  if line.startswith("data:"):
+                      try:
+                          payloads.append(json.loads(line[5:].strip()))
+                      except ValueError:
+                          pass
+              if not payloads:
+                  try:
+                      payloads = [response.json()]
+                  except ValueError:
+                      raise RuntimeError(f"Reelsaw {name} returned no JSON result: {response.text[:1000]}")
+              result = payloads[-1].get("result", {})
+              if result.get("isError"):
+                  message = " ".join(x.get("text", "") for x in result.get("content", []))
+                  raise RuntimeError(f"Reelsaw {name}: {message}")
+              blocks = result.get("content", [])
+              text = next((b.get("text", "") for b in blocks if b.get("type") == "text"), "")
+              if not text:
+                  return result
+              try:
+                  return json.loads(text)
+              except ValueError:
+                  return {"text": text}
+
+          count = int(float(os.environ.get("NUM_CLIPS", "5")))
+          project = call_tool(
+              "create_project",
+              {
+                  "uploadId": auth["upload_id"],
+                  "title": "SaveAPI Reelsaw job",
+                  "settings": {"maxClips": count},
+              },
+          )
+          project_id = project.get("id") or (project.get("project") or {}).get("id")
+          if not project_id:
+              raise RuntimeError(f"Reelsaw did not return a project id: {json.dumps(project)[:1000]}")
+          print(f"[Reelsaw] Project created: {project_id}")
+          Path("output/reelsaw-project-id.txt").write_text(str(project_id))
+
+          deadline = time.time() + 3.5 * 60 * 60
+          while time.time() < deadline:
+              state = call_tool("get_project", {"id": project_id})
+              status = str(state.get("status", "")).lower()
+              clips = state.get("clips") or []
+              done = sum(1 for c in clips if str(c.get("status", "")).lower() in ("done", "complete", "completed"))
+              print(f"[Reelsaw] status={status or 'working'} | rendered clips={done}/{len(clips)}", flush=True)
+              if status in ("done", "complete", "completed"):
+                  break
+              if status in ("failed", "error", "cancelled"):
+                  raise RuntimeError(f"Reelsaw project failed: {json.dumps(state)[:3000]}")
+              time.sleep(15)
+          else:
+              raise TimeoutError("Reelsaw project exceeded the 3.5-hour processing limit.")
+
+          # Refresh the project after completion and download each finished MP4.
+          state = call_tool("get_project", {"id": project_id})
+          clips = state.get("clips") or []
+          finished = [c for c in clips if str(c.get("status", "")).lower() in ("done", "complete", "completed")]
+          if not finished:
+              raise RuntimeError(f"Reelsaw completed without rendered clips: {json.dumps(state)[:3000]}")
+          out = Path("output/reelsaw-clips")
+          out.mkdir(parents=True, exist_ok=True)
+          for index, clip in enumerate(finished, 1):
+              video_url = clip.get("videoUrl")
+              if not video_url:
+                  continue
+              url = video_url if video_url.startswith("http") else base + video_url
+              r = session.get(url, headers={"Authorization": f"Bearer {auth['api_key']}"}, stream=True, timeout=(30, 600))
+              if not r.ok:
+                  raise RuntimeError(f"Could not download Reelsaw clip {index}: HTTP {r.status_code}: {r.text[:300]}")
+              target = out / f"reelsaw_{index:02d}.mp4"
+              with target.open("wb") as f:
+                  for chunk in r.iter_content(1024 * 1024):
+                      if chunk:
+                          f.write(chunk)
+              if not target.exists() or target.stat().st_size < 50000:
+                  raise RuntimeError(f"Reelsaw clip {index} download was empty or too small.")
+              print(f"[Delivery] {target.name}: {target.stat().st_size:,} bytes")
+          if not list(out.glob("*.mp4")):
+              raise RuntimeError("Reelsaw returned clips but no MP4 download URLs.")
+          PY
+          for f in output/reelsaw-clips/*.mp4; do
+            ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$f"
+          done
+
+      - name: Upload final Reelsaw MP4 files
         uses: actions/upload-artifact@v4
         with:
-          name: cloud-clipper-shorts
+          name: reelsaw-mp4-shorts
           path: |
-            clips/*.mp4
-            output/highlights.json
-            output/visual-analysis.json
-            output/visual-plans.json
-            output/whisper-cache/*.json
-            output/source-info.txt
+            output/reelsaw-clips/*.mp4
+            output/reelsaw-project-id.txt
           if-no-files-found: error
           retention-days: 3
+
+      - name: Stop temporary Reelsaw container
+        if: always()
+        run: |
+          docker logs reelsaw-app --tail 250 2>/dev/null || true
+          docker rm -f reelsaw-app 2>/dev/null || true
