@@ -307,7 +307,7 @@ def main():
             "subtitles=filename='" + escaped_caption_path +
             "':force_style='FontName=DejaVu Sans,FontSize=32,PrimaryColour=&H00FFFFFF,"
             "BorderStyle=1,Outline=2,OutlineColour=&H80000000,Shadow=0,"
-            "Alignment=2,MarginV=320,MarginL=140,MarginR=140,WrapStyle=2,PlayResX=1080,PlayResY=1920'"
+            "Alignment=2,MarginV=220,MarginL=140,MarginR=140,WrapStyle=2,PlayResX=1080,PlayResY=1920'"
         )
         vf += "," + caption_filter
         print("[Captions] Burned in smaller lower-third captions.", flush=True)
