@@ -171,7 +171,7 @@ def _wrap_caption(text, width=28):
             current = candidate
     if current:
         lines.append(current)
-    return r"\N".join(lines[:2])
+    return "\n".join(lines)
 
 def write_clip_captions(segments, clip, output_path):
     start, end = float(clip["start_time"]), float(clip["end_time"])
