@@ -85,11 +85,11 @@ jobs:
       - name: Download source video with SaveAPI
         env:
           VIDEO_URL: ${{ inputs.video_url }}
-          SAVEAPI_API_KEY: ${{ secrets.SAVEAPI_API_KEY }}
+          DLGRAM_API_KEY: ${{ secrets.DLGRAM_API_KEY }}
         run: |
           set -euo pipefail
-          if [ -z "${SAVEAPI_API_KEY:-}" ]; then
-            echo "::error::SAVEAPI_API_KEY repository secret is missing."
+          if [ -z "${DLGRAM_API_KEY:-}" ]; then
+            echo "::error::DLGRAM_API_KEY repository secret is missing."
             exit 1
           fi
 
@@ -103,7 +103,7 @@ jobs:
           import requests
 
           api_root = "https://api.saveapi.org/v1/youtube"
-          headers = {"Authorization": f"Bearer {os.environ['SAVEAPI_API_KEY']}"}
+          headers = {"Authorization": f"Bearer {os.environ['DLGRAM_API_KEY']}"}
           video_url = os.environ["VIDEO_URL"].strip()
           session = requests.Session()
 
