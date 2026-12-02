@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""OpenShorts local transcription, highlight selection and smart reframing.
+"""Transcript-assisted AI clip selection and smart reframing.
 
-Privacy default for mixed-source videos:
-- Audio stays on the GitHub runner and is transcribed locally with faster-whisper.
-- No voices, faces, frames, or transcripts are uploaded to OpenRouter.
-- Visual reframing is performed locally; API-based visual analysis is deliberately
-  not enabled for mixed footage until a separate explicit consent/safety mode exists.
+Audio is transcribed locally with faster-whisper. When OPENROUTER_API_KEY is
+configured, short candidate transcript excerpts are sent to OpenRouter for one
+ranking request; sampled frames are separately sent to the configured vision
+model for composition planning. Audio files are never uploaded.
 """
 import argparse
 import hashlib
@@ -92,6 +91,116 @@ def _refine_window(segments, first_index, last_index, duration):
     start = max(0.0, float(segments[first].get("start", 0)) - 0.18)
     end = min(duration, float(segments[last].get("end", raw_end)) + 0.28)
     return first, last, start, end
+
+
+def select_with_openrouter(candidates, count):
+    """Use one compact OpenRouter request to rank transcript-derived candidates."""
+    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    if not key:
+        print("[Selector] OPENROUTER_API_KEY missing; using local ranking.", flush=True)
+        return None
+
+    import requests
+
+    model = os.getenv("OPENROUTER_SELECTION_MODEL", "google/gemma-4-26b-a4b-it:free").strip()
+    # Keep one request small and predictable: send only the strongest local
+    # candidates, not the full transcript or the audio.
+    shortlist = candidates[:80]
+    if not shortlist:
+        return None
+    compact = [
+        {
+            "id": i,
+            "start": round(float(item["start_time"]), 1),
+            "end": round(float(item["end_time"]), 1),
+            "duration": round(float(item["end_time"]) - float(item["start_time"]), 1),
+            "hook": str(item.get("hook_sentence", ""))[:220],
+            "context": str(item.get("title", ""))[:100],
+            "pre_score": int(item.get("score", 0)),
+        }
+        for i, item in enumerate(shortlist)
+    ]
+    prompt = (
+        "Choose the best independent short-video moments from these transcript candidates. "
+        "Prioritize a compelling opening, a self-contained idea, clear context, useful or "
+        "entertaining payoff, and a clean ending. Avoid incomplete sentences, repeated "
+        "moments, near-duplicates, weak context, and clips that depend on missing setup. "
+        f"Return exactly {count} candidate IDs when possible, in best-first order. "
+        "Do not invent timestamps or IDs. Return JSON only as {\"selected_ids\":[integer,...]}.\n"
+        + json.dumps(compact, ensure_ascii=False, separators=(",", ":"))
+    )
+    try:
+        response = requests.post(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": "Bearer " + key,
+                "Content-Type": "application/json",
+                "HTTP-Referer": "https://github.com/azizanasirv-max/Novel-Web-Agency-",
+                "X-Title": "Cloud Clipper Moment Selector",
+            },
+            json={
+                "model": model,
+                "messages": [
+                    {"role": "system", "content": "You are a precise short-form video editor. Rank only the supplied candidate IDs."},
+                    {"role": "user", "content": prompt},
+                ],
+                "temperature": 0.1,
+                "max_tokens": 300,
+                "response_format": {"type": "json_object"},
+            },
+            timeout=(15, 90),
+        )
+        if response.status_code == 429:
+            print("[Selector] OpenRouter rate limit/quota reached; using local ranking.", flush=True)
+            return None
+        response.raise_for_status()
+        payload = response.json()
+        raw = payload["choices"][0]["message"]["content"]
+        if isinstance(raw, list):
+            raw = "".join(part.get("text", "") for part in raw if isinstance(part, dict))
+        parsed = json.loads(str(raw).strip())
+        ids = parsed.get("selected_ids", [])
+        chosen, seen = [], set()
+        for candidate_id in ids:
+            if isinstance(candidate_id, bool) or not isinstance(candidate_id, int):
+                continue
+            if candidate_id < 0 or candidate_id >= len(shortlist) or candidate_id in seen:
+                continue
+            item = shortlist[candidate_id]
+            start, end = item["start_time"], item["end_time"]
+            overlap = any(
+                min(end, other["end_time"]) - max(start, other["start_time"])
+                > 0.35 * min(end - start, other["end_time"] - other["start_time"])
+                for other in chosen
+            )
+            if overlap:
+                continue
+            chosen.append(item)
+            seen.add(candidate_id)
+            if len(chosen) >= count:
+                break
+        if len(chosen) < count:
+            for item in candidates:
+                if item in chosen:
+                    continue
+                start, end = item["start_time"], item["end_time"]
+                if any(
+                    min(end, other["end_time"]) - max(start, other["start_time"])
+                    > 0.35 * min(end - start, other["end_time"] - other["start_time"])
+                    for other in chosen
+                ):
+                    continue
+                chosen.append(item)
+                if len(chosen) >= count:
+                    break
+        if not chosen:
+            print("[Selector] OpenRouter returned no valid candidate IDs; using local ranking.", flush=True)
+            return None
+        print(f"[Selector] OpenRouter ranked {len(shortlist)} candidates with {model}; selected {len(chosen)}.", flush=True)
+        return chosen
+    except Exception as exc:
+        print("[Selector] OpenRouter request failed (" + type(exc).__name__ + "); using local ranking.", flush=True)
+        return None
 
 
 def select_highlights(transcript, count):
@@ -275,13 +384,19 @@ def main():
         }, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"[Whisper] Cached {len(segments)} transcript segments.", flush=True)
 
-    print("[Selector] Ranking complete speech passages locally...", flush=True)
+    print("[Selector] Building speech-aligned candidates...", flush=True)
     selected, candidates = select_highlights(transcript, args.num_clips)
+    ai_selected = select_with_openrouter(candidates, args.num_clips)
+    if ai_selected:
+        selected = ai_selected
+        selection_engine = "openrouter-transcript-ranking-with-local-candidate-generation"
+    else:
+        selection_engine = "local-transcript-scoring-fallback"
     Path("output/highlights.json").write_text(json.dumps({
         "source_video": str(source),
         "privacy": {
-            "sampled_frames_may_be_sent_to_vision_api": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
-            "audio_and_transcript_sent_to_vision_api": False,
+            "transcript_candidate_excerpts_sent_to_openrouter": bool(os.getenv("OPENROUTER_API_KEY", "").strip()),
+            "audio_uploaded": False,
             "transcription": "local_faster_whisper",
             "visual_analysis": "sampled_frames_via_openrouter_with_local_fallback",
         },
@@ -292,7 +407,7 @@ def main():
             "duration": transcript.get("duration", 0),
         },
         "selection": {
-            "engine": "local-transcript-scoring",
+            "engine": selection_engine,
             "candidates": candidates,
             "selected": selected,
         },
