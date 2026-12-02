@@ -44,9 +44,9 @@ jobs:
       - name: Validate input and processing permission
         shell: pwsh
         env:
-          VIDEO_URL: \${{ inputs.video_url }}
-          CONFIRM_RIGHTS: \${{ inputs.confirm_rights }}
-          NUM_CLIPS: \${{ inputs.num_clips }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+          NUM_CLIPS: ${{ inputs.num_clips }}
         run: |
           if ($env:CONFIRM_RIGHTS -ne "true") { throw "Confirm that you own this video or have permission to process it." }
           $uri = [uri]$env:VIDEO_URL
@@ -159,8 +159,8 @@ jobs:
       - name: Download source video with SaveAPI
         shell: pwsh
         env:
-          VIDEO_URL: \${{ inputs.video_url }}
-          DLGRAM_API_KEY: \${{ secrets.DLGRAM_API_KEY }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          DLGRAM_API_KEY: ${{ secrets.DLGRAM_API_KEY }}
         run: |
           if ([string]::IsNullOrWhiteSpace($env:DLGRAM_API_KEY)) { throw "DLGRAM_API_KEY repository secret is missing." }
           python .github\scripts\saveapi_download.py
@@ -172,7 +172,7 @@ jobs:
       - name: Run local Whisper, native tracking, split-screen and captions
         shell: pwsh
         env:
-          NUM_CLIPS: \${{ inputs.num_clips }}
+          NUM_CLIPS: ${{ inputs.num_clips }}
           OPEN_CLIPPER_ANALYZER: OpenClipper\src-tauri\target\release\openclipper-analyze.exe
         run: |
           python .github\scripts\run_openclipper_pipeline.py "$env:SOURCE_VIDEO" --num-clips "$env:NUM_CLIPS" --analyzer "$env:OPEN_CLIPPER_ANALYZER"
