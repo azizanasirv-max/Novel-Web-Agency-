@@ -205,20 +205,20 @@ def main():
         caption_path = Path(args.captions).resolve()
         if not caption_path.is_file():
             raise RuntimeError(f"Caption file not found: {caption_path}")
-        # Calm, unobtrusive subtitles: clean white sans-serif text over a soft
-        # translucent dark panel, centred safely above the bottom UI area.
+        # Smaller, readable lower-third captions with safe horizontal margins.
         escaped_caption_path = str(caption_path).replace("\\\\", "\\\\\\\\").replace(":", "\\\\:")
         caption_filter = (
             "subtitles=filename='" + escaped_caption_path +
-            "':force_style='FontName=DejaVu Sans,FontSize=44,PrimaryColour=&H00FFFFFF,"
-            "BorderStyle=3,BackColour=&H70000000,Outline=0,Shadow=0,"
-            "Alignment=2,MarginV=230,WrapStyle=2'"
+            "':force_style='FontName=DejaVu Sans,FontSize=30,PrimaryColour=&H00FFFFFF,"
+            "BorderStyle=1,Outline=2,OutlineColour=&H80000000,Shadow=0,"
+            "Alignment=2,MarginV=170,MarginL=90,MarginR=90,WrapStyle=2'"
         )
-        if split:
-            vf += "," + caption_filter
-        else:
-            vf += "," + caption_filter
-        print("[Captions] Burned in calm, timed captions.", flush=True)
+        vf += "," + caption_filter
+        print("[Captions] Burned in smaller lower-third captions.", flush=True)
+
+    # Final full-bleed safety pass: guarantees a filled 1080x1920 portrait frame
+    # even if an upstream crop/layout path returns a non-matching display ratio.
+    vf += ",scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1"
 
     output.parent.mkdir(parents=True, exist_ok=True)
     filter_option = "-filter_complex" if split else "-vf"
