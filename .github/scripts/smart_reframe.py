@@ -120,6 +120,8 @@ def panel_crop(target, width, height, out_w, out_h):
     crop_h -= crop_h % 2
     left = int(clamp(cx - crop_w / 2, 0, width - crop_w))
     top = int(clamp(cy - crop_h / 2, 0, height - crop_h))
+    # Keep the crop centred on the detected subject while making the panel
+    # geometry deterministic. The panel is always rendered edge-to-edge below.
     return left, top, int(crop_w), int(crop_h)
 
 
@@ -171,10 +173,14 @@ def main():
         first, second = targets[0], targets[1]
         a = panel_crop(first, width, height, 1080, 960)
         b = panel_crop(second, width, height, 1080, 960)
+        # Each source crop is independently resized to the exact panel canvas.
+        # This deliberately fills every pixel of both panels (no fit/pad mode).
         filters = (
-            f"[0:v]crop={a[2]}:{a[3]}:{a[0]}:{a[1]},scale=1080:960:flags=lanczos,setsar=1[top];"
-            f"[0:v]crop={b[2]}:{b[3]}:{b[0]}:{b[1]},scale=1080:960:flags=lanczos,setsar=1[bottom];"
-            "[top][bottom]vstack=inputs=2,setsar=1"
+            f"[0:v]crop={a[2]}:{a[3]}:{a[0]}:{a[1]},"
+            "scale=1080:960:flags=lanczos,setsar=1[top];"
+            f"[0:v]crop={b[2]}:{b[3]}:{b[0]}:{b[1]},"
+            "scale=1080:960:flags=lanczos,setsar=1[bottom];"
+            "[top][bottom]vstack=inputs=2,scale=1080:1920:flags=lanczos,setsar=1"
         )
         vf = filters
         print("[Reframe] Adaptive stacked split: primary + secondary visual.", flush=True)
@@ -216,9 +222,11 @@ def main():
         vf += "," + caption_filter
         print("[Captions] Burned in smaller lower-third captions.", flush=True)
 
-    # Final full-bleed safety pass: guarantees a filled 1080x1920 portrait frame
-    # even if an upstream crop/layout path returns a non-matching display ratio.
-    vf += ",scale=1080:1920:force_original_aspect_ratio=increase:flags=lanczos,crop=1080:1920,setsar=1"
+    # Final full-bleed normalization. Every layout (single or split) is forced
+    # onto the exact 1080x1920 canvas. Do not use pad/contain: that can introduce
+    # black bars. The upstream single/split crop stages choose the composition;
+    # this final exact-size scale guarantees the encoded frame itself is edge-to-edge.
+    vf += ",scale=1080:1920:flags=lanczos,setsar=1"
 
     output.parent.mkdir(parents=True, exist_ok=True)
     filter_option = "-filter_complex" if split else "-vf"
