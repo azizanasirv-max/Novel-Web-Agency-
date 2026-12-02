@@ -202,6 +202,17 @@ jobs:
             echo "::error::GROQ_API_KEY repository secret is missing. Add a Groq API key in GitHub repository Settings > Secrets and variables > Actions."
             exit 1
           fi
+          # Validate the configured Groq secret without printing it.
+          echo "[Groq] Checking API key authentication and Whisper Large v3 availability..."
+          groq_models="$(curl --silent --show-error --fail \
+            -H "Authorization: Bearer $GROQ_API_KEY" \
+            -H "Content-Type: application/json" \
+            https://api.groq.com/openai/v1/models)"
+          if ! printf '%s' "$groq_models" | jq -e '.data | any(.id == "whisper-large-v3")' >/dev/null; then
+            echo "::error::Groq key authenticated, but whisper-large-v3 was not found in the available models list."
+            exit 1
+          fi
+          echo "[Groq] API key accepted; whisper-large-v3 is available."
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           docker run -d --name reelsaw-app --network host \
             -e NODE_ENV=production \
@@ -219,7 +230,7 @@ jobs:
             -e GROQ_API_KEY="$GROQ_API_KEY" \
             -e AI_MODEL=openrouter:google/gemma-4-26b-a4b-it:free \
             -e ANALYZE_JUDGE_MODEL=openrouter:google/gemma-4-26b-a4b-it:free \
-            -e TRANSCRIPTION_MODEL=groq:whisper-large-v3-turbo \
+            -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=4 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
