@@ -134,6 +134,7 @@ def main():
     parser.add_argument("--preset", default="veryfast")
     parser.add_argument("--plan")
     parser.add_argument("--clip-index", type=int, default=0)
+    parser.add_argument("--captions")
     args = parser.parse_args()
 
     source, output = Path(args.input), Path(args.output)
@@ -199,6 +200,25 @@ def main():
                 "scale=1080:1920:flags=lanczos,setsar=1"
             )
             print("[Reframe] AI-guided cinematic crop path.", flush=True)
+
+    if args.captions:
+        caption_path = Path(args.captions).resolve()
+        if not caption_path.is_file():
+            raise RuntimeError(f"Caption file not found: {caption_path}")
+        # Calm, unobtrusive subtitles: clean white sans-serif text over a soft
+        # translucent dark panel, centred safely above the bottom UI area.
+        escaped_caption_path = str(caption_path).replace("\\\\", "\\\\\\\\").replace(":", "\\\\:")
+        caption_filter = (
+            "subtitles=filename='" + escaped_caption_path +
+            "':force_style='FontName=DejaVu Sans,FontSize=44,PrimaryColour=&H00FFFFFF,"
+            "BorderStyle=3,BackColour=&H70000000,Outline=0,Shadow=0,"
+            "Alignment=2,MarginV=230,WrapStyle=2'"
+        )
+        if split:
+            vf += "," + caption_filter
+        else:
+            vf += "," + caption_filter
+        print("[Captions] Burned in calm, timed captions.", flush=True)
 
     output.parent.mkdir(parents=True, exist_ok=True)
     filter_option = "-filter_complex" if split else "-vf"
