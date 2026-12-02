@@ -1,0 +1,69 @@
+name: Chat-approved clip request dispatcher
+
+on:
+  issues:
+    types: [opened]
+
+permissions:
+  actions: write
+  contents: read
+  issues: read
+
+jobs:
+  dispatch-approved-request:
+    # Only the repository owner can submit a request that this workflow dispatches.
+    if: >-
+      github.event.issue.user.login == 'azizanasirv-max' &&
+      startsWith(github.event.issue.title, '[CLIP REQUEST]')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validate chat-approved request fields
+        id: request
+        env:
+          REQUEST_BODY: ${{ github.event.issue.body }}
+        run: |
+          python - <<'PY'
+          import os, re
+          from urllib.parse import urlparse
+
+          body = os.environ.get("REQUEST_BODY", "")
+          fields = {}
+          for line in body.splitlines():
+              match = re.match(r"^\s*(VIDEO_URL|RIGHTS_CONFIRMED|NUM_CLIPS)\s*:\s*(.*?)\s*$", line, re.I)
+              if match:
+                  fields[match.group(1).upper()] = match.group(2)
+
+          url = fields.get("VIDEO_URL", "")
+          parsed = urlparse(url)
+          if parsed.scheme != "https" or not parsed.hostname:
+              raise SystemExit("Rejected: request must include VIDEO_URL: https://...")
+          if fields.get("RIGHTS_CONFIRMED", "").upper() not in {"YES", "TRUE"}:
+              raise SystemExit("Rejected: RIGHTS_CONFIRMED must be YES.")
+          try:
+              count = int(fields.get("NUM_CLIPS", "5"))
+          except ValueError:
+              raise SystemExit("Rejected: NUM_CLIPS must be an integer.")
+          if not 1 <= count <= 10:
+              raise SystemExit("Rejected: NUM_CLIPS must be between 1 and 10.")
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"video_url={url}\n")
+              out.write(f"num_clips={count}\n")
+          print("Request validated. Explicit rights confirmation present.")
+          PY
+
+      - name: Dispatch the SaveAPI clipper on the clipping branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VIDEO_URL: ${{ steps.request.outputs.video_url }}
+          NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
+        run: |
+          set -euo pipefail
+          gh workflow run cloud-clipper-download.yml \
+            --repo "${GITHUB_REPOSITORY}" \
+            --ref clipping \
+            --field "video_url=${VIDEO_URL}" \
+            --field "confirm_rights=true" \
+            --field "num_clips=${NUM_CLIPS}"
+          echo "Dispatched the clipping-branch workflow automatically."
