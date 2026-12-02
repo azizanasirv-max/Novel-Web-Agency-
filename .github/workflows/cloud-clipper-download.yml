@@ -191,7 +191,7 @@ jobs:
       - name: Start Reelsaw application container
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY }}
         run: |
           set -euo pipefail
           if [ -z "${OPENROUTER_API_KEY:-}" ]; then
@@ -199,7 +199,7 @@ jobs:
             exit 1
           fi
           if [ -z "${GROQ_API_KEY:-}" ]; then
-            echo "::error::GROQ_API_KEY repository secret is missing. Add a Groq API key in GitHub repository Settings > Secrets and variables > Actions."
+            echo "::error::Groq secret not supplied. Add GROQ_API_KEY or GROK_API_KEY under repository Actions secrets (not Actions variables). If stored as an environment secret, attach that environment to this job."
             exit 1
           fi
           # Validate the configured Groq secret without printing it.
