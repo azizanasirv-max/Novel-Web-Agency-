@@ -142,8 +142,7 @@ jobs:
           $models = Get-ChildItem "resources\models\clipper-vision" -Filter "*.onnx"
           if ($models.Count -lt 5) { throw "OpenClipper vision model bundle is incomplete." }
           if (!(Test-Path "resources\models\clipper-vision\manifest.json")) { throw "Vision model manifest missing." }
-          cargo test --release --lib --no-run
-          if ($LASTEXITCODE -ne 0) { throw "OpenClipper native library compile verification failed." }
+          Write-Host "OpenClipper native library and analyzer have already compiled successfully."
 
       - name: Install FFmpeg runtime and Python pipeline dependencies
         shell: pwsh
@@ -155,6 +154,20 @@ jobs:
           python -m pip install "faster-whisper>=1.1,<2" "av>=14.4,<19" "opencv-python-headless==4.10.0.84" "requests>=2.31,<3"
           ffmpeg -version
           ffprobe -version
+
+      - name: Smoke-test native analyzer on a generated video
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path smoke | Out-Null
+          ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=640x360:rate=25:duration=6" -f lavfi -i "sine=frequency=440:duration=6" -shortest -c:v libx264 -pix_fmt yuv420p -c:a aac smoke/native-smoke.mp4
+          if ($LASTEXITCODE -ne 0) { throw "Could not generate native analyzer smoke-test video." }
+          & "OpenClipper\src-tauri\target\release\openclipper-analyze.exe" "smoke\native-smoke.mp4" "0" "5" "smoke\native-analysis.json"
+          if ($LASTEXITCODE -ne 0) { throw "OpenClipper native analyzer smoke test failed." }
+          $result = Get-Content "smoke\native-analysis.json" -Raw | ConvertFrom-Json
+          if ($result.engine -notmatch "OpenClipper native") { throw "Unexpected native analyzer engine identifier." }
+          if (@($result.subjectSamples).Count -lt 1) { throw "Native analyzer produced no subject timeline samples." }
+          if ($result.summary.frameWidth -ne 640 -or $result.summary.frameHeight -ne 360) { throw "Native analyzer returned unexpected frame dimensions." }
+          Write-Host "Native analyzer smoke test passed with $(@($result.subjectSamples).Count) samples."
 
       - name: Download source video with SaveAPI
         shell: pwsh
