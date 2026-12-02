@@ -191,10 +191,15 @@ jobs:
       - name: Start Reelsaw application container
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: |
           set -euo pipefail
           if [ -z "${OPENROUTER_API_KEY:-}" ]; then
             echo "::error::OPENROUTER_API_KEY repository secret is missing."
+            exit 1
+          fi
+          if [ -z "${GROQ_API_KEY:-}" ]; then
+            echo "::error::GROQ_API_KEY repository secret is missing. Add a Groq API key in GitHub repository Settings > Secrets and variables > Actions."
             exit 1
           fi
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
@@ -211,9 +216,10 @@ jobs:
             -e OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1 \
             -e OPENAI_COMPATIBLE_API_KEY="$OPENROUTER_API_KEY" \
             -e OPENAI_COMPATIBLE_STRUCTURED_OUTPUTS=true \
+            -e GROQ_API_KEY="$GROQ_API_KEY" \
             -e AI_MODEL=openrouter:google/gemma-4-26b-a4b-it:free \
             -e ANALYZE_JUDGE_MODEL=openrouter:google/gemma-4-26b-a4b-it:free \
-            -e TRANSCRIPTION_MODEL=openrouter:openai/whisper-large-v3-turbo \
+            -e TRANSCRIPTION_MODEL=groq:whisper-large-v3-turbo \
             -e ANALYZE_CONCURRENCY=4 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
