@@ -1,0 +1,121 @@
+name: Reelsaw Large Upload Compatibility Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reelsaw-large-upload-test
+  cancel-in-progress: false
+
+jobs:
+  schema-and-migration:
+    name: Patch and validate Reelsaw upload-size schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: reelsaw
+          POSTGRES_PASSWORD: test-password
+          POSTGRES_DB: reelsaw_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U reelsaw -d reelsaw_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+
+    steps:
+      - name: Checkout agency repository
+        uses: actions/checkout@v4
+        with:
+          ref: clipping
+
+      - name: Checkout pinned Reelsaw v0.58.0 source
+        uses: actions/checkout@v4
+        with:
+          repository: osbytes/reelsaw
+          ref: v0.58.0
+          path: reelsaw-src
+
+      - name: Patch uploads.size_bytes to PostgreSQL bigint
+        working-directory: reelsaw-src
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+
+          schema = Path("apps/server/src/db/schema.ts")
+          source = schema.read_text()
+          old = 'sizeBytes: integer("size_bytes").notNull(),'
+          new = 'sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),'
+          count = source.count(old)
+          if count != 1:
+              raise SystemExit(f"Expected exactly one uploads sizeBytes integer declaration; found {count}")
+          schema.write_text(source.replace(old, new, 1))
+
+          migration = Path("apps/server/drizzle/0072_upload_size_bigint.sql")
+          if migration.exists():
+              raise SystemExit("Migration file already exists; refusing to overwrite")
+          migration.write_text(
+              'ALTER TABLE "uploads" ALTER COLUMN "size_bytes" TYPE bigint USING "size_bytes"::bigint;\n'
+          )
+
+          journal_path = Path("apps/server/drizzle/meta/_journal.json")
+          journal = json.loads(journal_path.read_text())
+          entries = journal["entries"]
+          if any(entry["tag"] == "0072_upload_size_bigint" for entry in entries):
+              raise SystemExit("Migration journal already contains 0072_upload_size_bigint")
+          entries.append({
+              "idx": 72,
+              "version": "7",
+              "when": 1796270400000,
+              "tag": "0072_upload_size_bigint",
+              "breakpoints": True
+          })
+          journal_path.write_text(json.dumps(journal, indent=2) + "\n")
+          print("Patched schema and registered migration 0072_upload_size_bigint")
+          PY
+
+      - name: Install dependencies and typecheck patched server
+        working-directory: reelsaw-src
+        run: |
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          pnpm install --frozen-lockfile
+          pnpm --filter @reelsaw/server typecheck
+
+      - name: Apply migration and prove a 3.2 GiB size fits
+        env:
+          PGPASSWORD: test-password
+        run: |
+          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE TABLE uploads (
+            id text PRIMARY KEY,
+            size_bytes integer NOT NULL
+          );
+          ALTER TABLE uploads ALTER COLUMN size_bytes TYPE bigint USING size_bytes::bigint;
+          INSERT INTO uploads (id, size_bytes) VALUES ('large-video', 3426893742);
+          DO $$
+          DECLARE actual bigint;
+          BEGIN
+            SELECT size_bytes INTO actual FROM uploads WHERE id = 'large-video';
+            IF actual <> 3426893742 THEN
+              RAISE EXCEPTION 'Expected 3426893742 bytes, got %', actual;
+            END IF;
+          END $$;
+          SELECT id, size_bytes FROM uploads;
+          SQL
+
+      - name: Report isolated test scope
+        run: |
+          echo "PASS: Reelsaw v0.58.0 schema patch typechecks."
+          echo "PASS: PostgreSQL bigint migration stores 3,426,893,742 bytes."
+          echo "NOTE: This test does not upload a video or publish a Docker image."
+          echo "The production Cloud Clipper workflow was not modified or invoked."
