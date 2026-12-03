@@ -100,6 +100,7 @@ jobs:
           corepack enable
           corepack prepare pnpm@11.17.0 --activate
           pnpm install --frozen-lockfile
+          pnpm --filter @reelsaw/shared build
           pnpm --filter @reelsaw/server typecheck
 
       - name: Apply migration and store the exact 3.2 GiB size
