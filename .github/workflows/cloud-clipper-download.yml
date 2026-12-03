@@ -286,7 +286,7 @@ jobs:
                   "-b:v", str(video_bps), "-pix_fmt", "yuv420p",
                   "-passlogfile", passlog,
               ]
-              first = common + ["-pass", "1", "-an", "-f", "mp4", "/dev/null"]
+              first = common + ["-pass", "1", "-an", "-f", "null", "/dev/null"]
               second = common + [
                   "-pass", "2", "-map", "0:a:0?", "-c:a", "aac",
                   "-b:a", "128k", "-ac", "2", "-ar", "48000",
@@ -321,7 +321,7 @@ jobs:
               raise SystemExit("Selected Reelsaw input has no readable video stream.")
           print(f"[Prepare] Reelsaw upload input: {selected} ({selected.stat().st_size:,} bytes).")
           with open(__import__("os").environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
-              env.write(f"REELSAW_INPUT={selected}\\n")
+              env.write(f"REELSAW_INPUT={selected}\n")
           PY
 
       - name: Start Reelsaw application container
