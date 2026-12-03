@@ -2,6 +2,10 @@ name: Reelsaw Large Upload Compatibility Test
 
 on:
   workflow_dispatch:
+  push:
+    branches: [clipping]
+    paths:
+      - .github/workflows/reelsaw-large-upload-test.yml
 
 permissions:
   contents: read
@@ -91,27 +95,16 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm --filter @reelsaw/server typecheck
 
-      - name: Apply migration and prove a 3.2 GiB size fits
+      - name: Apply the actual migration and prove a 3.2 GiB size fits
+        working-directory: reelsaw-src
         env:
           PGPASSWORD: test-password
         run: |
-          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 <<'SQL'
-          CREATE TABLE uploads (
-            id text PRIMARY KEY,
-            size_bytes integer NOT NULL
-          );
-          ALTER TABLE uploads ALTER COLUMN size_bytes TYPE bigint USING size_bytes::bigint;
-          INSERT INTO uploads (id, size_bytes) VALUES ('large-video', 3426893742);
-          DO $$
-          DECLARE actual bigint;
-          BEGIN
-            SELECT size_bytes INTO actual FROM uploads WHERE id = 'large-video';
-            IF actual <> 3426893742 THEN
-              RAISE EXCEPTION 'Expected 3426893742 bytes, got %', actual;
-            END IF;
-          END $$;
-          SELECT id, size_bytes FROM uploads;
-          SQL
+          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 -c 'CREATE TABLE uploads (id text PRIMARY KEY, size_bytes integer NOT NULL);'
+          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 -f apps/server/drizzle/0072_upload_size_bigint.sql
+          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 -c "INSERT INTO uploads (id, size_bytes) VALUES ('large-video', 3426893742)"
+          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE actual bigint; BEGIN SELECT size_bytes INTO actual FROM uploads WHERE id = 'large-video'; IF actual <> 3426893742 THEN RAISE EXCEPTION 'Expected 3426893742 bytes, got %', actual; END IF; END \$\$;"
+          psql -h localhost -U reelsaw -d reelsaw_test -c 'SELECT id, size_bytes FROM uploads;'
 
       - name: Report isolated test scope
         run: |
