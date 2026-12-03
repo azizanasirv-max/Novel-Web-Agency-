@@ -168,7 +168,7 @@ jobs:
       - name: Install HTTP client and inspect tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y curl jq
+          sudo apt-get install -y curl jq ffmpeg
           python -m pip install --disable-pip-version-check "requests>=2.31,<3"
           mkdir -p downloads output
 
@@ -373,7 +373,6 @@ jobs:
           name: reelsaw-large-upload-test-report
           path: |
             output/upload-result.json
-            downloads/prepared-size.txt
           if-no-files-found: error
           retention-days: 3
 
