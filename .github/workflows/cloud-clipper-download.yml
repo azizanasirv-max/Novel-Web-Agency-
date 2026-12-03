@@ -239,6 +239,91 @@ jobs:
           ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 downloads/source-video.mp4
           test -s downloads/source-video.mp4
 
+      - name: Prepare Reelsaw-compatible input (compress only when needed)
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+
+          source = Path("downloads/source-video.mp4")
+          compressed = Path("downloads/reelsaw-input.mp4")
+          limit = int(1.5 * 1024**3)       # Stay safely below PostgreSQL's 2 GiB integer ceiling.
+          target = int(1.35 * 1024**3)     # Leave headroom for MP4/container overhead.
+          size = source.stat().st_size
+          print(f"[Prepare] Downloaded source: {size:,} bytes ({size / 1024**3:.2f} GiB).")
+
+          if size <= limit:
+              print("[Prepare] Source is within the 1.5 GiB safety limit; using it unchanged.")
+              selected = source
+          else:
+              print("[Prepare] Source exceeds 1.5 GiB; creating a Reelsaw-compatible H.264/AAC copy.")
+              probe = subprocess.run(
+                  ["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                   "-of", "default=noprint_wrappers=1:nokey=1", str(source)],
+                  check=True, capture_output=True, text=True,
+              )
+              duration = float(probe.stdout.strip())
+              if duration <= 0:
+                  raise SystemExit("Compression stopped: ffprobe returned an invalid duration.")
+
+              # Two-pass bitrate targeting gives a predictable upper-size target.
+              audio_bps = 128_000
+              total_bps = target * 8 / duration
+              video_bps = int(total_bps * 0.96 - audio_bps)
+              if video_bps < 150_000:
+                  raise SystemExit(
+                      f"Compression stopped: source duration ({duration:.1f}s) is too long "
+                      "to fit the safe size target at a viable video bitrate."
+                  )
+              passlog = str(Path.home() / "ffmpeg-reelsaw-pass")
+              scale = "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+
+              common = [
+                  "ffmpeg", "-hide_banner", "-y", "-i", str(source),
+                  "-map", "0:v:0", "-vf", scale,
+                  "-c:v", "libx264", "-preset", "veryfast",
+                  "-b:v", str(video_bps), "-pix_fmt", "yuv420p",
+                  "-passlogfile", passlog,
+              ]
+              first = common + ["-pass", "1", "-an", "-f", "mp4", "/dev/null"]
+              second = common + [
+                  "-pass", "2", "-map", "0:a:0?", "-c:a", "aac",
+                  "-b:a", "128k", "-ac", "2", "-ar", "48000",
+                  "-movflags", "+faststart", str(compressed),
+              ]
+              print(
+                  f"[FFmpeg] Duration={duration:.1f}s; target={target:,} bytes; "
+                  f"video bitrate={video_bps:,} bit/s; max frame=1280x720."
+              )
+              subprocess.run(first, check=True)
+              subprocess.run(second, check=True)
+
+              if not compressed.exists() or compressed.stat().st_size == 0:
+                  raise SystemExit("FFmpeg did not produce a non-empty compressed MP4.")
+              result_size = compressed.stat().st_size
+              print(f"[FFmpeg] Compressed copy: {result_size:,} bytes ({result_size / 1024**3:.2f} GiB).")
+              if result_size >= limit:
+                  raise SystemExit(
+                      f"Compressed file is still too large ({result_size:,} bytes; "
+                      f"limit {limit:,}); refusing to upload it to Reelsaw."
+                  )
+              selected = compressed
+
+          # Confirm that the selected upload contains a readable video stream.
+          metadata = subprocess.run(
+              ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
+               "-of", "json", str(selected)],
+              check=True, capture_output=True, text=True,
+          )
+          streams = json.loads(metadata.stdout).get("streams", [])
+          if not any(stream.get("codec_type") == "video" for stream in streams):
+              raise SystemExit("Selected Reelsaw input has no readable video stream.")
+          print(f"[Prepare] Reelsaw upload input: {selected} ({selected.stat().st_size:,} bytes).")
+          with open(__import__("os").environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"REELSAW_INPUT={selected}\\n")
+          PY
+
       - name: Start Reelsaw application container
         env:
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
@@ -362,7 +447,7 @@ jobs:
           if not api_key or not api_key.startswith("rs_"):
               raise RuntimeError("Reelsaw did not return a usable rs_ API key.")
           headers = {"Authorization": f"Bearer {api_key}", "x-filename": "source-video.mp4"}
-          with Path("downloads/source-video.mp4").open("rb") as source:
+          with Path(os.environ["REELSAW_INPUT"]).open("rb") as source:
               uploaded = requests.post(
                   base + "/api/upload",
                   headers=headers,
