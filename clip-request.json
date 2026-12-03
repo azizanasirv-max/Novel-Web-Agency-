@@ -2,5 +2,5 @@
   "video_url": "https://youtu.be/3JZUYeJrCsg?si=ltMRuKKCDmY2szgs",
   "confirm_rights": true,
   "num_clips": 5,
-  "dispatch_revision": "skopeo-single-layer-transfer"
+  "dispatch_revision": "gzip-layer-conversion"
 }
