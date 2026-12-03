@@ -268,12 +268,12 @@ jobs:
           # layout with gzip layers, then import that Docker-compatible image.
           oci_layout="$RUNNER_TEMP/reelsaw-oci"
           skopeo copy --image-parallel-copies 1 \
-            --dest-compress-format gzip \
+            --dest-compress-format gzip --dest-force-compress-format \
             --override-os linux --override-arch amd64 \
             --src-username "$GITHUB_ACTOR" \
             --src-password "$GITHUB_TOKEN" \
             "docker://$image" "oci:$oci_layout:0.58.0"
-          skopeo copy --image-parallel-copies 1 \
+          skopeo copy --image-parallel-copies 1 --format v2s2 \
             "oci:$oci_layout:0.58.0" "docker-daemon:$image"
           docker run --pull=never -d --name reelsaw-app --network host \
             -e NODE_ENV=production \
