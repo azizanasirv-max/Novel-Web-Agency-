@@ -289,8 +289,8 @@ jobs:
             -e OPENAI_COMPATIBLE_API_KEY="$OPENROUTER_API_KEY" \
             -e OPENAI_COMPATIBLE_STRUCTURED_OUTPUTS=true \
             -e GROQ_API_KEY="$GROQ_API_KEY" \
-            -e AI_MODEL=openrouter:google/gemma-4-26b-a4b-it:free \
-            -e ANALYZE_JUDGE_MODEL=openrouter:google/gemma-4-26b-a4b-it:free \
+            -e AI_MODEL=openrouter:openrouter/free \
+            -e ANALYZE_JUDGE_MODEL=openrouter:openrouter/free \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=4 \
             -e ANALYZE_SCORE_SAMPLES=1 \
