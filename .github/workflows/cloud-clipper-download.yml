@@ -264,12 +264,17 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y skopeo
           image="ghcr.io/osbytes/reelsaw:0.58.0"
+          # First normalize the upstream OCI/zstd layers into a local OCI
+          # layout with gzip layers, then import that Docker-compatible image.
+          oci_layout="$RUNNER_TEMP/reelsaw-oci"
           skopeo copy --image-parallel-copies 1 \
             --dest-compress-format gzip \
             --override-os linux --override-arch amd64 \
             --src-username "$GITHUB_ACTOR" \
             --src-password "$GITHUB_TOKEN" \
-            "docker://$image" "docker-daemon:$image"
+            "docker://$image" "oci:$oci_layout:0.58.0"
+          skopeo copy --image-parallel-copies 1 \
+            "oci:$oci_layout:0.58.0" "docker-daemon:$image"
           docker run --pull=never -d --name reelsaw-app --network host \
             -e NODE_ENV=production \
             -e PORT=3000 \
