@@ -100,20 +100,7 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update
-          sudo apt-get install -y ffmpeg curl jq
-          python - <<'PY'
-          import os
-          from urllib.parse import urlparse
-          if os.getenv("CONFIRM_RIGHTS", "").lower() != "true":
-              raise SystemExit("Confirm that you own this video or have permission to process it.")
-          u = urlparse(os.getenv("VIDEO_URL", "").strip())
-          if u.scheme != "https" or not u.hostname:
-              raise SystemExit("Enter a valid HTTPS video URL.")
-          n = int(float(os.getenv("NUM_CLIPS", "5")))
-          if not 1 <= n <= 10:
-              raise SystemExit("Number of clips must be from 1 to 10.")
-          print(f"Request accepted: {n} clips.")
-          PY
+          sudo apt-get install -y ffmpeg curl jq skopeo
           mkdir -p downloads output/reelsaw-clips
 
       - name: Install Python HTTP client
@@ -126,7 +113,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import os, re
+          import os, re, time
           from pathlib import Path
           from urllib.parse import urlparse
           import requests
@@ -140,18 +127,41 @@ jobs:
           headers = {"Authorization": f"Bearer {key}"}
 
           def api(endpoint, params):
-              r = s.get(f"{root}/{endpoint}", headers=headers, params=params, timeout=(20, 90))
-              try:
-                  data = r.json()
-              except ValueError:
-                  raise RuntimeError(f"SaveAPI {endpoint} returned HTTP {r.status_code} without JSON.")
-              if not r.ok or not data.get("success"):
-                  err = data.get("error") or {}
-                  raise RuntimeError(f"SaveAPI {endpoint}: {err.get('code', r.status_code)} {err.get('message', 'request failed')}")
-              remaining = r.headers.get("X-Credits-Remaining")
-              if remaining:
-                  print(f"[SaveAPI] Credits remaining: {remaining}")
-              return data
+              # The info endpoint is read-only, so transient failures can be retried safely.
+              # Do not automatically repeat create: a timed-out create may already have issued a link.
+              attempts = 5 if endpoint == "info" else 1
+              for attempt in range(1, attempts + 1):
+                  try:
+                      r = s.get(f"{root}/{endpoint}", headers=headers, params=params, timeout=(20, 90))
+                  except requests.RequestException as exc:
+                      if attempt == attempts:
+                          raise RuntimeError(f"SaveAPI {endpoint} network failure after {attempt} attempt(s): {type(exc).__name__}: {exc}") from exc
+                      delay = min(3 * (2 ** (attempt - 1)), 30)
+                      print(f"[SaveAPI] {endpoint} network error ({type(exc).__name__}); retrying in {delay}s ({attempt}/{attempts}).", flush=True)
+                      time.sleep(delay)
+                      continue
+                  retryable = r.status_code in (408, 429, 500, 502, 503, 504)
+                  if retryable and attempt < attempts:
+                      try:
+                          delay = int(r.headers.get("Retry-After", ""))
+                      except ValueError:
+                          delay = min(3 * (2 ** (attempt - 1)), 30)
+                      delay = min(max(delay, 1), 60)
+                      print(f"[SaveAPI] {endpoint} returned HTTP {r.status_code}; retrying in {delay}s ({attempt}/{attempts}).", flush=True)
+                      time.sleep(delay)
+                      continue
+                  try:
+                      data = r.json()
+                  except ValueError:
+                      raise RuntimeError(f"SaveAPI {endpoint} returned non-JSON HTTP {r.status_code}: {r.text[:300]}")
+                  if not r.ok or not data.get("success"):
+                      err = data.get("error") or {}
+                      raise RuntimeError(f"SaveAPI {endpoint}: {err.get('code', r.status_code)} {err.get('message', 'request failed')}")
+                  remaining = r.headers.get("X-Credits-Remaining")
+                  if remaining:
+                      print(f"[SaveAPI] Credits remaining: {remaining}")
+                  return data
+              raise RuntimeError(f"SaveAPI {endpoint} failed after {attempts} attempts.")
 
           print("[SaveAPI] Checking available source renditions...")
           formats = api("info", {"url": url}).get("formats") or []
@@ -177,8 +187,6 @@ jobs:
           if parsed.scheme != "https" or not parsed.hostname:
               raise RuntimeError("SaveAPI did not return a valid HTTPS download URL.")
           destination = Path("downloads/source-video.mp4")
-
-          import time
 
           def stream(src):
               # SaveAPI's tunnel can transiently return 502/504 while its upstream
@@ -261,8 +269,6 @@ jobs:
           # Copy the image into Docker's local image store with a single
           # layer transfer at a time. This avoids concurrent GHCR blob reads,
           # which caused the previous Docker pull to terminate with EOF.
-          sudo apt-get update -qq
-          sudo apt-get install -y skopeo
           image="ghcr.io/osbytes/reelsaw:0.58.0"
           # First normalize the upstream OCI/zstd layers into a local OCI
           # layout with gzip layers, then import that Docker-compatible image.
@@ -297,7 +303,6 @@ jobs:
             -e ANALYZE_PAIRWISE=off \
             -e TRANSCRIBE_CONCURRENCY=3 \
             -e RENDER_CONCURRENCY=2 \
-            -e STAGE_CONCURRENCY=4 \
             -e REFINE_SCENES=true \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
             ghcr.io/osbytes/reelsaw:0.58.0
@@ -477,7 +482,7 @@ jobs:
           for index, clip in enumerate(finished, 1):
               video_url = clip.get("videoUrl")
               if not video_url:
-                  continue
+                  raise RuntimeError(f"Reelsaw marked clip {index} finished but returned no video URL.")
               url = video_url if video_url.startswith("http") else base + video_url
               r = session.get(url, headers={"Authorization": f"Bearer {auth['api_key']}"}, stream=True, timeout=(30, 600))
               if not r.ok:
@@ -494,7 +499,14 @@ jobs:
               raise RuntimeError("Reelsaw returned clips but no MP4 download URLs.")
           PY
           for f in output/reelsaw-clips/*.mp4; do
-            ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$f"
+            test -s "$f"
+            metadata="$(ffprobe -v error -show_entries stream=codec_type,width,height -of json "$f")"
+            if ! printf '%s' "$metadata" | jq -e '.streams | any(.codec_type == "video" and .width == 1080 and .height == 1920)' >/dev/null; then
+              echo "::error::Invalid output video stream or unexpected dimensions in $f (expected 1080x1920)."
+              printf '%s\n' "$metadata"
+              exit 1
+            fi
+            echo "[Validation] $(basename "$f") is a valid 1080x1920 MP4."
           done
 
       - name: Upload final Reelsaw MP4 files
