@@ -303,6 +303,7 @@ jobs:
             -e ANALYZE_PAIRWISE=off \
             -e TRANSCRIBE_CONCURRENCY=3 \
             -e RENDER_CONCURRENCY=2 \
+            -e STAGE_CONCURRENCY=4 \
             -e REFINE_SCENES=true \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
             ghcr.io/osbytes/reelsaw:0.58.0
