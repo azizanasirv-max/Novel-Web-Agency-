@@ -258,11 +258,16 @@ jobs:
           fi
           echo "[Groq] API key accepted; whisper-large-v3 is available."
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
-          # Authenticate to GHCR before pulling. This avoids the anonymous
-          # registry-token path that can terminate manifest requests with EOF.
-          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          # Copy the image into Docker's local image store with a single
+          # layer transfer at a time. This avoids concurrent GHCR blob reads,
+          # which caused the previous Docker pull to terminate with EOF.
+          sudo apt-get update -qq
+          sudo apt-get install -y skopeo
           image="ghcr.io/osbytes/reelsaw:0.58.0"
-          docker pull "$image"
+          skopeo copy --image-parallel-copies 1 \
+            --src-username "$GITHUB_ACTOR" \
+            --src-password "$GITHUB_TOKEN" \
+            "docker://$image" "docker-daemon:$image"
           docker run --pull=never -d --name reelsaw-app --network host \
             -e NODE_ENV=production \
             -e PORT=3000 \
