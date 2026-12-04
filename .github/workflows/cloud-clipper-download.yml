@@ -29,7 +29,7 @@ permissions:
 
 concurrency:
   group: reelsaw-clipper
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   process-video:
@@ -406,77 +406,95 @@ jobs:
           print(f"[Upload] All {len(uploads)} part(s) uploaded.")
           PY
 
-      - name: Process every Reelsaw part and collect rendered clips
+      - name: Create Reelsaw projects, wait using native stages, and collect clips
         env:
           NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
           REELSAW_URL: http://127.0.0.1:3000
         run: |
           set -euo pipefail
           python - <<'PY'
-          import json,os,time
+          import json,os,time,concurrent.futures
           from pathlib import Path
           import requests
-          base=os.environ["REELSAW_URL"]; auth=json.loads(Path("output/reelsaw-auth.json").read_text())
+          base=os.environ["REELSAW_URL"]
+          auth=json.loads(Path("output/reelsaw-auth.json").read_text())
           uploads=auth.get("uploads") or []
           if not uploads: raise RuntimeError("No uploaded source parts.")
-          h={"Authorization":f"Bearer {auth['api_key']}","Accept":"application/json, text/event-stream","Content-Type":"application/json","mcp-protocol-version":"2025-11-25"}
-          s=requests.Session()
+          headers={"Authorization":f"Bearer {auth['api_key']}","Accept":"application/json, text/event-stream","Content-Type":"application/json","mcp-protocol-version":"2025-11-25"}
           def call(name,args):
-              r=s.post(base+"/api/mcp",headers=h,json={"jsonrpc":"2.0","id":int(time.time()*1000)%2000000000,"method":"tools/call","params":{"name":name,"arguments":args}},timeout=(30,900))
-              if not r.ok: raise RuntimeError(f"Reelsaw {name}: HTTP {r.status_code}: {r.text[:1000]}")
+              with requests.Session() as session:
+                  response=session.post(base+"/api/mcp",headers=headers,json={"jsonrpc":"2.0","id":int(time.time()*1000)%2000000000,"method":"tools/call","params":{"name":name,"arguments":args}},timeout=(30,180))
+              if not response.ok: raise RuntimeError(f"Reelsaw {name}: HTTP {response.status_code}: {response.text[:1000]}")
               events=[]
-              for line in r.text.splitlines():
+              for line in response.text.splitlines():
                   if line.startswith("data:"):
                       try: events.append(json.loads(line[5:].strip()))
                       except ValueError: pass
               if not events:
-                  try: events=[r.json()]
-                  except ValueError: raise RuntimeError(f"Reelsaw {name} returned no JSON: {r.text[:1000]}")
+                  try: events=[response.json()]
+                  except ValueError: raise RuntimeError(f"Reelsaw {name} returned no JSON: {response.text[:1000]}")
               result=events[-1].get("result",{})
-              if result.get("isError"): raise RuntimeError("Reelsaw "+name+": "+" ".join(x.get("text","") for x in result.get("content",[])))
+              if result.get("isError"): raise RuntimeError(f"Reelsaw {name}: "+" ".join(x.get("text","") for x in result.get("content",[])))
               txt=next((x.get("text","") for x in result.get("content",[]) if x.get("type")=="text"),"")
               if not txt: return result
               try: return json.loads(txt)
               except ValueError: return {"text":txt}
-          requested=int(float(os.environ.get("NUM_CLIPS","5"))); n=len(uploads)
-          quotas=[max(1,requested//n+(1 if i<requested%n else 0)) for i in range(n)]
-          print(f"[Reelsaw] Clip allocation by part: {quotas}")
-          if requested<n: print("[Reelsaw] At least one clip per part is needed to cover the full source.")
-          out=Path("output/reelsaw-clips"); out.mkdir(parents=True,exist_ok=True)
-          projects=[]; number=0; deadline=time.time()+3.5*60*60
-          for pos,(part,quota) in enumerate(zip(uploads,quotas),1):
-              p=call("create_project",{"uploadId":part["upload_id"],"title":f"SaveAPI Reelsaw job - part {pos:02d} of {n:02d}","settings":{"maxClips":quota}})
-              pid=p.get("id") or (p.get("project") or {}).get("id")
-              if not pid: raise RuntimeError(f"No project id for part {pos}: {json.dumps(p)[:1000]}")
-              projects.append({"part":pos,"project_id":str(pid)})
-              print(f"[Reelsaw] Project created for part {pos}/{n}: {pid}")
+          requested=int(float(os.environ.get("NUM_CLIPS","5")))
+          count=len(uploads)
+          quotas=[max(1,requested//count+(1 if i<requested%count else 0)) for i in range(count)]
+          print(f"[Reelsaw] Creating {count} projects before waiting; clip allocation={quotas}",flush=True)
+          projects=[]
+          for index,(part,quota) in enumerate(zip(uploads,quotas),1):
+              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"maxClips":quota}})
+              project_id=created.get("id") or (created.get("project") or {}).get("id")
+              if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
+              projects.append({"part":index,"project_id":str(project_id)})
+              print(f"[Reelsaw] Created project {project_id} for part {index}/{count}.",flush=True)
+          deadline=time.time()+3.5*60*60
+          output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
+          def process(project):
+              part=project["part"]; pid=project["project_id"]
               while time.time()<deadline:
-                  state=call("get_project",{"id":pid}); status=str(state.get("status","")).lower(); clips=state.get("clips") or []
-                  done=sum(1 for x in clips if str(x.get("status","")).lower() in ("done","complete","completed"))
-                  print(f"[Reelsaw] part={pos}/{n} status={status or 'working'} rendered={done}/{len(clips)}",flush=True)
-                  if status in ("done","complete","completed"): break
-                  if status in ("failed","error","cancelled"): raise RuntimeError(f"Part {pos} failed: {json.dumps(state)[:3000]}")
-                  time.sleep(15)
-              else: raise TimeoutError("Total Reelsaw processing exceeded 3.5 hours.")
-              state=call("get_project",{"id":pid})
-              finished=[x for x in (state.get("clips") or []) if str(x.get("status","")).lower() in ("done","complete","completed")]
-              if not finished: raise RuntimeError(f"Part {pos} completed without clips: {json.dumps(state)[:3000]}")
-              for local,clip in enumerate(finished,1):
-                  v=clip.get("videoUrl")
-                  if not v: raise RuntimeError(f"Part {pos} clip {local} has no videoUrl.")
-                  url=v if v.startswith("http") else base+v
-                  r=s.get(url,headers={"Authorization":f"Bearer {auth['api_key']}"},stream=True,timeout=(30,600))
-                  if not r.ok: raise RuntimeError(f"Clip download failed: HTTP {r.status_code}: {r.text[:300]}")
-                  number+=1; target=out/f"reelsaw_{number:02d}_part_{pos:02d}.mp4"
-                  with target.open("wb") as stream:
-                      for chunk in r.iter_content(1024*1024):
-                          if chunk: stream.write(chunk)
+                  state=call("wait_for_project",{"id":pid,"timeoutSeconds":120})
+                  status=str(state.get("status","")).lower()
+                  stage=state.get("stage") or "working"
+                  progress=state.get("stageProgress")
+                  detail=state.get("stageDetail")
+                  print(f"[Reelsaw] part={part} status={status or 'working'} stage={stage} progress={progress} detail={detail}",flush=True)
+                  if status in ("done","complete","completed","failed","error","cancelled"): break
+              else: raise TimeoutError(f"Project {pid} exceeded the total processing limit.")
+              if status in ("failed","error","cancelled"): raise RuntimeError(f"Reelsaw project {pid} failed: {json.dumps(state)[:2500]}")
+              project_state=call("get_project",{"id":pid})
+              clips=project_state.get("clips") or []
+              ready=[c for c in clips if str(c.get("status","")).lower() in ("done","complete","completed")]
+              if not ready: raise RuntimeError(f"Project {pid} completed without rendered clips: {json.dumps(project_state)[:2500]}")
+              downloaded=[]
+              for clip_summary in ready:
+                  clip_id=clip_summary.get("id")
+                  if not clip_id: raise RuntimeError(f"get_project returned a clip without id: {json.dumps(clip_summary)[:1000]}")
+                  full=call("get_clip",{"id":str(clip_id)})
+                  clip=full.get("clip") if isinstance(full.get("clip"),dict) else full
+                  links=clip.get("links") or {}
+                  video_url=clip.get("videoUrl") or clip.get("downloadUrl") or clip.get("video_url") or links.get("video") or links.get("clip")
+                  if not video_url: raise RuntimeError(f"get_clip for {clip_id} returned no video link: {json.dumps(full)[:1800]}")
+                  if video_url.startswith("/"): video_url=base+video_url
+                  with requests.get(video_url,headers={"Authorization":f"Bearer {auth['api_key']}"},stream=True,timeout=(30,600)) as response:
+                      if not response.ok: raise RuntimeError(f"Clip {clip_id} download failed: HTTP {response.status_code}: {response.text[:300]}")
+                      target=output/f"part_{part:02d}_clip_{str(clip_id)[:12]}.mp4"
+                      with target.open("wb") as stream:
+                          for chunk in response.iter_content(1024*1024):
+                              if chunk: stream.write(chunk)
                   if not target.exists() or target.stat().st_size<50000: raise RuntimeError(f"Clip is empty/too small: {target}")
-                  print(f"[Delivery] {target.name}: {target.stat().st_size:,} bytes")
-          if not list(out.glob("*.mp4")): raise RuntimeError("No MP4 clips downloaded.")
-          Path("output/reelsaw-project-id.txt").write_text("\n".join(f"part {x['part']}: {x['project_id']}" for x in projects))
-          Path("output/reelsaw-projects.json").write_text(json.dumps(projects,indent=2))
-          print(f"[Delivery] Collected {number} clips from {n} source part(s).")
+                  downloaded.append({"clip_id":str(clip_id),"file":str(target),"size_bytes":target.stat().st_size})
+                  print(f"[Delivery] {target.name}: {target.stat().st_size:,} bytes",flush=True)
+              return {"part":part,"project_id":pid,"clips":downloaded}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=len(projects)) as pool:
+              results=list(pool.map(process,projects))
+          all_clips=[clip for result in results for clip in result["clips"]]
+          if not all_clips: raise RuntimeError("No MP4 clips downloaded.")
+          Path("output/reelsaw-project-id.txt").write_text("\n".join(f"part {x['part']}: {x['project_id']}" for x in results))
+          Path("output/reelsaw-projects.json").write_text(json.dumps(results,indent=2))
+          print(f"[Delivery] Collected {len(all_clips)} clips from {len(results)} concurrently processed parts.",flush=True)
           PY
           for f in output/reelsaw-clips/*.mp4; do
             test -s "$f"
