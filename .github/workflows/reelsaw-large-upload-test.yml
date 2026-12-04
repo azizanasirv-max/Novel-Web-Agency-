@@ -20,110 +20,20 @@ on:
 
 permissions:
   contents: read
-  packages: read
 
+# One job, one schema patch, one Reelsaw process, one upload. A newer run replaces an older one.
 concurrency:
   group: reelsaw-large-upload-test
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
-  schema-and-migration:
-    name: Validate bigint schema patch
+  large-original-upload:
+    name: Verify untouched 3+ GiB upload on Reelsaw v0.58.0
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 240
     services:
       postgres:
         image: postgres:17
-        env:
-          POSTGRES_USER: reelsaw
-          POSTGRES_PASSWORD: test-password
-          POSTGRES_DB: reelsaw_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U reelsaw -d reelsaw_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 20
-    steps:
-      - name: Checkout Reelsaw v0.58.0 source
-        uses: actions/checkout@v4
-        with:
-          repository: osbytes/reelsaw
-          ref: v0.58.0
-          path: reelsaw-src
-
-      - name: Patch only uploads.size_bytes and register migration
-        working-directory: reelsaw-src
-        shell: bash
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          import json
-
-          schema = Path("apps/server/src/db/schema.ts")
-          source = schema.read_text()
-          start = source.index('export const uploads = pgTable(')
-          end = source.index('\n);', start) + 3
-          block = source[start:end]
-          old = 'sizeBytes: integer("size_bytes").notNull(),'
-          new = 'sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),'
-          if block.count(old) != 1:
-              raise SystemExit(f"Expected exactly one size_bytes integer in uploads table; found {block.count(old)}")
-          schema.write_text(source[:start] + block.replace(old, new, 1) + source[end:])
-
-          journal_path = Path("apps/server/drizzle/meta/_journal.json")
-          journal = json.loads(journal_path.read_text())
-          entries = journal["entries"]
-          if any(entry["tag"] == "0072_upload_size_bigint" for entry in entries):
-              raise SystemExit("Migration tag already exists")
-          next_idx = max(entry["idx"] for entry in entries) + 1
-          tag = f"{next_idx:04d}_upload_size_bigint"
-          migration = Path(f"apps/server/drizzle/{tag}.sql")
-          migration.write_text(
-              'ALTER TABLE "uploads" ALTER COLUMN "size_bytes" TYPE bigint USING "size_bytes"::bigint;\n'
-          )
-          entries.append({
-              "idx": next_idx,
-              "version": "7",
-              "when": 1796270400000,
-              "tag": tag,
-              "breakpoints": True
-          })
-          journal_path.write_text(json.dumps(journal, indent=2) + "\n")
-          print(f"Patched uploads only; registered {tag}.")
-          PY
-
-      - name: Install dependencies and typecheck patched server
-        working-directory: reelsaw-src
-        run: |
-          corepack enable
-          corepack prepare pnpm@11.17.0 --activate
-          pnpm install --frozen-lockfile
-          pnpm --filter @reelsaw/shared build
-          pnpm --filter @reelsaw/server typecheck
-
-      - name: Apply migration and store the exact 3.2 GiB size
-        working-directory: reelsaw-src
-        env:
-          PGPASSWORD: test-password
-        run: |
-          migration="$(find apps/server/drizzle -maxdepth 1 -name '*_upload_size_bigint.sql' -print -quit)"
-          test -n "$migration"
-          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 -c 'CREATE TABLE uploads (id text PRIMARY KEY, size_bytes integer NOT NULL);'
-          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 -f "$migration"
-          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 -c "INSERT INTO uploads (id, size_bytes) VALUES ('large-video', 3426893742)"
-          psql -h localhost -U reelsaw -d reelsaw_test -v ON_ERROR_STOP=1 -c "DO \$\$ DECLARE actual bigint; BEGIN SELECT size_bytes INTO actual FROM uploads WHERE id = 'large-video'; IF actual <> 3426893742 THEN RAISE EXCEPTION 'Expected 3426893742 bytes, got %', actual; END IF; END \$\$;"
-          psql -h localhost -U reelsaw -d reelsaw_test -c 'SELECT id, size_bytes FROM uploads;'
-
-  video-upload:
-    name: Download original and upload to patched Reelsaw
-    needs: schema-and-migration
-    runs-on: ubuntu-latest
-    timeout-minutes: 180
-    services:
-      postgres:
-        image: postgres:17-alpine
         env:
           POSTGRES_USER: reelsaw
           POSTGRES_PASSWORD: reelsaw-ci
@@ -133,95 +43,227 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U reelsaw -d reelsaw"
           --health-interval 5s
-          --health-timeout 3s
+          --health-timeout 5s
           --health-retries 30
+    env:
+      NODE_ENV: production
+      APP_URL: http://127.0.0.1:3000
+      PORT: "3000"
+      DATABASE_URL: postgres://reelsaw:reelsaw-ci@127.0.0.1:5432/reelsaw
+      DATA_DIR: ${{ runner.temp }}/reelsaw-data
+      STORAGE_DRIVER: local
+      RUN_HTTP: "true"
+      RUN_WORKERS: "false"
+      SIGNUP_MODE: open
+      EMAIL_DRIVER: none
+      REQUIRE_EMAIL_VERIFICATION: "false"
+      MAX_UPLOAD_MB: "4096"
+      MAX_STORAGE_MB: "0"
+      # This is a disposable CI instance; leave a modest disk reserve while still requiring room for the original file.
+      MIN_FREE_DISK_MB: "256"
+
     steps:
-      - name: Validate test URL and rights confirmation
-        id: request
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_URL: ${{ inputs.video_url }}
-          INPUT_RIGHTS: ${{ inputs.confirm_rights }}
+      - name: Checkout exact Reelsaw release
+        uses: actions/checkout@v4
+        with:
+          repository: osbytes/reelsaw
+          ref: v0.58.0
+          path: reelsaw-src
+
+      - name: Set up Node.js and pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: reelsaw-src/pnpm-lock.yaml
+
+      - name: Install runtime and inspection tools
+        working-directory: reelsaw-src
         run: |
           set -euo pipefail
-          if [ "$EVENT_NAME" = "push" ]; then
-            url="https://www.youtube.com/watch?v=kEuX6HyXoEA"
-            rights="true"
-          else
-            url="$INPUT_URL"
-            rights="$INPUT_RIGHTS"
+          sudo apt-get update
+          # ffmpeg package is installed only to obtain ffprobe; no FFmpeg encode/transcode command is used.
+          sudo apt-get install -y curl jq postgresql-client ffmpeg
+          corepack enable
+          corepack prepare pnpm@11.17.0 --activate
+          pnpm install --frozen-lockfile
+          python3 -m pip install --disable-pip-version-check "requests>=2.31,<3"
+          mkdir -p output "${{ runner.temp }}/reelsaw-data"
+
+      - name: Patch only uploads.size_bytes safely and register migration
+        working-directory: reelsaw-src
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import json
+
+          schema_path = Path("apps/server/src/db/schema.ts")
+          source = schema_path.read_text()
+          start = source.find('export const uploads = pgTable(')
+          end = source.find('export const assets = pgTable(', start)
+          if start < 0 or end < 0:
+              raise SystemExit("Could not identify the uploads table boundaries in this Reelsaw release.")
+          block = source[start:end]
+          old = 'sizeBytes: integer("size_bytes").notNull(),'
+          new = 'sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),'
+          if block.count(old) != 1:
+              raise SystemExit(
+                  f"Expected exactly one integer uploads.size_bytes declaration; found {block.count(old)}. "
+                  "Refusing to patch an unexpected schema."
+              )
+          if 'bigint' not in source.split('from "drizzle-orm/pg-core"')[0]:
+              raise SystemExit("Drizzle bigint is not imported; refusing to create an unbuildable patch.")
+          schema_path.write_text(source[:start] + block.replace(old, new, 1) + source[end:])
+
+          journal_path = Path("apps/server/drizzle/meta/_journal.json")
+          journal = json.loads(journal_path.read_text())
+          entries = journal["entries"]
+          next_idx = max(entry["idx"] for entry in entries) + 1
+          tag = f"{next_idx:04d}_upload_size_bigint"
+          migration = Path(f"apps/server/drizzle/{tag}.sql")
+          if migration.exists() or any(entry["tag"] == tag for entry in entries):
+              raise SystemExit(f"Migration already exists: {tag}")
+          migration.write_text(
+              'ALTER TABLE "uploads" ALTER COLUMN "size_bytes" TYPE bigint USING "size_bytes"::bigint;\n'
+          )
+          next_when = max(entry["when"] for entry in entries) + 1
+          entries.append({
+              "idx": next_idx,
+              "version": journal["version"],
+              "when": next_when,
+              "tag": tag,
+              "breakpoints": True,
+          })
+          journal_path.write_text(json.dumps(journal, indent=2) + "\n")
+
+          # Assert the exact intended change and no other size_bytes declaration was edited.
+          patched = schema_path.read_text()
+          patched_start = patched.index('export const uploads = pgTable(')
+          patched_end = patched.index('export const assets = pgTable(', patched_start)
+          patched_block = patched[patched_start:patched_end]
+          if patched_block.count(new) != 1 or old in patched_block:
+              raise SystemExit("Post-patch schema assertion failed.")
+          print(f"Patched uploads.size_bytes only; registered migration {tag}.")
+          PY
+
+      - name: Build and typecheck the patched Reelsaw server
+        working-directory: reelsaw-src
+        run: |
+          set -euo pipefail
+          pnpm --filter @reelsaw/shared build
+          pnpm --filter @reelsaw/server typecheck
+          pnpm --filter @reelsaw/server build
+
+      - name: Start Reelsaw against the isolated PostgreSQL service
+        working-directory: reelsaw-src
+        env:
+          BETTER_AUTH_SECRET: ${{ secrets.REELSAW_TEST_AUTH_SECRET }}
+        run: |
+          set -euo pipefail
+          # Generate an ephemeral auth secret if no dedicated test secret was configured.
+          if [ -z "${BETTER_AUTH_SECRET:-}" ]; then
+            BETTER_AUTH_SECRET="$(openssl rand -base64 48)"
           fi
-          if [ "$rights" != "true" ]; then
-            echo "::error::Explicit permission confirmation is required."
+          export BETTER_AUTH_SECRET
+          nohup node apps/server/dist/main.js > "${{ runner.temp }}/reelsaw-server.log" 2>&1 &
+          echo "$!" > "${{ runner.temp }}/reelsaw-server.pid"
+
+          for i in $(seq 1 120); do
+            code="$(curl -sS -o "${{ runner.temp }}/health.json" -w '%{http_code}' http://127.0.0.1:3000/api/health || true)"
+            if [ "$code" = "200" ] && jq -e '.ok == true' "${{ runner.temp }}/health.json" >/dev/null; then
+              echo "[Reelsaw] HTTP health checks passed."
+              break
+            fi
+            if [ "$i" = "120" ]; then
+              cat "${{ runner.temp }}/reelsaw-server.log"
+              cat "${{ runner.temp }}/health.json" 2>/dev/null || true
+              echo "::error::Reelsaw did not become healthy."
+              exit 1
+            fi
+            sleep 5
+          done
+
+          column_type="$(psql "$DATABASE_URL" -X -A -t -c "SELECT data_type FROM information_schema.columns WHERE table_schema='public' AND table_name='uploads' AND column_name='size_bytes';" | xargs)"
+          if [ "$column_type" != "bigint" ]; then
+            echo "::error::Expected uploads.size_bytes to be bigint after Reelsaw startup migration; got '$column_type'."
             exit 1
           fi
-          python3 - "$url" <<'PY'
-          import sys
-          from urllib.parse import urlparse
-          u = urlparse(sys.argv[1])
-          if u.scheme != "https" or u.hostname not in ("youtube.com", "www.youtube.com", "youtu.be"):
-              raise SystemExit("Only a valid HTTPS YouTube URL is accepted.")
-          PY
-          echo "video_url=$url" >> "$GITHUB_OUTPUT"
-          echo "Permission confirmation accepted."
+          echo "[Database] Reelsaw applied the migration; uploads.size_bytes is bigint."
 
-      - name: Install HTTP client and inspect tools
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y curl jq ffmpeg
-          python -m pip install --disable-pip-version-check "requests>=2.31,<3"
-          mkdir -p downloads output
-
-      - name: Download original MP4 through SaveAPI
+      - name: Download the original video through SaveAPI with safe resume
         env:
-          VIDEO_URL: ${{ steps.request.outputs.video_url }}
+          VIDEO_URL: ${{ inputs.video_url || 'https://www.youtube.com/watch?v=kEuX6HyXoEA' }}
+          CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+          EVENT_NAME: ${{ github.event_name }}
           DLGRAM_API_KEY: ${{ secrets.DLGRAM_API_KEY }}
         run: |
           set -euo pipefail
-          python - <<'PY'
-          import os, re
+          if [ "$EVENT_NAME" = "push" ]; then
+            VIDEO_URL="https://www.youtube.com/watch?v=kEuX6HyXoEA"
+            CONFIRM_RIGHTS="true"
+          fi
+          if [ "$CONFIRM_RIGHTS" != "true" ]; then
+            echo "::error::Explicit permission confirmation is required."
+            exit 1
+          fi
+          export VIDEO_URL
+          python3 - <<'PY'
+          import os, re, time
           from pathlib import Path
           from urllib.parse import urlparse
           import requests
 
+          url = os.environ["VIDEO_URL"]
+          parsed_video = urlparse(url)
+          if parsed_video.scheme != "https" or parsed_video.hostname not in ("youtube.com", "www.youtube.com", "youtu.be"):
+              raise SystemExit("Only a valid HTTPS YouTube URL is accepted.")
           key = os.environ.get("DLGRAM_API_KEY", "").strip()
           if not key:
               raise SystemExit("DLGRAM_API_KEY repository secret is missing.")
+
           session = requests.Session()
-          headers = {"Authorization": f"Bearer {key}"}
+          api_headers = {"Authorization": f"Bearer {key}"}
           root = "https://api.saveapi.org/v1/youtube"
 
           def api(endpoint, params):
-              response = session.get(f"{root}/{endpoint}", headers=headers, params=params, timeout=(20, 120))
+              response = session.get(f"{root}/{endpoint}", headers=api_headers, params=params, timeout=(20, 120))
               try:
                   data = response.json()
               except ValueError:
                   raise RuntimeError(f"SaveAPI {endpoint} returned HTTP {response.status_code}: {response.text[:300]}")
               if not response.ok or not data.get("success"):
                   error = data.get("error") or {}
-                  raise RuntimeError(f"SaveAPI {endpoint}: {error.get('code', response.status_code)} {error.get('message', 'request failed')}")
+                  raise RuntimeError(
+                      f"SaveAPI {endpoint}: {error.get('code', response.status_code)} "
+                      f"{error.get('message', 'request failed')}"
+                  )
               return data
 
-          print("[SaveAPI] Looking up available formats.", flush=True)
-          formats = api("info", {"url": os.environ["VIDEO_URL"]}).get("formats") or []
+          print("[SaveAPI] Looking up formats.", flush=True)
+          formats = api("info", {"url": url}).get("formats") or []
+
           def height(item):
-              match = re.search(r"(\d+)", str(item.get("quality", "")))
+              match = re.search(r"([0-9]+)", str(item.get("quality", "")))
               return int(match.group(1)) if match else -1
+
           candidates = [f for f in formats if f.get("quality") and f.get("type", "video") == "video"]
           if not candidates:
               candidates = [f for f in formats if f.get("quality")]
-          if not candidates:
-              raise RuntimeError("SaveAPI returned no downloadable formats.")
           eligible = [f for f in candidates if 0 < height(f) <= 1080]
+          if not eligible and not candidates:
+              raise RuntimeError("SaveAPI returned no downloadable video formats.")
           chosen = max(eligible or candidates, key=height)
           quality = chosen["quality"]
-          print(f"[SaveAPI] Requesting {quality}.", flush=True)
-          made = api("create", {"url": os.environ["VIDEO_URL"], "quality": quality})
+          print(f"[SaveAPI] Requesting original {quality} MP4 stream.", flush=True)
+          made = api("create", {"url": url, "quality": quality})
           download_url = made.get("url")
-          parsed = urlparse(download_url or "")
-          if parsed.scheme != "https" or not parsed.hostname:
-              raise RuntimeError("SaveAPI returned an invalid download URL.")
+          parsed_download = urlparse(download_url or "")
+          if parsed_download.scheme != "https" or not parsed_download.hostname:
+              raise RuntimeError("SaveAPI returned an invalid HTTPS download URL.")
+
           destination = Path("downloads/source-video.mp4")
+          destination.parent.mkdir(parents=True, exist_ok=True)
           expected_size = None
           for field in ("contentLength", "content_length", "filesize"):
               value = chosen.get(field)
@@ -232,204 +274,250 @@ jobs:
                   except (TypeError, ValueError):
                       pass
 
-          # Resume interrupted transfers only when the origin confirms byte-range support.
-          # The MP4 is written byte-for-byte; no transcoding, remuxing, or compression occurs.
+          # Byte-range resume only; this writes the original response bytes directly to disk.
           max_attempts = 12
           for attempt in range(1, max_attempts + 1):
               offset = destination.stat().st_size if destination.exists() else 0
-              request_headers = {"Range": f"bytes={offset}-"} if offset else {}
+              request_headers = {"Accept-Encoding": "identity"}
+              if offset:
+                  request_headers["Range"] = f"bytes={offset}-"
               try:
-                  with session.get(download_url, headers=request_headers, stream=True,
-                                   timeout=(30, 180)) as response:
+                  with session.get(
+                      download_url, headers=request_headers, stream=True, timeout=(30, 240)
+                  ) as response:
                       if offset:
                           if response.status_code == 200:
-                              # Server ignored Range: restart cleanly rather than append duplicate bytes.
+                              # Range ignored: this response starts at byte zero, so replace rather than append.
                               destination.unlink(missing_ok=True)
                               offset = 0
-                          elif response.status_code != 206:
-                              response.raise_for_status()
-                              raise RuntimeError(f"Range resume expected HTTP 206, got {response.status_code}")
-                          else:
+                              if response.headers.get("Content-Length", "").isdigit():
+                                  expected_size = int(response.headers["Content-Length"])
+                          elif response.status_code == 206:
                               content_range = response.headers.get("Content-Range", "")
-                              match = re.match(r"bytes (\\d+)-(\\d+)/(\\d+|\\*)$", content_range)
+                              match = re.fullmatch(r"bytes ([0-9]+)-([0-9]+)/([0-9]+|\*)", content_range)
                               if not match or int(match.group(1)) != offset:
-                                  raise RuntimeError(f"Invalid Content-Range for resume: {content_range!r}")
+                                  raise RuntimeError(f"Invalid resume Content-Range: {content_range!r}")
                               if match.group(3) != "*":
                                   expected_size = int(match.group(3))
+                          else:
+                              response.raise_for_status()
+                              raise RuntimeError(f"Expected HTTP 206 for resumed download, got {response.status_code}")
                       else:
                           response.raise_for_status()
                           if response.status_code != 200:
-                              raise RuntimeError(f"Initial download expected HTTP 200, got {response.status_code}")
+                              raise RuntimeError(f"Expected HTTP 200 for initial download, got {response.status_code}")
                           if response.headers.get("Content-Length", "").isdigit():
                               expected_size = int(response.headers["Content-Length"])
-                          if response.headers.get("Accept-Ranges", "").lower() != "bytes":
-                              print("[Download] Origin does not advertise byte-range support; will retry a fresh transfer if interrupted.", flush=True)
 
                       mode = "ab" if offset and response.status_code == 206 else "wb"
                       with destination.open(mode) as out:
-                          for chunk in response.iter_content(1024 * 1024):
+                          for chunk in response.iter_content(chunk_size=1024 * 1024):
                               if chunk:
                                   out.write(chunk)
-                                  out.flush()
                   actual_size = destination.stat().st_size
                   if expected_size is not None and actual_size != expected_size:
-                      raise RuntimeError(f"Download size mismatch: expected {expected_size:,}, received {actual_size:,}")
-                  if actual_size == 0:
-                      raise RuntimeError("SaveAPI download was empty.")
+                      raise RuntimeError(f"Transfer incomplete: expected {expected_size:,} bytes, received {actual_size:,}")
+                  if actual_size < 3_000_000_000:
+                      raise RuntimeError(f"Source is only {actual_size:,} bytes; this test requires at least 3,000,000,000 original bytes.")
                   print(f"[Download] Complete: {actual_size:,} bytes.", flush=True)
                   break
               except (requests.RequestException, RuntimeError) as exc:
-                  current_size = destination.stat().st_size if destination.exists() else 0
+                  current = destination.stat().st_size if destination.exists() else 0
                   if attempt == max_attempts:
-                      raise RuntimeError(f"SaveAPI download incomplete after {max_attempts} attempts; retained {current_size:,} bytes. Last error: {exc}") from exc
-                  print(f"[Download] Transfer interrupted at {current_size:,} bytes (attempt {attempt}/{max_attempts}); resuming safely where supported.", flush=True)
-                  import time
-                  time.sleep(min(10, attempt * 2))
+                      raise RuntimeError(f"Download failed after {max_attempts} attempts; retained {current:,} bytes. Last error: {exc}") from exc
+                  print(f"[Download] Interrupted at {current:,} bytes (attempt {attempt}/{max_attempts}); resuming if supported: {exc}", flush=True)
+                  time.sleep(min(15, attempt * 2))
           else:
               raise RuntimeError("SaveAPI download did not complete.")
           PY
-          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 downloads/source-video.mp4
-          test -s downloads/source-video.mp4
 
-      - name: Verify original MP4 without modifying it
+      - name: Verify source integrity and available disk before upload
         run: |
           set -euo pipefail
-          test -s downloads/source-video.mp4
-          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 downloads/source-video.mp4
-          original_size="$(stat -c %s downloads/source-video.mp4)"
-          echo "REELSAW_INPUT=downloads/source-video.mp4" >> "$GITHUB_ENV"
-          echo "ORIGINAL_SIZE=$original_size" >> "$GITHUB_ENV"
-          echo "[Original file] Uploading unchanged source: ${original_size} bytes ($(awk "BEGIN {printf \"%.2f\", ${original_size}/1024/1024/1024}") GiB)."
-          if [ "$original_size" -lt 3000000000 ]; then
-            echo "::warning::The downloaded source is below 3,000,000,000 bytes; this run still tests the original file without compression."
+          test -s reelsaw-src/downloads/source-video.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 reelsaw-src/downloads/source-video.mp4
+          size="$(stat -c %s reelsaw-src/downloads/source-video.mp4)"
+          if [ "$size" -lt 3000000000 ]; then
+            echo "::error::Original file is smaller than the required 3,000,000,000 bytes."
+            exit 1
           fi
+          free_bytes="$(df -B1 "${{ runner.temp }}" | awk 'NR==2 {print $4}')"
+          required_bytes="$((size + 268435456))"
+          if [ "$free_bytes" -lt "$required_bytes" ]; then
+            echo "::error::Insufficient free disk for the original upload test: free=$free_bytes required=$required_bytes."
+            exit 1
+          fi
+          sha256sum reelsaw-src/downloads/source-video.mp4 | tee reelsaw-src/output/source.sha256
+          echo "SOURCE_SIZE=$size" >> "$GITHUB_ENV"
+          echo "[Source] Original MP4 verified; $size bytes. No encoding, compression, remuxing, or file conversion was performed."
 
-      - name: Checkout Reelsaw v0.58.0 source for patched image
-        uses: actions/checkout@v4
-        with:
-          repository: osbytes/reelsaw
-          ref: v0.58.0
-          path: reelsaw-src
-
-      - name: Patch uploads.size_bytes to bigint in the actual Reelsaw image
+      - name: Create test account and upload untouched original MP4
+        id: upload
         working-directory: reelsaw-src
+        env:
+          SOURCE_URL: ${{ inputs.video_url || 'https://www.youtube.com/watch?v=kEuX6HyXoEA' }}
         run: |
           set -euo pipefail
           python3 - <<'PY'
-          from pathlib import Path
-          import json
-          schema = Path("apps/server/src/db/schema.ts")
-          source = schema.read_text()
-          start = source.index('export const uploads = pgTable(')
-          end = source.index('\\n);', start) + 3
-          block = source[start:end]
-          old = 'sizeBytes: integer("size_bytes").notNull(),'
-          new = 'sizeBytes: bigint("size_bytes", { mode: "number" }).notNull(),'
-          if block.count(old) != 1:
-              raise SystemExit(f"Expected one uploads.size_bytes integer, found {block.count(old)}")
-          schema.write_text(source[:start] + block.replace(old, new, 1) + source[end:])
-          journal_path = Path("apps/server/drizzle/meta/_journal.json")
-          journal = json.loads(journal_path.read_text())
-          entries = journal["entries"]
-          next_idx = max(entry["idx"] for entry in entries) + 1
-          tag = f"{next_idx:04d}_upload_size_bigint"
-          if any(entry["tag"] == tag for entry in entries):
-              raise SystemExit(f"Migration already exists: {tag}")
-          Path(f"apps/server/drizzle/{tag}.sql").write_text(
-              'ALTER TABLE "uploads" ALTER COLUMN "size_bytes" TYPE bigint USING "size_bytes"::bigint;\\n'
-          )
-          entries.append({"idx": next_idx, "version": "7", "when": 1796270400000,
-                          "tag": tag, "breakpoints": True})
-          journal_path.write_text(json.dumps(journal, indent=2) + "\\n")
-          print(f"Patched application schema and registered migration {tag}.")
-          PY
-
-      - name: Build isolated patched Reelsaw image
-        working-directory: reelsaw-src
-        run: |
-          set -euo pipefail
-          docker build --pull -t reelsaw-bigint-test:0.58.0 .
-
-      - name: Start isolated patched Reelsaw instance
-        run: |
-          set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/reelsaw-data"
-          docker run --pull=never -d --name reelsaw-app --network host \
-            -e NODE_ENV=production -e PORT=3000 \
-            -e APP_URL=http://127.0.0.1:3000 \
-            -e DATABASE_URL=postgres://reelsaw:reelsaw-ci@127.0.0.1:5432/reelsaw \
-            -e BETTER_AUTH_SECRET="$(openssl rand -base64 36)" \
-            -e DATA_DIR=/data -e SIGNUP_MODE=open -e EMAIL_DRIVER=none \
-            -v "$RUNNER_TEMP/reelsaw-data:/data" reelsaw-bigint-test:0.58.0
-          for i in $(seq 1 90); do
-            if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
-              echo "[Patched Reelsaw] Health check passed; startup migrations have run."
-              exit 0
-            fi
-            sleep 5
-          done
-          docker logs reelsaw-app
-          echo "::error::Patched Reelsaw did not become healthy."
-          exit 1
-
-      - name: Upload untouched original MP4 and verify returned upload ID
-        env:
-          REELSAW_URL: http://127.0.0.1:3000
-        run: |
-          set -euo pipefail
-          python - <<'PY'
-          import json, os, secrets
+          import hashlib, json, os, secrets
           from pathlib import Path
           import requests
 
-          base = os.environ["REELSAW_URL"]
-          session = requests.Session()
-          email = f"upload-test-{secrets.token_hex(8)}@example.invalid"
-          password = secrets.token_urlsafe(32)
-          auth_headers = {"Origin": base, "Referer": base + "/"}
-          signup = session.post(base + "/api/auth/sign-up/email", headers=auth_headers,
-              json={"name": "Large Upload Test", "email": email, "password": password}, timeout=45)
-          if not signup.ok:
-              raise RuntimeError(f"Reelsaw signup failed: HTTP {signup.status_code}: {signup.text[:500]}")
-          key_response = session.post(base + "/api/auth/api-key/create", headers=auth_headers,
-              json={"name": "temporary-large-upload-test"}, timeout=45)
-          if not key_response.ok:
-              raise RuntimeError(f"API key creation failed: HTTP {key_response.status_code}: {key_response.text[:500]}")
-          payload = key_response.json()
-          key = payload.get("key") or (payload.get("data") or {}).get("key")
-          if not key or not key.startswith("rs_"):
-              raise RuntimeError("Reelsaw did not return a valid API key.")
-          file_path = Path(os.environ["REELSAW_INPUT"])
+          base = os.environ["APP_URL"]
+          file_path = Path("downloads/source-video.mp4")
           size = file_path.stat().st_size
-          print(f"[Upload] Sending untouched original file ({size:,} bytes) to patched Reelsaw.", flush=True)
+          session = requests.Session()
+          headers = {"Origin": base, "Referer": base + "/"}
+
+          email = f"upload-test-{secrets.token_hex(10)}@example.com"
+          password = secrets.token_urlsafe(32)
+          signup = session.post(
+              base + "/api/auth/sign-up/email",
+              headers=headers,
+              json={"name": "Large Upload Test", "email": email, "password": password},
+              timeout=(30, 60),
+          )
+          if not signup.ok:
+              raise RuntimeError(f"Reelsaw sign-up failed: HTTP {signup.status_code}: {signup.text[:700]}")
+
+          # Sign-up normally creates a session; explicitly sign in if this release did not set the cookie.
+          session_check = session.get(base + "/api/auth/get-session", headers=headers, timeout=(30, 60))
+          session_data = session_check.json() if session_check.ok else {}
+          if not session_data or not session_data.get("user"):
+              signin = session.post(
+                  base + "/api/auth/sign-in/email",
+                  headers=headers,
+                  json={"email": email, "password": password},
+                  timeout=(30, 60),
+              )
+              if not signin.ok:
+                  raise RuntimeError(
+                      f"Reelsaw sign-in failed after successful sign-up: HTTP {signin.status_code}: {signin.text[:700]}"
+                  )
+              session_check = session.get(base + "/api/auth/get-session", headers=headers, timeout=(30, 60))
+              session_data = session_check.json() if session_check.ok else {}
+          if not session_data or not session_data.get("user"):
+              raise RuntimeError("Could not establish a Reelsaw session; refusing to attempt an unauthenticated upload.")
+
+          digest = hashlib.file_digest(file_path.open("rb"), "sha256").hexdigest()
+          print(f"[Upload] POST /api/upload with the original {size:,}-byte MP4 as a raw request body.", flush=True)
           with file_path.open("rb") as source:
-              response = requests.post(base + "/api/upload",
-                  headers={"Authorization": f"Bearer {key}", "x-filename": "kEuX6HyXoEA.mp4"},
-                  data=source, timeout=(60, 1800))
+              response = session.post(
+                  base + "/api/upload",
+                  headers={
+                      **headers,
+                      "x-filename": "kEuX6HyXoEA.mp4",
+                      "Content-Type": "video/mp4",
+                      "Content-Length": str(size),
+                  },
+                  data=source,
+                  timeout=(60, 1800),
+              )
           if not response.ok:
-              raise RuntimeError(f"Reelsaw upload failed: HTTP {response.status_code}: {response.text[:1000]}")
+              raise RuntimeError(f"Reelsaw upload failed: HTTP {response.status_code}: {response.text[:1200]}")
           result = response.json()
-          upload_id = result.get("uploadId") or (result.get("data") or {}).get("uploadId")
+          upload_id = result.get("uploadId")
           if not upload_id:
               raise RuntimeError(f"Upload response omitted uploadId: {json.dumps(result)[:1000]}")
-          Path("output/upload-result.json").write_text(json.dumps({
-              "upload_id": upload_id, "uploaded_bytes": size, "original_file_uploaded_unchanged": True,
-              "source": "https://www.youtube.com/watch?v=kEuX6HyXoEA"
-          }, indent=2))
-          print(f"[PASS] Reelsaw accepted the file. uploadId={upload_id}; bytes={size:,}")
+          if int(result.get("sizeBytes", -1)) != size:
+              raise RuntimeError(
+                  f"Reelsaw response size mismatch: expected {size:,}, got {result.get('sizeBytes')!r}"
+              )
+
+          report = {
+              "result": "upload_endpoint_accepted_original",
+              "reelsaw_version": "v0.58.0",
+              "source_url": os.environ["SOURCE_URL"],
+              "upload_id": upload_id,
+              "original_bytes": size,
+              "reelsaw_reported_bytes": result["sizeBytes"],
+              "original_sha256": digest,
+              "request": "POST /api/upload; raw application/octet-stream/video-mp4 body",
+              "transformed": False,
+          }
+          Path("output/upload-result.json").write_text(json.dumps(report, indent=2) + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              output.write(f"upload_id={upload_id}\n")
+          print(f"[PASS] Reelsaw accepted the original file; uploadId={upload_id}; bytes={size:,}.", flush=True)
           PY
 
-      - name: Upload test report artifact
+      - name: Verify database row and byte-for-byte stored object
+        env:
+          UPLOAD_ID: ${{ steps.upload.outputs.upload_id }}
+        run: |
+          set -euo pipefail
+          row_json="$(psql "$DATABASE_URL" -X -A -t -v upload_id="$UPLOAD_ID" -c "SELECT json_build_object('size_bytes', size_bytes, 'storage_key', storage_key)::text FROM uploads WHERE id = :'upload_id';")"
+          if [ -z "$row_json" ]; then
+            echo "::error::The upload endpoint returned an ID but no uploads database row exists."
+            exit 1
+          fi
+          printf '%s\n' "$row_json" > reelsaw-src/output/database-row.json
+          python3 - <<'PY'
+          import hashlib, json, os
+          from pathlib import Path
+
+          data_dir = Path(os.environ["DATA_DIR"])
+          report_path = Path("reelsaw-src/output/upload-result.json")
+          report = json.loads(report_path.read_text())
+          row = json.loads(Path("reelsaw-src/output/database-row.json").read_text())
+          expected_size = int(report["original_bytes"])
+          db_size = int(row["size_bytes"])
+          if db_size != expected_size:
+              raise SystemExit(f"Database size mismatch: expected {expected_size:,}, got {db_size:,}")
+
+          storage_key = row["storage_key"]
+          storage_root = (data_dir / "storage").resolve()
+          stored_path = (storage_root / storage_key).resolve()
+          if storage_root not in stored_path.parents:
+              raise SystemExit("Database storage key escaped the configured local storage directory.")
+          if not stored_path.is_file():
+              raise SystemExit(f"Stored object is missing: {stored_path}")
+          stored_size = stored_path.stat().st_size
+          if stored_size != expected_size:
+              raise SystemExit(f"Stored object size mismatch: expected {expected_size:,}, got {stored_size:,}")
+
+          def sha256(path):
+              h = hashlib.sha256()
+              with path.open("rb") as f:
+                  for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+                      h.update(chunk)
+              return h.hexdigest()
+
+          original_path = Path("reelsaw-src/downloads/source-video.mp4")
+          original_hash = sha256(original_path)
+          stored_hash = sha256(stored_path)
+          if stored_hash != original_hash:
+              raise SystemExit("Stored object SHA-256 differs from the original MP4; byte-for-byte check failed.")
+
+          report.update({
+              "database_size_bytes": db_size,
+              "stored_object_size_bytes": stored_size,
+              "stored_object_sha256": stored_hash,
+              "byte_for_byte_storage_verified": True,
+          })
+          report_path.write_text(json.dumps(report, indent=2) + "\n")
+          print(f"[PASS] Database row is bigint and the stored object matches the original SHA-256 ({stored_size:,} bytes).")
+          PY
+
+      - name: Upload diagnostic report and server log
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: reelsaw-large-upload-test-report
           path: |
-            output/upload-result.json
-          if-no-files-found: error
-          retention-days: 3
+            reelsaw-src/output/
+            ${{ runner.temp }}/reelsaw-server.log
+          if-no-files-found: warn
+          retention-days: 7
 
-      - name: Stop isolated Reelsaw container
+      - name: Stop Reelsaw and print final server diagnostics
         if: always()
         run: |
-          docker logs reelsaw-app --tail 200 2>/dev/null || true
-          docker rm -f reelsaw-app 2>/dev/null || true
+          set +e
+          if [ -f "${{ runner.temp }}/reelsaw-server.pid" ]; then
+            kill "$(cat "${{ runner.temp }}/reelsaw-server.pid")" 2>/dev/null
+          fi
+          sleep 2
+          if [ -f "${{ runner.temp }}/reelsaw-server.log" ]; then
+            tail -n 200 "${{ runner.temp }}/reelsaw-server.log"
+          fi
