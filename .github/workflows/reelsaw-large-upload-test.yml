@@ -50,7 +50,7 @@ jobs:
       APP_URL: http://127.0.0.1:3000
       PORT: "3000"
       DATABASE_URL: postgres://reelsaw:reelsaw-ci@127.0.0.1:5432/reelsaw
-      DATA_DIR: ${{ runner.temp }}/reelsaw-data
+      DATA_DIR: /tmp/reelsaw-data
       STORAGE_DRIVER: local
       RUN_HTTP: "true"
       RUN_WORKERS: "false"
@@ -88,7 +88,7 @@ jobs:
           corepack prepare pnpm@11.17.0 --activate
           pnpm install --frozen-lockfile
           python3 -m pip install --disable-pip-version-check "requests>=2.31,<3"
-          mkdir -p output "${{ runner.temp }}/reelsaw-data"
+          mkdir -p output "$DATA_DIR"
 
       - name: Patch only uploads.size_bytes safely and register migration
         working-directory: reelsaw-src
@@ -192,6 +192,7 @@ jobs:
           echo "[Database] Reelsaw applied the migration; uploads.size_bytes is bigint."
 
       - name: Download the original video through SaveAPI with safe resume
+        working-directory: reelsaw-src
         env:
           VIDEO_URL: ${{ inputs.video_url || 'https://www.youtube.com/watch?v=kEuX6HyXoEA' }}
           CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
