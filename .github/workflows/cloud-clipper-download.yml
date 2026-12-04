@@ -239,89 +239,62 @@ jobs:
           ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 downloads/source-video.mp4
           test -s downloads/source-video.mp4
 
-      - name: Prepare Reelsaw-compatible input (compress only when needed)
+      - name: Split large source into Reelsaw-safe parts (stream copy first)
         run: |
           set -euo pipefail
           python - <<'PY'
           import json, subprocess
           from pathlib import Path
-
-          source = Path("downloads/source-video.mp4")
-          compressed = Path("downloads/reelsaw-input.mp4")
-          limit = int(1.5 * 1024**3)       # Stay safely below PostgreSQL's 2 GiB integer ceiling.
-          target = int(1.35 * 1024**3)     # Leave headroom for MP4/container overhead.
-          size = source.stat().st_size
-          print(f"[Prepare] Downloaded source: {size:,} bytes ({size / 1024**3:.2f} GiB).")
-
-          if size <= limit:
-              print("[Prepare] Source is within the 1.5 GiB safety limit; using it unchanged.")
-              selected = source
+          src=Path("downloads/source-video.mp4"); folder=Path("downloads/reelsaw-parts")
+          folder.mkdir(parents=True,exist_ok=True); limit=int(1.5*1024**3); overlap=30.0
+          def dur(p):
+              x=subprocess.run(["ffprobe","-v","error","-show_entries","format=duration","-of","default=noprint_wrappers=1:nokey=1",str(p)],check=True,capture_output=True,text=True)
+              v=float(x.stdout.strip())
+              if v<=0: raise RuntimeError("Invalid duration: "+str(p))
+              return v
+          def split(n,total):
+              for old in folder.glob("part-*.mp4"): old.unlink()
+              width=total/n; out=[]
+              for i in range(n):
+                  core0=i*width; core1=min(total,(i+1)*width)
+                  start=max(0,core0-(overlap if i else 0)); end=min(total,core1+(overlap if i<n-1 else 0))
+                  p=folder/f"part-{i+1:02d}.mp4"
+                  subprocess.run(["ffmpeg","-hide_banner","-loglevel","error","-y","-ss",f"{start:.3f}","-i",str(src),"-t",f"{end-start:.3f}","-map","0","-c","copy","-avoid_negative_ts","make_zero","-movflags","+faststart",str(p)],check=True)
+                  if not p.exists() or not p.stat().st_size: raise RuntimeError("Empty split part: "+str(p))
+                  item={"index":i+1,"path":str(p),"size_bytes":p.stat().st_size,"duration_seconds":dur(p),"source_start_seconds":round(start,3)}
+                  print(f"[Split] {p.name}: {item['size_bytes']:,} bytes ({item['size_bytes']/1024**3:.2f} GiB), {item['duration_seconds']:.1f}s")
+                  out.append(item)
+              return out
+          size=src.stat().st_size; total=dur(src)
+          print(f"[Prepare] Original: {size:,} bytes ({size/1024**3:.2f} GiB), {total:.1f}s.")
+          if size<=limit:
+              parts=[{"index":1,"path":str(src),"size_bytes":size,"duration_seconds":total,"source_start_seconds":0.0}]
+              print("[Prepare] Using original unchanged.")
           else:
-              print("[Prepare] Source exceeds 1.5 GiB; creating a Reelsaw-compatible H.264/AAC copy.")
-              probe = subprocess.run(
-                  ["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                   "-of", "default=noprint_wrappers=1:nokey=1", str(source)],
-                  check=True, capture_output=True, text=True,
-              )
-              duration = float(probe.stdout.strip())
-              if duration <= 0:
-                  raise SystemExit("Compression stopped: ffprobe returned an invalid duration.")
-
-              # Two-pass bitrate targeting gives a predictable upper-size target.
-              audio_bps = 128_000
-              total_bps = target * 8 / duration
-              video_bps = int(total_bps * 0.96 - audio_bps)
-              if video_bps < 150_000:
-                  raise SystemExit(
-                      f"Compression stopped: source duration ({duration:.1f}s) is too long "
-                      "to fit the safe size target at a viable video bitrate."
-                  )
-              passlog = str(Path.home() / "ffmpeg-reelsaw-pass")
-              scale = "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
-
-              common = [
-                  "ffmpeg", "-hide_banner", "-y", "-i", str(source),
-                  "-map", "0:v:0", "-vf", scale,
-                  "-c:v", "libx264", "-preset", "veryfast",
-                  "-b:v", str(video_bps), "-pix_fmt", "yuv420p",
-                  "-passlogfile", passlog,
-              ]
-              first = common + ["-pass", "1", "-an", "-f", "null", "/dev/null"]
-              second = common + [
-                  "-pass", "2", "-map", "0:a:0?", "-c:a", "aac",
-                  "-b:a", "128k", "-ac", "2", "-ar", "48000",
-                  "-movflags", "+faststart", str(compressed),
-              ]
-              print(
-                  f"[FFmpeg] Duration={duration:.1f}s; target={target:,} bytes; "
-                  f"video bitrate={video_bps:,} bit/s; max frame=1280x720."
-              )
-              subprocess.run(first, check=True)
-              subprocess.run(second, check=True)
-
-              if not compressed.exists() or compressed.stat().st_size == 0:
-                  raise SystemExit("FFmpeg did not produce a non-empty compressed MP4.")
-              result_size = compressed.stat().st_size
-              print(f"[FFmpeg] Compressed copy: {result_size:,} bytes ({result_size / 1024**3:.2f} GiB).")
-              if result_size >= limit:
-                  raise SystemExit(
-                      f"Compressed file is still too large ({result_size:,} bytes; "
-                      f"limit {limit:,}); refusing to upload it to Reelsaw."
-                  )
-              selected = compressed
-
-          # Confirm that the selected upload contains a readable video stream.
-          metadata = subprocess.run(
-              ["ffprobe", "-v", "error", "-show_entries", "stream=codec_type,width,height",
-               "-of", "json", str(selected)],
-              check=True, capture_output=True, text=True,
-          )
-          streams = json.loads(metadata.stdout).get("streams", [])
-          if not any(stream.get("codec_type") == "video" for stream in streams):
-              raise SystemExit("Selected Reelsaw input has no readable video stream.")
-          print(f"[Prepare] Reelsaw upload input: {selected} ({selected.stat().st_size:,} bytes).")
-          with open(__import__("os").environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
-              env.write(f"REELSAW_INPUT={selected}\n")
+              print("[Prepare] Trying two stream-copy parts.")
+              parts=split(2,total)
+              if any(p["size_bytes"]>=limit for p in parts):
+                  print("[Prepare] Two-way part exceeds 1.5 GiB; retrying with three.")
+                  parts=split(3,total)
+              if any(p["size_bytes"]>=limit for p in parts):
+                  print("[Prepare] Three-way split still too large; activating last-resort compression.")
+                  target=Path("downloads/reelsaw-compressed-fallback.mp4"); target_bytes=int(1.35*1024**3)
+                  video_bps=int((target_bytes*8/total)*0.96-128000)
+                  if video_bps<150000: raise SystemExit("Cannot safely compress this duration below the upload limit.")
+                  log=str(Path.home()/"ffmpeg-reelsaw-fallback")
+                  scale="scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2"
+                  common=["ffmpeg","-hide_banner","-y","-i",str(src),"-map","0:v:0","-vf",scale,"-c:v","libx264","-preset","veryfast","-b:v",str(video_bps),"-pix_fmt","yuv420p","-passlogfile",log]
+                  subprocess.run(common+["-pass","1","-an","-f","null","/dev/null"],check=True)
+                  subprocess.run(common+["-pass","2","-map","0:a:0?","-c:a","aac","-b:a","128k","-ac","2","-ar","48000","-movflags","+faststart",str(target)],check=True)
+                  if not target.exists() or not target.stat().st_size or target.stat().st_size>=limit: raise SystemExit("Compression fallback did not produce a file below 1.5 GiB.")
+                  parts=[{"index":1,"path":str(target),"size_bytes":target.stat().st_size,"duration_seconds":dur(target),"source_start_seconds":0.0}]
+                  print("[FFmpeg] Fallback complete; original file preserved.")
+          for p in parts:
+              streams=json.loads(subprocess.run(["ffprobe","-v","error","-show_entries","stream=codec_type","-of","json",p["path"]],check=True,capture_output=True,text=True).stdout).get("streams",[])
+              if not any(x.get("codec_type")=="video" for x in streams): raise SystemExit("No video stream: "+p["path"])
+              if p["size_bytes"]>=limit: raise SystemExit("Part exceeds safe upload threshold: "+p["path"])
+          Path("output/reelsaw-parts.json").write_text(json.dumps(parts,indent=2))
+          print(f"[Prepare] {len(parts)} safe part(s) ready; original download untouched.")
           PY
 
       - name: Start Reelsaw application container
@@ -403,186 +376,107 @@ jobs:
           echo "::error::Reelsaw did not become healthy."
           exit 1
 
-      - name: Create temporary Reelsaw API key and upload SaveAPI MP4
+      - name: Create temporary Reelsaw API key and upload every source part
         env:
           REELSAW_URL: http://127.0.0.1:3000
         run: |
           set -euo pipefail
           python - <<'PY'
-          import json, os, secrets, string
+          import json,os,secrets
           from pathlib import Path
           import requests
-
-          base = os.environ["REELSAW_URL"]
-          session = requests.Session()
-          email = f"actions-{secrets.token_hex(8)}@example.invalid"
-          password = secrets.token_urlsafe(32)
-
-          # The first account on a fresh Reelsaw instance becomes its administrator.
-          auth_headers = {
-              "Origin": base,
-              "Referer": base + "/",
-          }
-          signup = session.post(
-              base + "/api/auth/sign-up/email",
-              headers=auth_headers,
-              json={"name": "GitHub Actions", "email": email, "password": password},
-              timeout=45,
-          )
-          if not signup.ok:
-              raise RuntimeError(f"Reelsaw first-account setup failed: HTTP {signup.status_code}: {signup.text[:500]}")
-          key_response = session.post(
-              base + "/api/auth/api-key/create",
-              headers=auth_headers,
-              json={"name": "temporary-github-actions"},
-              timeout=45,
-          )
-          if not key_response.ok:
-              raise RuntimeError(
-                  "Reelsaw API-key creation failed. "
-                  f"HTTP {key_response.status_code}: {key_response.text[:500]}"
-              )
-          key_data = key_response.json()
-          api_key = key_data.get("key") or (key_data.get("data") or {}).get("key")
-          if not api_key or not api_key.startswith("rs_"):
-              raise RuntimeError("Reelsaw did not return a usable rs_ API key.")
-          headers = {"Authorization": f"Bearer {api_key}", "x-filename": "source-video.mp4"}
-          with Path(os.environ["REELSAW_INPUT"]).open("rb") as source:
-              uploaded = requests.post(
-                  base + "/api/upload",
-                  headers=headers,
-                  data=source,
-                  timeout=(60, 1800),
-              )
-          if not uploaded.ok:
-              raise RuntimeError(f"Reelsaw upload failed: HTTP {uploaded.status_code}: {uploaded.text[:500]}")
-          upload_data = uploaded.json()
-          upload_id = upload_data.get("uploadId") or (upload_data.get("data") or {}).get("uploadId")
-          if not upload_id:
-              raise RuntimeError(f"Reelsaw upload response omitted uploadId: {json.dumps(upload_data)[:500]}")
-          Path("output/reelsaw-auth.json").write_text(
-              json.dumps({"api_key": api_key, "upload_id": upload_id}),
-              encoding="utf-8",
-          )
-          print("[Reelsaw] Temporary account and API key created; source MP4 uploaded.")
+          base=os.environ["REELSAW_URL"]; s=requests.Session()
+          h={"Origin":base,"Referer":base+"/"}
+          r=s.post(base+"/api/auth/sign-up/email",headers=h,json={"name":"GitHub Actions","email":f"actions-{secrets.token_hex(8)}@example.invalid","password":secrets.token_urlsafe(32)},timeout=45)
+          if not r.ok: raise RuntimeError(f"Reelsaw signup failed: HTTP {r.status_code}: {r.text[:500]}")
+          r=s.post(base+"/api/auth/api-key/create",headers=h,json={"name":"temporary-github-actions"},timeout=45)
+          if not r.ok: raise RuntimeError(f"API key creation failed: HTTP {r.status_code}: {r.text[:500]}")
+          data=r.json(); key=data.get("key") or (data.get("data") or {}).get("key")
+          if not key or not key.startswith("rs_"): raise RuntimeError("No usable Reelsaw API key returned.")
+          parts=json.loads(Path("output/reelsaw-parts.json").read_text()); uploads=[]
+          for part in parts:
+              p=Path(part["path"]); print(f"[Upload] part {part['index']}/{len(parts)}: {p.name}, {p.stat().st_size:,} bytes",flush=True)
+              with p.open("rb") as stream:
+                  r=s.post(base+"/api/upload",headers={"Authorization":f"Bearer {key}","x-filename":f"source-part-{part['index']:02d}.mp4"},data=stream,timeout=(60,1800))
+              if not r.ok: raise RuntimeError(f"Upload part {part['index']} failed: HTTP {r.status_code}: {r.text[:500]}")
+              body=r.json(); uid=body.get("uploadId") or (body.get("data") or {}).get("uploadId")
+              if not uid: raise RuntimeError(f"Upload part {part['index']} response omitted uploadId: {json.dumps(body)[:500]}")
+              uploads.append({**part,"upload_id":uid}); print(f"[Upload] part {part['index']} accepted.")
+          Path("output/reelsaw-auth.json").write_text(json.dumps({"api_key":key,"uploads":uploads},indent=2))
+          print(f"[Upload] All {len(uploads)} part(s) uploaded.")
           PY
 
-      - name: Run Reelsaw selection, transcription, reframing and rendering
+      - name: Process every Reelsaw part and collect rendered clips
         env:
           NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
           REELSAW_URL: http://127.0.0.1:3000
         run: |
           set -euo pipefail
           python - <<'PY'
-          import json, os, time
+          import json,os,time
           from pathlib import Path
           import requests
-
-          base = os.environ["REELSAW_URL"]
-          auth = json.loads(Path("output/reelsaw-auth.json").read_text())
-          headers = {
-              "Authorization": f"Bearer {auth['api_key']}",
-              "Accept": "application/json, text/event-stream",
-              "Content-Type": "application/json",
-              "mcp-protocol-version": "2025-11-25",
-          }
-          session = requests.Session()
-
-          def call_tool(name, arguments):
-              response = session.post(
-                  base + "/api/mcp",
-                  headers=headers,
-                  json={
-                      "jsonrpc": "2.0",
-                      "id": int(time.time() * 1000) % 2_000_000_000,
-                      "method": "tools/call",
-                      "params": {"name": name, "arguments": arguments},
-                  },
-                  timeout=(30, 900),
-              )
-              if not response.ok:
-                  raise RuntimeError(f"Reelsaw {name} failed: HTTP {response.status_code}: {response.text[:1000]}")
-              payloads = []
-              for line in response.text.splitlines():
+          base=os.environ["REELSAW_URL"]; auth=json.loads(Path("output/reelsaw-auth.json").read_text())
+          uploads=auth.get("uploads") or []
+          if not uploads: raise RuntimeError("No uploaded source parts.")
+          h={"Authorization":f"Bearer {auth['api_key']}","Accept":"application/json, text/event-stream","Content-Type":"application/json","mcp-protocol-version":"2025-11-25"}
+          s=requests.Session()
+          def call(name,args):
+              r=s.post(base+"/api/mcp",headers=h,json={"jsonrpc":"2.0","id":int(time.time()*1000)%2000000000,"method":"tools/call","params":{"name":name,"arguments":args}},timeout=(30,900))
+              if not r.ok: raise RuntimeError(f"Reelsaw {name}: HTTP {r.status_code}: {r.text[:1000]}")
+              events=[]
+              for line in r.text.splitlines():
                   if line.startswith("data:"):
-                      try:
-                          payloads.append(json.loads(line[5:].strip()))
-                      except ValueError:
-                          pass
-              if not payloads:
-                  try:
-                      payloads = [response.json()]
-                  except ValueError:
-                      raise RuntimeError(f"Reelsaw {name} returned no JSON result: {response.text[:1000]}")
-              result = payloads[-1].get("result", {})
-              if result.get("isError"):
-                  message = " ".join(x.get("text", "") for x in result.get("content", []))
-                  raise RuntimeError(f"Reelsaw {name}: {message}")
-              blocks = result.get("content", [])
-              text = next((b.get("text", "") for b in blocks if b.get("type") == "text"), "")
-              if not text:
-                  return result
-              try:
-                  return json.loads(text)
-              except ValueError:
-                  return {"text": text}
-
-          count = int(float(os.environ.get("NUM_CLIPS", "5")))
-          project = call_tool(
-              "create_project",
-              {
-                  "uploadId": auth["upload_id"],
-                  "title": "SaveAPI Reelsaw job",
-                  "settings": {"maxClips": count},
-              },
-          )
-          project_id = project.get("id") or (project.get("project") or {}).get("id")
-          if not project_id:
-              raise RuntimeError(f"Reelsaw did not return a project id: {json.dumps(project)[:1000]}")
-          print(f"[Reelsaw] Project created: {project_id}")
-          Path("output/reelsaw-project-id.txt").write_text(str(project_id))
-
-          deadline = time.time() + 3.5 * 60 * 60
-          while time.time() < deadline:
-              state = call_tool("get_project", {"id": project_id})
-              status = str(state.get("status", "")).lower()
-              clips = state.get("clips") or []
-              done = sum(1 for c in clips if str(c.get("status", "")).lower() in ("done", "complete", "completed"))
-              print(f"[Reelsaw] status={status or 'working'} | rendered clips={done}/{len(clips)}", flush=True)
-              if status in ("done", "complete", "completed"):
-                  break
-              if status in ("failed", "error", "cancelled"):
-                  raise RuntimeError(f"Reelsaw project failed: {json.dumps(state)[:3000]}")
-              time.sleep(15)
-          else:
-              raise TimeoutError("Reelsaw project exceeded the 3.5-hour processing limit.")
-
-          # Refresh the project after completion and download each finished MP4.
-          state = call_tool("get_project", {"id": project_id})
-          clips = state.get("clips") or []
-          finished = [c for c in clips if str(c.get("status", "")).lower() in ("done", "complete", "completed")]
-          if not finished:
-              raise RuntimeError(f"Reelsaw completed without rendered clips: {json.dumps(state)[:3000]}")
-          out = Path("output/reelsaw-clips")
-          out.mkdir(parents=True, exist_ok=True)
-          for index, clip in enumerate(finished, 1):
-              video_url = clip.get("videoUrl")
-              if not video_url:
-                  raise RuntimeError(f"Reelsaw marked clip {index} finished but returned no video URL.")
-              url = video_url if video_url.startswith("http") else base + video_url
-              r = session.get(url, headers={"Authorization": f"Bearer {auth['api_key']}"}, stream=True, timeout=(30, 600))
-              if not r.ok:
-                  raise RuntimeError(f"Could not download Reelsaw clip {index}: HTTP {r.status_code}: {r.text[:300]}")
-              target = out / f"reelsaw_{index:02d}.mp4"
-              with target.open("wb") as f:
-                  for chunk in r.iter_content(1024 * 1024):
-                      if chunk:
-                          f.write(chunk)
-              if not target.exists() or target.stat().st_size < 50000:
-                  raise RuntimeError(f"Reelsaw clip {index} download was empty or too small.")
-              print(f"[Delivery] {target.name}: {target.stat().st_size:,} bytes")
-          if not list(out.glob("*.mp4")):
-              raise RuntimeError("Reelsaw returned clips but no MP4 download URLs.")
+                      try: events.append(json.loads(line[5:].strip()))
+                      except ValueError: pass
+              if not events:
+                  try: events=[r.json()]
+                  except ValueError: raise RuntimeError(f"Reelsaw {name} returned no JSON: {r.text[:1000]}")
+              result=events[-1].get("result",{})
+              if result.get("isError"): raise RuntimeError("Reelsaw "+name+": "+" ".join(x.get("text","") for x in result.get("content",[])))
+              txt=next((x.get("text","") for x in result.get("content",[]) if x.get("type")=="text"),"")
+              if not txt: return result
+              try: return json.loads(txt)
+              except ValueError: return {"text":txt}
+          requested=int(float(os.environ.get("NUM_CLIPS","5"))); n=len(uploads)
+          quotas=[max(1,requested//n+(1 if i<requested%n else 0)) for i in range(n)]
+          print(f"[Reelsaw] Clip allocation by part: {quotas}")
+          if requested<n: print("[Reelsaw] At least one clip per part is needed to cover the full source.")
+          out=Path("output/reelsaw-clips"); out.mkdir(parents=True,exist_ok=True)
+          projects=[]; number=0; deadline=time.time()+3.5*60*60
+          for pos,(part,quota) in enumerate(zip(uploads,quotas),1):
+              p=call("create_project",{"uploadId":part["upload_id"],"title":f"SaveAPI Reelsaw job - part {pos:02d} of {n:02d}","settings":{"maxClips":quota}})
+              pid=p.get("id") or (p.get("project") or {}).get("id")
+              if not pid: raise RuntimeError(f"No project id for part {pos}: {json.dumps(p)[:1000]}")
+              projects.append({"part":pos,"project_id":str(pid)})
+              print(f"[Reelsaw] Project created for part {pos}/{n}: {pid}")
+              while time.time()<deadline:
+                  state=call("get_project",{"id":pid}); status=str(state.get("status","")).lower(); clips=state.get("clips") or []
+                  done=sum(1 for x in clips if str(x.get("status","")).lower() in ("done","complete","completed"))
+                  print(f"[Reelsaw] part={pos}/{n} status={status or 'working'} rendered={done}/{len(clips)}",flush=True)
+                  if status in ("done","complete","completed"): break
+                  if status in ("failed","error","cancelled"): raise RuntimeError(f"Part {pos} failed: {json.dumps(state)[:3000]}")
+                  time.sleep(15)
+              else: raise TimeoutError("Total Reelsaw processing exceeded 3.5 hours.")
+              state=call("get_project",{"id":pid})
+              finished=[x for x in (state.get("clips") or []) if str(x.get("status","")).lower() in ("done","complete","completed")]
+              if not finished: raise RuntimeError(f"Part {pos} completed without clips: {json.dumps(state)[:3000]}")
+              for local,clip in enumerate(finished,1):
+                  v=clip.get("videoUrl")
+                  if not v: raise RuntimeError(f"Part {pos} clip {local} has no videoUrl.")
+                  url=v if v.startswith("http") else base+v
+                  r=s.get(url,headers={"Authorization":f"Bearer {auth['api_key']}"},stream=True,timeout=(30,600))
+                  if not r.ok: raise RuntimeError(f"Clip download failed: HTTP {r.status_code}: {r.text[:300]}")
+                  number+=1; target=out/f"reelsaw_{number:02d}_part_{pos:02d}.mp4"
+                  with target.open("wb") as stream:
+                      for chunk in r.iter_content(1024*1024):
+                          if chunk: stream.write(chunk)
+                  if not target.exists() or target.stat().st_size<50000: raise RuntimeError(f"Clip is empty/too small: {target}")
+                  print(f"[Delivery] {target.name}: {target.stat().st_size:,} bytes")
+          if not list(out.glob("*.mp4")): raise RuntimeError("No MP4 clips downloaded.")
+          Path("output/reelsaw-project-id.txt").write_text("\n".join(f"part {x['part']}: {x['project_id']}" for x in projects))
+          Path("output/reelsaw-projects.json").write_text(json.dumps(projects,indent=2))
+          print(f"[Delivery] Collected {number} clips from {n} source part(s).")
           PY
           for f in output/reelsaw-clips/*.mp4; do
             test -s "$f"
@@ -602,6 +496,8 @@ jobs:
           path: |
             output/reelsaw-clips/*.mp4
             output/reelsaw-project-id.txt
+            output/reelsaw-projects.json
+            output/reelsaw-parts.json
           if-no-files-found: error
           retention-days: 3
 
