@@ -223,7 +223,7 @@ jobs:
               raise RuntimeError("SaveAPI returned an invalid download URL.")
           destination = Path("downloads/source-video.mp4")
           expected_size = None
-          for field in ("filesize", "filesize_approx", "contentLength", "content_length"):
+          for field in ("contentLength", "content_length", "filesize"):
               value = chosen.get(field)
               if value:
                   try:
@@ -283,9 +283,6 @@ jobs:
                   if attempt == max_attempts:
                       raise RuntimeError(f"SaveAPI download incomplete after {max_attempts} attempts; retained {current_size:,} bytes. Last error: {exc}") from exc
                   print(f"[Download] Transfer interrupted at {current_size:,} bytes (attempt {attempt}/{max_attempts}); resuming safely where supported.", flush=True)
-                  # If a server does not support ranges, a partial file cannot be appended safely.
-                  if current_size and "Range" not in locals():
-                      destination.unlink(missing_ok=True)
                   import time
                   time.sleep(min(10, attempt * 2))
           else:
