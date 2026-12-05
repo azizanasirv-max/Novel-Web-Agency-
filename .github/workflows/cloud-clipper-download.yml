@@ -327,7 +327,7 @@ jobs:
           # Copy the image into Docker's local image store with a single
           # layer transfer at a time. This avoids concurrent GHCR blob reads,
           # which caused the previous Docker pull to terminate with EOF.
-          image="ghcr.io/osbytes/reelsaw:0.58.0"
+          image="ghcr.io/osbytes/reelsaw:0.59.1"
           # First normalize the upstream OCI/zstd layers into a local OCI
           # layout with gzip layers, then import that Docker-compatible image.
           oci_layout="$RUNNER_TEMP/reelsaw-oci"
@@ -336,9 +336,9 @@ jobs:
             --override-os linux --override-arch amd64 \
             --src-username "$GITHUB_ACTOR" \
             --src-password "$GITHUB_TOKEN" \
-            "docker://$image" "oci:$oci_layout:0.58.0"
+            "docker://$image" "oci:$oci_layout:0.59.1"
           skopeo copy --image-parallel-copies 1 --format v2s2 \
-            "oci:$oci_layout:0.58.0" "docker-daemon:$image"
+            "oci:$oci_layout:0.59.1" "docker-daemon:$image"
           docker run --pull=never -d --name reelsaw-app --network host \
             -e NODE_ENV=production \
             -e PORT=3000 \
@@ -357,14 +357,19 @@ jobs:
             -e ANALYZE_JUDGE_MODEL=openrouter:meta-llama/llama-4-scout \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=4 \
+            -e ANALYZE_JUDGE_MODEL=openrouter:google/gemini-2.5-flash \
             -e ANALYZE_SCORE_SAMPLES=3 \
             -e ANALYZE_PAIRWISE=on \
+            -e ANALYZE_PAIRWISE_PASSES=3 \
+            -e ANALYZE_SCORE_RULE=relative \
+            -e ANALYZE_MIN_SCORE_FLOOR=25 \
+            -e ANALYZE_SCORE_MAD_K=1 \
             -e TRANSCRIBE_CONCURRENCY=3 \
             -e RENDER_CONCURRENCY=2 \
             -e STAGE_CONCURRENCY=4 \
             -e REFINE_SCENES=true \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
-            ghcr.io/osbytes/reelsaw:0.58.0
+            ghcr.io/osbytes/reelsaw:0.59.1
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
               echo "[Reelsaw] Health check passed."
@@ -441,30 +446,36 @@ jobs:
               except ValueError: return {"text":txt}
           requested=int(float(os.environ.get("NUM_CLIPS","5")))
           count=len(uploads)
-          quotas=[max(1,requested//count+(1 if i<requested%count else 0)) for i in range(count)]
-          print(f"[Reelsaw] Creating {count} projects before waiting; clip allocation={quotas}",flush=True)
+          print(f"[Reelsaw] Creating {count} source-part projects in automatic quality-gated mode; requested count is a preference, not a quota.",flush=True)
           selection_instructions = (
-              "Select for short-form viral potential, not merely for interesting speech. Prioritize an immediate "
-              "1-3 second hook, curiosity, conflict, surprise, strong emotion, humor, a memorable story, a useful "
-              "insight, a bold defensible opinion, or a visually understandable gameplay/action payoff. Judge whether "
-              "a viewer who has never seen the source would stop scrolling, understand the moment, watch to the end, "
-              "and plausibly comment, share, or save it. Prefer high-retention moments with a clear setup and payoff. "
-              "Start at the earliest words needed for context, but remove dead air and unnecessary setup; never begin "
-              "mid-sentence or after the key hook. End only after the complete thought, punchline, reveal, reaction, "
-              "or action payoff has landed; do not cut off a sentence, joke, explanation, or unresolved action. "
-              "Reject clips that need missing context, repeat the same point, rely only on loudness, or are ordinary "
-              "conversation without a strong audience payoff. Avoid intros, outros, sponsor reads, housekeeping, "
-              "and calls to like or subscribe. Prefer distinct high-quality moments over filling the requested count. "
-              "For gameplay, demonstrations, and reaction footage, include the visual lead-in and payoff needed to "
-              "understand what happened. Do not invent context or exaggerate the speaker's meaning."
+              "Act as a rigorous short-form editorial team, not a transcript summarizer. Discover multiple candidate "
+              "moments across the full available source, including its middle and ending; do not over-focus on the opening. "
+              "Map the transcript into topic/conversation segments with overlap, collect standalone moments from each, "
+              "pool and deduplicate overlapping or repetitive candidates, then rank the strongest moments. Do not "
+              "treat the requested clip count as a target to fill: quality-gate weak candidates and return fewer clips "
+              "when the source does not contain enough post-worthy moments. Prioritize a genuinely compelling first "
+              "1-3 seconds: a provocative claim, unusual question, surprising reveal, conflict, high-stakes moment, "
+              "humor, emotional reaction, or immediately understandable action. Evaluate the whole arc: hook, clarity, "
+              "context, progression, payoff, shareability and whether a viewer unfamiliar with the creator would care. "
+              "Prefer a complete mini-story or a strong self-contained idea over a sentence that merely sounds exciting. "
+              "For podcasts, prioritize specific opinions with reasoning, vivid stories, meaningful disagreement, useful "
+              "insights, surprising admissions and memorable exchanges; reject generic agreement, rambling, repeated "
+              "points and context-dependent inside jokes. For streams and gameplay, prioritize an understandable "
+              "situation, visible action, genuine reaction and payoff; include the visual lead-in needed to understand "
+              "the event, and reject random shouting or ordinary gameplay without a distinctive moment. Start at the "
+              "earliest necessary context without dead air; never start mid-sentence or after the hook. End after the "
+              "complete punchline, reveal, reaction, conclusion or action payoff; never cut off a thought or explanation. "
+              "Avoid intros, outros, sponsor reads, housekeeping, self-promotion and like/subscribe requests. Prefer "
+              "distinct moments from different parts of the source. Do not invent context, exaggerate meaning, or select "
+              "a moment solely because it is loud, emotional or controversial."
           )
           projects=[]
-          for index,(part,quota) in enumerate(zip(uploads,quotas),1):
-              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"maxClips":quota,"shape":"9:16","reframe":"auto","instructions":selection_instructions}})
+          for index,part in enumerate(uploads,1):
+              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","instructions":selection_instructions}})
               project_id=created.get("id") or (created.get("project") or {}).get("id")
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
-              print(f"[Reelsaw] Created project {project_id} for part {index}/{count}.",flush=True)
+              print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
           deadline=time.time()+3.5*60*60
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           def process(project):
