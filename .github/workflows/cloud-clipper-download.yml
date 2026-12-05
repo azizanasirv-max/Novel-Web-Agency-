@@ -357,8 +357,8 @@ jobs:
             -e ANALYZE_JUDGE_MODEL=openrouter:meta-llama/llama-4-scout \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=4 \
-            -e ANALYZE_SCORE_SAMPLES=1 \
-            -e ANALYZE_PAIRWISE=off \
+            -e ANALYZE_SCORE_SAMPLES=3 \
+            -e ANALYZE_PAIRWISE=on \
             -e TRANSCRIBE_CONCURRENCY=3 \
             -e RENDER_CONCURRENCY=2 \
             -e STAGE_CONCURRENCY=4 \
@@ -443,9 +443,24 @@ jobs:
           count=len(uploads)
           quotas=[max(1,requested//count+(1 if i<requested%count else 0)) for i in range(count)]
           print(f"[Reelsaw] Creating {count} projects before waiting; clip allocation={quotas}",flush=True)
+          selection_instructions = (
+              "Select for short-form viral potential, not merely for interesting speech. Prioritize an immediate "
+              "1-3 second hook, curiosity, conflict, surprise, strong emotion, humor, a memorable story, a useful "
+              "insight, a bold defensible opinion, or a visually understandable gameplay/action payoff. Judge whether "
+              "a viewer who has never seen the source would stop scrolling, understand the moment, watch to the end, "
+              "and plausibly comment, share, or save it. Prefer high-retention moments with a clear setup and payoff. "
+              "Start at the earliest words needed for context, but remove dead air and unnecessary setup; never begin "
+              "mid-sentence or after the key hook. End only after the complete thought, punchline, reveal, reaction, "
+              "or action payoff has landed; do not cut off a sentence, joke, explanation, or unresolved action. "
+              "Reject clips that need missing context, repeat the same point, rely only on loudness, or are ordinary "
+              "conversation without a strong audience payoff. Avoid intros, outros, sponsor reads, housekeeping, "
+              "and calls to like or subscribe. Prefer distinct high-quality moments over filling the requested count. "
+              "For gameplay, demonstrations, and reaction footage, include the visual lead-in and payoff needed to "
+              "understand what happened. Do not invent context or exaggerate the speaker's meaning."
+          )
           projects=[]
           for index,(part,quota) in enumerate(zip(uploads,quotas),1):
-              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"maxClips":quota}})
+              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"maxClips":quota,"shape":"9:16","reframe":"auto","instructions":selection_instructions}})
               project_id=created.get("id") or (created.get("project") or {}).get("id")
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
@@ -474,6 +489,39 @@ jobs:
                   if not clip_id: raise RuntimeError(f"get_project returned a clip without id: {json.dumps(clip_summary)[:1000]}")
                   full=call("get_clip",{"id":str(clip_id)})
                   clip=full.get("clip") if isinstance(full.get("clip"),dict) else full
+                  # Keep Reelsaw's scene-by-scene automatic face/split/stack layouts, but replace
+                  # only its "fit" sections (whole 16:9 frame on a blurred 9:16 background) with
+                  # a centre crop. This removes blurred top/bottom padding without flattening the
+                  # rest of the clip into one framing mode.
+                  detected=clip.get("layoutSegments") or []
+                  fit_sections=[]
+                  for segment in detected:
+                      mode=str(segment.get("layout","")).lower()
+                      if mode in ("fit","none"):
+                          start=segment.get("start"); end=segment.get("end")
+                          if start is not None and end is not None and float(end)>float(start):
+                              fit_sections.append({"start":float(start),"end":float(end),"mode":"center"})
+                  if fit_sections:
+                      print(f"[Framing] Replacing {len(fit_sections)} blurred whole-frame section(s) with vertical centre crops; other scenes remain automatic.",flush=True)
+                      changed=call("update_clip",{"id":str(clip_id),"layoutSections":fit_sections})
+                      if changed.get("isError"):
+                          raise RuntimeError(f"Could not apply no-blur framing to clip {clip_id}: {json.dumps(changed)[:1200]}")
+                      rerender_deadline=time.time()+20*60
+                      while time.time()<rerender_deadline:
+                          refreshed=call("get_clip",{"id":str(clip_id)})
+                          current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
+                          clip_status=str(current_clip.get("status","")).lower()
+                          if clip_status in ("done","complete","completed"):
+                              clip=current_clip
+                              break
+                          if clip_status in ("failed","error","cancelled"):
+                              raise RuntimeError(f"Framing re-render failed for clip {clip_id}: {json.dumps(current_clip)[:1500]}")
+                          print(f"[Framing] Clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
+                          time.sleep(5)
+                      else:
+                          raise TimeoutError(f"Clip {clip_id} did not finish its framing re-render within 20 minutes.")
+                  else:
+                      print(f"[Framing] Clip {clip_id}: no blurred whole-frame sections detected; automatic framing retained.",flush=True)
                   links=clip.get("links") or {}
                   video_url=clip.get("videoUrl") or clip.get("downloadUrl") or clip.get("video_url") or links.get("video") or links.get("clip")
                   if not video_url: raise RuntimeError(f"get_clip for {clip_id} returned no video link: {json.dumps(full)[:1800]}")
