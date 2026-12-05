@@ -494,16 +494,24 @@ jobs:
                   # a centre crop. This removes blurred top/bottom padding without flattening the
                   # rest of the clip into one framing mode.
                   detected=clip.get("layoutSegments") or []
-                  fit_sections=[]
+                  framing_sections=[]
+                  replaced_fit=0
                   for segment in detected:
                       mode=str(segment.get("layout","")).lower()
+                      start=segment.get("start"); end=segment.get("end")
+                      if start is None or end is None or float(end)<=float(start):
+                          continue
                       if mode in ("fit","none"):
-                          start=segment.get("start"); end=segment.get("end")
-                          if start is not None and end is not None and float(end)>float(start):
-                              fit_sections.append({"start":float(start),"end":float(end),"mode":"center"})
-                  if fit_sections:
-                      print(f"[Framing] Replacing {len(fit_sections)} blurred whole-frame section(s) with vertical centre crops; other scenes remain automatic.",flush=True)
-                      changed=call("update_clip",{"id":str(clip_id),"layoutSections":fit_sections})
+                          # Do not shrink a landscape frame onto a blurred canvas: fill 9:16
+                          # with a centre crop for this scene only.
+                          mode="center"
+                          replaced_fit+=1
+                      if mode not in ("auto","face","split","stack","fit","center"):
+                          mode="auto"
+                      framing_sections.append({"start":float(start),"end":float(end),"mode":mode})
+                  if replaced_fit:
+                      print(f"[Framing] Replacing {replaced_fit} blurred whole-frame section(s) with vertical crops; preserving {len(framing_sections)-replaced_fit} detected face/split/stack/subject sections scene by scene.",flush=True)
+                      changed=call("update_clip",{"id":str(clip_id),"layoutSections":framing_sections})
                       if changed.get("isError"):
                           raise RuntimeError(f"Could not apply no-blur framing to clip {clip_id}: {json.dumps(changed)[:1200]}")
                       rerender_deadline=time.time()+20*60
