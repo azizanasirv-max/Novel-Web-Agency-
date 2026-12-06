@@ -2,5 +2,5 @@
   "video_url": "https://www.youtube.com/watch?v=1M5JCzaHF3o",
   "confirm_rights": true,
   "num_clips": 5,
-  "dispatch_revision": "boundary-fallback-v4-double-coverage-2026-12-06"
+  "dispatch_revision": "groq-gpt-oss-120b-boundary-test-2026-12-06"
 }
