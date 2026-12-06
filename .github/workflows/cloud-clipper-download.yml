@@ -357,7 +357,6 @@ jobs:
             -e ANALYZE_JUDGE_MODEL=openrouter:meta-llama/llama-4-scout \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=4 \
-            -e ANALYZE_JUDGE_MODEL=openrouter:google/gemini-2.5-flash \
             -e ANALYZE_SCORE_SAMPLES=3 \
             -e ANALYZE_PAIRWISE=on \
             -e ANALYZE_PAIRWISE_PASSES=3 \
@@ -448,28 +447,54 @@ jobs:
           count=len(uploads)
           print(f"[Reelsaw] Creating {count} source-part projects in automatic quality-gated mode; requested count is a preference, not a quota.",flush=True)
           selection_instructions = (
-              "Act as a rigorous short-form editorial team, not a transcript summarizer. Discover multiple candidate "
-              "moments across the full available source, including its middle and ending; do not over-focus on the opening. "
-              "Map the transcript into topic/conversation segments with overlap, collect standalone moments from each, "
-              "pool and deduplicate overlapping or repetitive candidates, then rank the strongest moments. Do not "
-              "treat the requested clip count as a target to fill: quality-gate weak candidates and return fewer clips "
-              "when the source does not contain enough post-worthy moments. Prioritize a genuinely compelling first "
-              "1-3 seconds: a provocative claim, unusual question, surprising reveal, conflict, high-stakes moment, "
-              "humor, emotional reaction, or immediately understandable action. Evaluate the whole arc: hook, clarity, "
-              "context, progression, payoff, shareability and whether a viewer unfamiliar with the creator would care. "
-              "Prefer a complete mini-story or a strong self-contained idea over a sentence that merely sounds exciting. "
-              "For podcasts, prioritize specific opinions with reasoning, vivid stories, meaningful disagreement, useful "
-              "insights, surprising admissions and memorable exchanges; reject generic agreement, rambling, repeated "
-              "points and context-dependent inside jokes. For streams and gameplay, prioritize an understandable "
-              "situation, visible action, genuine reaction and payoff; include the visual lead-in needed to understand "
-              "the event, and reject random shouting or ordinary gameplay without a distinctive moment. Start at the "
-              "earliest necessary context without dead air; never start mid-sentence or after the hook. End after the "
-              "complete punchline, reveal, reaction, conclusion or action payoff; never cut off a thought or explanation. "
-              "Avoid intros, outros, sponsor reads, housekeeping, self-promotion and like/subscribe requests. Prefer "
-              "distinct moments from different parts of the source. Do not invent context, exaggerate meaning, or select "
-              "a moment solely because it is loud, emotional or controversial."
+              "V3 EDITORIAL SELECTION DIRECTIVE. Act as a senior short-form editor selecting moments for "
+              "strangers on TikTok and YouTube Shorts, not as a transcript summarizer. Analyze the entire "
+              "available source from beginning to end. Do not favor the opening, the loudest section, the "
+              "most recent section, or the first candidates found. Build a broad candidate pool across every "
+              "topic/conversation segment, including the middle and ending; then deduplicate, score, compare, "
+              "and retain only moments that independently deserve publication.\n\n"
+              "SCORE EACH CANDIDATE OUT OF 100 using these editorial priorities: (1) immediate hook and "
+              "curiosity in the first 1-3 seconds: 25 points; (2) standalone clarity for a viewer with no "
+              "prior context: 20 points; (3) complete story, explanation, exchange, or action with a satisfying "
+              "payoff: 20 points; (4) originality, specificity, insight, surprise, or entertainment value: "
+              "15 points; (5) emotional impact, humor, tension, disagreement, or shareability: 10 points; "
+              "(6) clean audio and useful visual information: 10 points. A high score requires evidence in "
+              "the actual moment, not a promising topic or an imagined viral outcome.\n\n"
+              "HOOK TEST: the opening must make a new viewer want the next sentence or action immediately. "
+              "Prefer a bold but accurate claim, unusual question, surprising admission, concrete problem, "
+              "unexpected reaction, sharp disagreement, or visually legible action. Reject slow introductions, "
+              "greetings, throat-clearing, vague statements, generic questions, contextless pronouns, and hooks "
+              "that promise something the clip never delivers. Do not fabricate or rewrite what the speaker said.\n\n"
+              "COMPLETENESS TEST: include the minimum setup needed to understand who/what is being discussed, "
+              "preserve the reasoning or sequence that makes the moment meaningful, and end only after the "
+              "answer, punchline, reveal, reaction, or action payoff has landed. Never begin mid-word or mid-"
+              "sentence, remove a necessary question, cut away before the explanation, or end on an unfinished "
+              "thought. Trim dead air and repetition without damaging natural speech. Prefer a complete 20-60 "
+              "second mini-story or argument; go shorter only when the moment is genuinely complete.\n\n"
+              "PODCAST CRITERIA: favor specific opinions supported by reasoning, vivid personal stories, "
+              "surprising admissions, useful advice with concrete detail, memorable back-and-forth, genuine "
+              "disagreement, and funny exchanges with a clear payoff. A topic being controversial is not enough. "
+              "Reject generic agreement, repeated talking points, long setup with a weak conclusion, inside jokes "
+              "that outsiders cannot understand, and clips whose meaning depends on unseen earlier discussion.\n\n"
+              "STREAM/GAMEPLAY CRITERIA: favor a visible and understandable situation, a clear objective or "
+              "stakes, meaningful on-screen action, authentic streamer reaction, and a payoff viewers can see "
+              "or hear. Keep enough visual lead-in to explain what happened. Reject ordinary gameplay, random "
+              "shouting, isolated reactions, long stretches with no meaningful change, or moments where the "
+              "important event is off-screen and unexplained. The creator/streamer should remain the clear focus.\n\n"
+              "REJECTION AND PENALTIES: reject sponsor reads, ads, intros/outros, housekeeping, self-promotion, "
+              "requests to like/subscribe, dead air, technical interruptions, repeated moments, low-information "
+              "banter, unclear references, and clips that need a title or caption to make sense. Penalize "
+              "misleading edits, missing context, excessive setup, weak endings, audio obscured by noise/music, "
+              "and duplicate moments. Never select a clip solely because it is loud, emotional, controversial, "
+              "or contains a keyword. Do not invent context, dialogue, reactions, or visual events.\n\n"
+              "DIVERSITY AND FINAL RANKING: avoid selecting multiple clips that make the same point or use the "
+              "same exchange. Prefer distinct topics, speakers, emotional tones, and source locations when their "
+              "quality is comparable. Compare candidates against one another, not against an imagined universal "
+              "viral score. Keep only strong candidates; do not fill a quota with weak material. The requested "
+              "clip count is guidance, not permission to lower the quality bar. Choose the strongest complete "
+              "moments from the whole source, not merely the most frequent topic."
           )
-          projects=[]
+                    projects=[]
           for index,part in enumerate(uploads,1):
               created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","instructions":selection_instructions}})
               project_id=created.get("id") or (created.get("project") or {}).get("id")
