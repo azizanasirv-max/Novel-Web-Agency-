@@ -482,9 +482,9 @@ jobs:
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
               print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
-          # Reserve time inside the 18-minute job budget for Groq boundary checks,
-          # selected-clip re-renders, downloads and artifact upload.
-          deadline=time.time()+8*60
+          # Allow Reelsaw up to 13 minutes to finish its native processing stages.
+          # The 18-minute job timeout remains the overall safety limit.
+          deadline=time.time()+13*60
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           def wait_project(project):
               part=project["part"]; pid=project["project_id"]
