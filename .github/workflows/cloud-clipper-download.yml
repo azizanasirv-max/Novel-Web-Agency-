@@ -606,20 +606,31 @@ jobs:
               # Prefer a true sentence/pause boundary, searching up to 15s back.
               # If punctuation is missing, retain the extra context rather than
               # rejecting a useful candidate or starting at Reelsaw's mid-thought cut.
-              opening_lookback=15.0
+              # Reserve the 0.18s pre-roll inside the 15.1s maximum extension.
+              # The search boundary must account for that padding, otherwise a
+              # word exactly 15s back can become a 15.18s extension and be rejected.
+              opening_lookback=14.9
+              opening_limit=max(0.0,start-opening_lookback)
               first=i0
               opening_method="sentence_or_pause"
               while first>0:
                   prev=words[first-1]; cur=words[first]
-                  if sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75: break
-                  if start-words[first-1]["start"]>opening_lookback: break
+                  is_boundary=sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75
+                  if is_boundary:
+                      if cur["start"]>=opening_limit:
+                          break
+                      # This sentence/pause boundary is outside the allowed
+                      # window, so use the nearest in-window word instead.
+                      opening_method="15s_context_fallback"
+                      break
+                  if prev["start"]<opening_limit: break
                   first-=1
               if first==0:
                   opening=words[first]["start"]
                   opening_method="source_part_start"
               else:
                   prev=words[first-1]; cur=words[first]
-                  if sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75:
+                  if (sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75) and cur["start"]>=opening_limit:
                       opening=cur["start"]
                   else:
                       opening=words[first]["start"]
