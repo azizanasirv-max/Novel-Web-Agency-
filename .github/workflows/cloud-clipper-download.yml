@@ -28,7 +28,8 @@ permissions:
   packages: read
 
 concurrency:
-  group: reelsaw-clipper
+  # Give each explicitly queued source run its own slot; a slow project cannot block the next source.
+  group: reelsaw-clipper-${{ github.run_id }}
   cancel-in-progress: false
 
 jobs:
