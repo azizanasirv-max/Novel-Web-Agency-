@@ -529,11 +529,11 @@ jobs:
               if len(parts)==2: return int(parts[0])*60+float(parts[1])
               raise ValueError("Unsupported VTT timestamp: "+value)
           def parse_word_vtt(raw):
-              lines=raw.replace("\\r","").splitlines()
+              lines=raw.replace("\r","").splitlines()
               words=[]; i=0
               while i<len(lines):
                   line=lines[i].strip()
-                  match=re.match(r"^(\\d{2}:)?\\d{2}:\\d{2}[.,]\\d{3}\\s+-->\\s+(\\d{2}:)?\\d{2}:\\d{2}[.,]\\d{3}",line)
+                  match=re.match(r"^(\d{2}:)?\d{2}:\d{2}[.,]\d{3}\s+-->\s+(\d{2}:)?\d{2}:\d{2}[.,]\d{3}",line)
                   if not match:
                       i+=1; continue
                   times=line.split("-->")
@@ -567,7 +567,7 @@ jobs:
               if start is None or end is None: return None
               return float(start),float(end)
           def sentence_boundary(word):
-              return bool(re.search(r"[.!?][\\\"')\\]]*$",word["text"]))
+              return word["text"].rstrip("\"')]}").endswith((".", "!", "?"))
           def refine_bounds(bounds,words):
               if not words: return None,"empty word transcript"
               start,end=bounds
