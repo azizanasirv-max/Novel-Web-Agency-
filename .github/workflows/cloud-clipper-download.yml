@@ -482,10 +482,9 @@ jobs:
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
               print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
-          # No separate 10-minute Reelsaw cutoff. Give Reelsaw up to 13 minutes
-          # from this point; download/startup time is already spent, and the job-level
-          # 18-minute timeout remains the final safety stop.
-          deadline=time.time()+13*60
+          # Reserve time inside the 18-minute job budget for Groq boundary checks,
+          # selected-clip re-renders, downloads and artifact upload.
+          deadline=time.time()+8*60
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           def wait_project(project):
               part=project["part"]; pid=project["project_id"]
@@ -673,13 +672,21 @@ jobs:
               }
               response=None
               for attempt in range(1,3):
-                  response=requests.post(endpoint,headers=headers,json=payload,timeout=(20,120))
+                  try:
+                      response=requests.post(endpoint,headers=headers,json=payload,timeout=(20,120))
+                  except requests.RequestException as exc:
+                      if attempt==2:
+                          raise RuntimeError(f"Groq boundary request failed after {attempt} attempts: {type(exc).__name__}: {exc}") from exc
+                      wait=10
+                      print(f"[Groq] Boundary request network error ({type(exc).__name__}); retrying in {wait}s ({attempt}/2).",flush=True)
+                      time.sleep(wait)
+                      continue
                   if response.status_code not in (429,500,502,503,504) or attempt==2:
                       break
                   wait=min(10*attempt,20)
-                  print(f"[Groq] Boundary model temporarily returned HTTP {response.status_code}; retrying in {wait}s ({attempt}/3).",flush=True)
+                  print(f"[Groq] Boundary model temporarily returned HTTP {response.status_code}; retrying in {wait}s ({attempt}/2).",flush=True)
                   time.sleep(wait)
-              if not response.ok:
+              if response is None or not response.ok:
                   raise RuntimeError(f"Groq boundary reasoning failed: HTTP {response.status_code}: {response.text[:1200]}")
               body=response.json()
               content=body.get("choices",[{}])[0].get("message",{}).get("content")
@@ -741,6 +748,8 @@ jobs:
                           snapped_end=nearest_word_boundary(proposed_end,words,"end")
                           if snapped_start is None or snapped_end is None:
                               reason="Groq timestamps do not align with actual transcript word boundaries"
+                          elif snapped_start>bounds[0]+0.05 or snapped_end<bounds[1]-0.05:
+                              reason="Word-boundary snapping would remove part of Reelsaw's selected moment"
                           elif snapped_end-snapped_start<3.0 or snapped_end<=snapped_start:
                               reason="Groq returned invalid or too-short boundaries"
                           else:
