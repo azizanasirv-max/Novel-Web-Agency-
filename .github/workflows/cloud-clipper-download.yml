@@ -636,7 +636,18 @@ jobs:
                       opening=words[first]["start"]
                       opening_method="15s_context_fallback"
               new_start=max(0.0,opening-0.18)
-              if start-new_start>15.1: return None,"opening extension exceeds 15s"
+              # Final hard guard: even if transcript punctuation or source-part
+              # edge cases selected an older word, never let pre-roll exceed 15.1s.
+              if start-new_start>15.1:
+                  min_word_start=start-14.9
+                  in_window=[w for w in words if min_word_start<=w["start"]<=start+0.1]
+                  if not in_window:
+                      return None,"no word-aligned opening inside the 15s limit"
+                  opening=in_window[0]["start"]
+                  opening_method="15s_context_fallback_clamped"
+                  new_start=max(0.0,opening-0.18)
+              if start-new_start>15.1+0.001:
+                  return None,"opening extension exceeds 15s after clamp"
               # Prefer the next sentence terminator or meaningful pause.
               # When ASR punctuation is absent, extend to the furthest available
               # word within 8s so the clip has more context instead of being discarded.
