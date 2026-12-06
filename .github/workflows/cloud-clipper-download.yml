@@ -650,8 +650,8 @@ jobs:
                   "If a complete thought cannot be identified confidently within those limits, mark it uncertain "
                   "with confidence below 0.75 and null timestamps. Do not invent words or timestamps.\n\n"
                   "Return ONLY a JSON object with this schema: "
-                  "{\\"boundaries\\":[{\\"candidate_id\\":\\"...\\",\\"startSec\\":12.34,"
-                  "\\"endSec\\":45.67,\\"confidence\\":0.0,\\"reason\\":\\"brief explanation\\"}]}. "
+                  '{"boundaries":[{"candidate_id":"...","startSec":12.34,'
+                  '"endSec":45.67,"confidence":0.0,"reason":"brief explanation"}]}. '
                   "Include exactly one result for each candidate.\n\n"
                   "CANDIDATES:\n"+json.dumps(candidate_payload,ensure_ascii=False,separators=(",",":"))+
                   "\n\nFULL TIMED TRANSCRIPT (start\tend\tword):\n"+transcript
