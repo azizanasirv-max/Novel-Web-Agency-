@@ -494,7 +494,7 @@ jobs:
               "clip count is guidance, not permission to lower the quality bar. Choose the strongest complete "
               "moments from the whole source, not merely the most frequent topic."
           )
-                    projects=[]
+          projects=[]
           for index,part in enumerate(uploads,1):
               created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","instructions":selection_instructions}})
               project_id=created.get("id") or (created.get("project") or {}).get("id")
