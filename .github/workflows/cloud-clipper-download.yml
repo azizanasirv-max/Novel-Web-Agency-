@@ -334,7 +334,11 @@ jobs:
             echo "::error::Groq key authenticated, but whisper-large-v3 was not found in the available models list."
             exit 1
           fi
-          echo "[Groq] API key accepted; whisper-large-v3 is available."
+          if ! printf '%s' "$groq_models" | jq -e '.data | any(.id == "openai/gpt-oss-120b")' >/dev/null; then
+            echo "::error::Groq key authenticated, but openai/gpt-oss-120b is not available to this account."
+            exit 1
+          fi
+          echo "[Groq] API key accepted; Whisper and GPT-OSS 120B boundary reasoning are available."
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
           # layer transfer at a time. This avoids concurrent GHCR blob reads,
@@ -426,6 +430,7 @@ jobs:
         env:
           NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
           REELSAW_URL: http://127.0.0.1:3000
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -456,8 +461,9 @@ jobs:
               try: return json.loads(txt)
               except ValueError: return {"text":txt}
           requested=int(float(os.environ.get("NUM_CLIPS","5")))
+          candidate_target=min(10,requested+3)
           count=len(uploads)
-          print(f"[Reelsaw] Creating {count} source-part projects in automatic quality-gated mode; requested count is a preference, not a quota.",flush=True)
+          print(f"[Reelsaw] Creating {count} source-part projects; requesting up to {candidate_target} candidates to allow boundary-based replacements for {requested} final clips.",flush=True)
           selection_instructions = (
               "V4 EDITORIAL: choose publishable Shorts, not just interesting topics. Review the FULL source across opening, middle and ending. Build a broad timeline-spanning candidate pool; avoid over-selecting one section.\n\n"
               "SCORE /100: 1–3s hook 25; standalone clarity 20; complete setup-to-payoff arc 20; originality/specificity 15; humor/emotion/tension/shareability 10; clean speech/useful visuals 10. Judge only evidence in the moment.\n\n"
@@ -470,7 +476,7 @@ jobs:
           )
           projects=[]
           for index,part in enumerate(uploads,1):
-              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","maxClips":requested,"instructions":selection_instructions}})
+              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","maxClips":candidate_target,"instructions":selection_instructions}})
               project_id=created.get("id") or (created.get("project") or {}).get("id")
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
@@ -523,10 +529,9 @@ jobs:
                       )
                   candidates.append({"part":result["part"],"project_id":result["project_id"],"summary":summary,"score":score})
           if not candidates: raise RuntimeError("No completed, scored Reelsaw clips were returned.")
-          # Reelsaw has already scored and pairwise-ranked the candidate pool.
-          # Reuse its own word-timed transcript to snap boundaries to complete sentences.
-          # This makes no additional model calls: GET /api/projects/:id/transcript.vtt?words=1
-          # returns the word timings Reelsaw already generated during transcription.
+          # Reelsaw owns candidate discovery and scoring. Groq GPT-OSS 120B
+          # independently corrects only each candidate's opening/ending boundaries.
+          # Whisper word timings are reused from Reelsaw; no second transcription.
           import re, html
           def parse_time(value):
               parts=value.replace(",",".").split(":")
@@ -594,87 +599,97 @@ jobs:
               if end is None: end=summary.get("endSec",summary.get("end"))
               if start is None or end is None: return None
               return float(start),float(end)
-          def sentence_boundary(word):
-              return word["text"].rstrip("\"')]}").endswith((".", "!", "?"))
-          def refine_bounds(bounds,words):
-              if not words: return None,"empty word transcript"
-              start,end=bounds
-              if end<=start: return None,"invalid original bounds"
-              # Find the first word touching the original opening boundary.
-              i0=next((i for i,w in enumerate(words) if w["end"]>start-0.08),None)
-              if i0 is None: return None,"no transcript word at opening"
-              # Prefer a true sentence/pause boundary, searching up to 15s back.
-              # If punctuation is missing, retain the extra context rather than
-              # rejecting a useful candidate or starting at Reelsaw's mid-thought cut.
-              # Reserve the 0.18s pre-roll inside the 15.1s maximum extension.
-              # The search boundary must account for that padding, otherwise a
-              # word exactly 15s back can become a 15.18s extension and be rejected.
-              opening_lookback=14.9
-              opening_limit=max(0.0,start-opening_lookback)
-              first=i0
-              opening_method="sentence_or_pause"
-              while first>0:
-                  prev=words[first-1]; cur=words[first]
-                  is_boundary=sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75
-                  if is_boundary:
-                      if cur["start"]>=opening_limit:
-                          break
-                      # This sentence/pause boundary is outside the allowed
-                      # window, so use the nearest in-window word instead.
-                      opening_method="15s_context_fallback"
+          def read_bounds(summary):
+              b=summary.get("bounds") or {}
+              if isinstance(b,(list,tuple)) and len(b)>=2:
+                  return float(b[0]),float(b[1])
+              if not isinstance(b,dict): b={}
+              start=next((b[k] for k in ("startSec","start","startSeconds","from") if b.get(k) is not None),None)
+              end=next((b[k] for k in ("endSec","end","endSeconds","to") if b.get(k) is not None),None)
+              if start is None: start=summary.get("startSec",summary.get("start"))
+              if end is None: end=summary.get("endSec",summary.get("end"))
+              if start is None or end is None: return None
+              return float(start),float(end)
+          def nearest_word_boundary(value,words,field,tolerance=0.40):
+              candidates=[(abs(float(w[field])-value),float(w[field])) for w in words]
+              if not candidates: return None
+              distance,matched=min(candidates,key=lambda x:x[0])
+              return matched if distance<=tolerance else None
+          def groq_reason_boundaries(project_id,words,items):
+              api_key=os.environ.get("GROQ_API_KEY","").strip()
+              if not api_key: raise RuntimeError("GROQ_API_KEY is required for boundary reasoning.")
+              transcript="\\n".join(f"{w['start']:.2f}\\t{w['end']:.2f}\\t{w['text']}" for w in words)
+              candidate_payload=[]
+              for item in items:
+                  bounds=read_bounds(item["summary"])
+                  if bounds:
+                      candidate_payload.append({
+                          "candidate_id":str(item["summary"].get("id","")),
+                          "reelsaw_score":item["score"],
+                          "title":str(item["summary"].get("title",""))[:180],
+                          "original_start_sec":round(bounds[0],3),
+                          "original_end_sec":round(bounds[1],3)
+                      })
+              if not candidate_payload: return {}
+              prompt=(
+                  "You are a professional short-form video editor. Determine complete spoken-thought boundaries "
+                  "for the supplied Reelsaw candidate moments. The transcript is the FULL source-part transcript. "
+                  "Each transcript row is: word_start_seconds, word_end_seconds, word. Timestamps are source-part "
+                  "seconds. Understand the surrounding conversation before choosing boundaries.\\n\\n"
+                  "ROLE SEPARATION: Reelsaw has already selected the interesting moments and assigned scores. "
+                  "You MUST NOT choose different moments, rerank candidates, or replace their identities. "
+                  "Only correct each candidate's start and end to include the complete thought containing that moment.\\n\\n"
+                  "OPENING: move backward to the actual beginning of the sentence/thought, including necessary "
+                  "question/setup words. Do not begin halfway through a clause. ENDING: move forward until the "
+                  "speaker completes the thought, answer, reveal, punchline, or necessary exchange. Do not stop "
+                  "at an arbitrary pause or at the original Reelsaw endpoint if the thought continues. A pause "
+                  "can occur inside a sentence. Use language/context, not punctuation alone. Avoid adding unrelated "
+                  "neighboring discussion. Preserve the selected moment.\\n\\n"
+                  "Return timestamps that exactly match transcript word starts for startSec and word ends for "
+                  "endSec. Keep each correction within 20 seconds before/after the original candidate bounds. "
+                  "If a complete thought cannot be identified confidently within those limits, mark it uncertain "
+                  "with confidence below 0.75 and null timestamps. Do not invent words or timestamps.\\n\\n"
+                  "Return ONLY a JSON object with this schema: "
+                  "{\\"boundaries\\":[{\\"candidate_id\\":\\"...\\",\\"startSec\\":12.34,"
+                  "\\"endSec\\":45.67,\\"confidence\\":0.0,\\"reason\\":\\"brief explanation\\"}]}. "
+                  "Include exactly one result for each candidate.\\n\\n"
+                  "CANDIDATES:\\n"+json.dumps(candidate_payload,ensure_ascii=False,separators=(",",":"))+
+                  "\\n\\nFULL TIMED TRANSCRIPT (start\\tend\\tword):\\n"+transcript
+              )
+              endpoint="https://api.groq.com/openai/v1/chat/completions"
+              headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"}
+              payload={
+                  "model":"openai/gpt-oss-120b",
+                  "messages":[{"role":"user","content":prompt}],
+                  "reasoning_effort":"low",
+                  "include_reasoning":False,
+                  "temperature":0.1,
+                  "max_completion_tokens":6000,
+                  "response_format":{"type":"json_object"}
+              }
+              response=None
+              for attempt in range(1,4):
+                  response=requests.post(endpoint,headers=headers,json=payload,timeout=(30,240))
+                  if response.status_code not in (429,500,502,503,504) or attempt==3:
                       break
-                  if prev["start"]<opening_limit: break
-                  first-=1
-              if first==0:
-                  opening=words[first]["start"]
-                  opening_method="source_part_start"
-              else:
-                  prev=words[first-1]; cur=words[first]
-                  if (sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75) and cur["start"]>=opening_limit:
-                      opening=cur["start"]
-                  else:
-                      opening=words[first]["start"]
-                      opening_method="15s_context_fallback"
-              new_start=max(0.0,opening-0.18)
-              # Final hard guard: even if transcript punctuation or source-part
-              # edge cases selected an older word, never let pre-roll exceed 15.1s.
-              if start-new_start>15.1:
-                  min_word_start=start-14.9
-                  in_window=[w for w in words if min_word_start<=w["start"]<=start+0.1]
-                  if not in_window:
-                      return None,"no word-aligned opening inside the 15s limit"
-                  opening=in_window[0]["start"]
-                  opening_method="15s_context_fallback_clamped"
-                  new_start=max(0.0,opening-0.18)
-              if start-new_start>15.1+0.001:
-                  return None,"opening extension exceeds 15s after clamp"
-              # Prefer the next sentence terminator or meaningful pause.
-              # When ASR punctuation is absent, extend to the furthest available
-              # word within 8s so the clip has more context instead of being discarded.
-              i1=max((i for i,w in enumerate(words) if w["start"]<end+0.02),default=-1)
-              if i1<0: return None,"no transcript word at ending"
-              boundary_word=None
-              for j in range(i1,min(len(words),i1+80)):
-                  w=words[j]
-                  if w["start"]>end+8.0: break
-                  gap=(words[j+1]["start"]-w["end"]) if j+1<len(words) else 99.0
-                  if sentence_boundary(w) or gap>=0.80:
-                      boundary_word=w
-                      break
-              ending_method="sentence_or_pause"
-              if boundary_word is None:
-                  eligible=[w for w in words[i1:] if w["start"]<=end+8.0]
-                  if not eligible:
-                      return None,"no transcript words available near ending"
-                  boundary_word=eligible[-1]
-                  ending_method="8s_context_fallback"
-              new_end=boundary_word["end"]+0.28
-              if new_end-end>8.3: return None,"ending extension exceeds 8s"
-              if new_end-new_start<3.0: return None,"refined clip shorter than 3s"
-              return {"startSec":round(new_start,3),"endSec":round(new_end,3),
-                      "originalStartSec":round(start,3),"originalEndSec":round(end,3),
-                      "startDeltaSec":round(new_start-start,3),"endDeltaSec":round(new_end-end,3),
-                      "openingMethod":opening_method,"endingMethod":ending_method},None
+                  wait=min(20*attempt,45)
+                  print(f"[Groq] Boundary model temporarily returned HTTP {response.status_code}; retrying in {wait}s ({attempt}/3).",flush=True)
+                  time.sleep(wait)
+              if not response.ok:
+                  raise RuntimeError(f"Groq boundary reasoning failed: HTTP {response.status_code}: {response.text[:1200]}")
+              body=response.json()
+              content=body.get("choices",[{}])[0].get("message",{}).get("content")
+              if not content: raise RuntimeError("Groq boundary model returned empty content.")
+              try: parsed=json.loads(content)
+              except ValueError as exc:
+                  raise RuntimeError(f"Groq boundary model returned invalid JSON: {content[:1000]}") from exc
+              results_by_id={}
+              for result in parsed.get("boundaries",[]):
+                  if isinstance(result,dict) and result.get("candidate_id") is not None:
+                      results_by_id[str(result["candidate_id"])]=result
+              usage=body.get("usage") or {}
+              print(f"[Groq] GPT-OSS 120B analyzed {len(candidate_payload)} candidate boundaries; input_tokens={usage.get('prompt_tokens','?')} output_tokens={usage.get('completion_tokens','?')}.",flush=True)
+              return results_by_id
           transcript_by_project={}
           project_parts={x["project_id"]:x["part"] for x in results}
           for result in results:
@@ -691,25 +706,66 @@ jobs:
               print(f"[Boundary] Loaded {len(transcript)} timed words for source part {result['part']}.",flush=True)
           candidates.sort(key=lambda item:(-item["score"],item["part"],str(item["summary"].get("id",""))))
           valid=[]
-          for item in candidates:
-              bounds=read_bounds(item["summary"])
-              if bounds is None:
-                  item["boundary_rejection"]="Reelsaw candidate omitted readable source bounds"
-              else:
-                  refined,reason=refine_bounds(bounds,transcript_by_project[item["project_id"]])
-                  if refined:
-                      item["refined_bounds"]=refined
-                      valid.append(item)
+          for project_result in results:
+              pid=project_result["project_id"]
+              project_candidates=[x for x in candidates if x["project_id"]==pid]
+              model_results=groq_reason_boundaries(pid,transcript_by_project[pid],project_candidates)
+              words=transcript_by_project[pid]
+              for item in project_candidates:
+                  clip_id=str(item["summary"].get("id",""))
+                  bounds=read_bounds(item["summary"])
+                  answer=model_results.get(clip_id)
+                  if bounds is None:
+                      reason="Reelsaw candidate omitted readable source bounds"
+                  elif not answer:
+                      reason="Groq did not return a boundary result for this candidate"
                   else:
-                      item["boundary_rejection"]=reason
-                      print(f"[Boundary] Rejecting candidate id={item['summary'].get('id')} score={item['score']:.2f}: {reason}",flush=True)
+                      try:
+                          confidence=float(answer.get("confidence",0))
+                          proposed_start=float(answer["startSec"])
+                          proposed_end=float(answer["endSec"])
+                      except (TypeError,ValueError,KeyError):
+                          confidence=0; proposed_start=None; proposed_end=None
+                      if confidence<0.75 or proposed_start is None or proposed_end is None:
+                          reason="Groq could not identify complete thought boundaries with sufficient confidence"
+                      elif proposed_start>bounds[0]+0.05 or proposed_end<bounds[1]-0.05:
+                          reason="Groq boundary would remove part of Reelsaw's selected moment"
+                      elif bounds[0]-proposed_start>20.0 or proposed_end-bounds[1]>20.0:
+                          reason="Groq boundary correction exceeds the 20s context limit"
+                      else:
+                          snapped_start=nearest_word_boundary(proposed_start,words,"start")
+                          snapped_end=nearest_word_boundary(proposed_end,words,"end")
+                          if snapped_start is None or snapped_end is None:
+                              reason="Groq timestamps do not align with actual transcript word boundaries"
+                          elif snapped_end-snapped_start<3.0 or snapped_end<=snapped_start:
+                              reason="Groq returned invalid or too-short boundaries"
+                          else:
+                              refined={
+                                  "startSec":round(max(0.0,snapped_start-0.12),3),
+                                  "endSec":round(snapped_end+0.18,3),
+                                  "originalStartSec":round(bounds[0],3),
+                                  "originalEndSec":round(bounds[1],3),
+                                  "startDeltaSec":round(max(0.0,snapped_start-0.12)-bounds[0],3),
+                                  "endDeltaSec":round(snapped_end+0.18-bounds[1],3),
+                                  "openingMethod":"groq_gpt_oss_120b",
+                                  "endingMethod":"groq_gpt_oss_120b",
+                                  "confidence":round(confidence,3),
+                                  "reason":str(answer.get("reason",""))[:240]
+                              }
+                              item["refined_bounds"]=refined
+                              valid.append(item)
+                              print(f"[Boundary] Accepted candidate id={clip_id} score={item['score']:.2f} confidence={confidence:.2f}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
+                              continue
+                  item["boundary_rejection"]=reason
+                  print(f"[Boundary] Rejecting candidate id={clip_id} score={item['score']:.2f}: {reason}",flush=True)
+          valid.sort(key=lambda item:(-item["score"],item["part"],str(item["summary"].get("id",""))))
           selected=valid[:requested]
           if len(selected)<requested:
-              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed sentence-boundary validation; refusing to publish incomplete clips.")
-          print(f"[Ranking] {len(candidates)} scored candidates; {len(valid)} passed boundary checks; selecting the top {len(selected)} complete clips.",flush=True)
+              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed Groq complete-thought boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
+          print(f"[Ranking] {len(candidates)} Reelsaw-scored candidates; {len(valid)} passed Groq boundary validation; selecting the top {len(selected)} by Reelsaw score.",flush=True)
           for rank,item in enumerate(selected,1):
               clip=item["summary"]; b=item["refined_bounds"]
-              print(f"[Ranking] #{rank} score={item['score']:.2f} part={item['part']} id={clip.get('id')} title={clip.get('title','')!r} bounds={b['startSec']:.2f}-{b['endSec']:.2f}s (start {b['startDeltaSec']:+.2f}s, end {b['endDeltaSec']:+.2f}s)",flush=True)
+              print(f"[Ranking] #{rank} Reelsaw score={item['score']:.2f} boundary_confidence={b['confidence']:.2f} part={item['part']} id={clip.get('id')} title={clip.get('title','')!r} bounds={b['startSec']:.2f}-{b['endSec']:.2f}s (start {b['startDeltaSec']:+.2f}s, end {b['endDeltaSec']:+.2f}s)",flush=True)
           Path("output/reelsaw-ranking.json").write_text(json.dumps([
               {"rank":rank,"part":item["part"],"project_id":item["project_id"],"clip_id":item["summary"].get("id"),
                "score":item["score"],"title":item["summary"].get("title"),"hook":item["summary"].get("hook"),
