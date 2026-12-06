@@ -30,14 +30,14 @@ permissions:
 concurrency:
   # Reelsaw shares one OpenRouter budget across runs. Queue requests instead of
   # allowing overlapping analysis jobs to exhaust the account's in-flight budget.
-  group: reelsaw-openrouter-budget
+  group: reelsaw-fast-analysis-v1
   cancel-in-progress: false
 
 jobs:
   process-video:
     name: SaveAPI download -> Reelsaw pipeline -> MP4 artifact
     runs-on: ubuntu-latest
-    timeout-minutes: 240
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:17-alpine
@@ -372,16 +372,17 @@ jobs:
             -e AI_MODEL=openrouter:meta-llama/llama-4-scout \
             -e ANALYZE_JUDGE_MODEL=openrouter:meta-llama/llama-4-scout \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
-            -e ANALYZE_CONCURRENCY=1 \
-            -e ANALYZE_SCORE_SAMPLES=2 \
-            -e ANALYZE_PAIRWISE=on \
-            -e ANALYZE_PAIRWISE_PASSES=1 \
+            -e ANALYZE_CONCURRENCY=2 \
+            -e ANALYZE_SCORE_SAMPLES=1 \
+            -e ANALYZE_PAIRWISE=off \
+            -e ANALYZE_PAIRWISE_PASSES=0 \
+
             -e ANALYZE_SCORE_RULE=relative \
             -e ANALYZE_MIN_SCORE_FLOOR=25 \
             -e ANALYZE_SCORE_MAD_K=1 \
             -e TRANSCRIBE_CONCURRENCY=4 \
             -e RENDER_CONCURRENCY=2 \
-            -e STAGE_CONCURRENCY=1 \
+            -e STAGE_CONCURRENCY=2 \
             -e REFINE_SCENES=true \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
             ghcr.io/osbytes/reelsaw:0.59.1
@@ -481,7 +482,7 @@ jobs:
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
               print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
-          deadline=time.time()+3.5*60*60
+          deadline=time.time()+14*60
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           def wait_project(project):
               part=project["part"]; pid=project["project_id"]
@@ -668,11 +669,11 @@ jobs:
                   "response_format":{"type":"json_object"}
               }
               response=None
-              for attempt in range(1,4):
-                  response=requests.post(endpoint,headers=headers,json=payload,timeout=(30,240))
-                  if response.status_code not in (429,500,502,503,504) or attempt==3:
+              for attempt in range(1,3):
+                  response=requests.post(endpoint,headers=headers,json=payload,timeout=(20,120))
+                  if response.status_code not in (429,500,502,503,504) or attempt==2:
                       break
-                  wait=min(20*attempt,45)
+                  wait=min(10*attempt,20)
                   print(f"[Groq] Boundary model temporarily returned HTTP {response.status_code}; retrying in {wait}s ({attempt}/3).",flush=True)
                   time.sleep(wait)
               if not response.ok:
