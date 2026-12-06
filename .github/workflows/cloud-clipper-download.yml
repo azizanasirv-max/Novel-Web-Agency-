@@ -620,85 +620,98 @@ jobs:
           def groq_reason_boundaries(project_id,words,items):
               api_key=os.environ.get("GROQ_API_KEY","").strip()
               if not api_key: raise RuntimeError("GROQ_API_KEY is required for boundary reasoning.")
-              transcript="\n".join(f"{w['start']:.2f}\t{w['end']:.2f}\t{w['text']}" for w in words)
-              candidate_payload=[]
-              for item in items:
-                  bounds=read_bounds(item["summary"])
-                  if bounds:
-                      candidate_payload.append({
-                          "candidate_id":str(item["summary"].get("id","")),
-                          "reelsaw_score":item["score"],
-                          "title":str(item["summary"].get("title",""))[:180],
-                          "original_start_sec":round(bounds[0],3),
-                          "original_end_sec":round(bounds[1],3)
-                      })
-              if not candidate_payload: return {}
-              prompt=(
-                  "You are a professional short-form video editor. Determine complete spoken-thought boundaries "
-                  "for the supplied Reelsaw candidate moments. The transcript is the FULL source-part transcript. "
-                  "Each transcript row is: word_start_seconds, word_end_seconds, word. Timestamps are source-part "
-                  "seconds. Understand the surrounding conversation before choosing boundaries.\n\n"
-                  "ROLE SEPARATION: Reelsaw has already selected the interesting moments and assigned scores. "
-                  "You MUST NOT choose different moments, rerank candidates, or replace their identities. "
-                  "Only correct each candidate's start and end to include the complete thought containing that moment.\n\n"
-                  "OPENING: move backward to the actual beginning of the sentence/thought, including necessary "
-                  "question/setup words. Do not begin halfway through a clause. ENDING: move forward until the "
-                  "speaker completes the thought, answer, reveal, punchline, or necessary exchange. Do not stop "
-                  "at an arbitrary pause or at the original Reelsaw endpoint if the thought continues. A pause "
-                  "can occur inside a sentence. Use language/context, not punctuation alone. Avoid adding unrelated "
-                  "neighboring discussion. Preserve the selected moment.\n\n"
-                  "Return timestamps that exactly match transcript word starts for startSec and word ends for "
-                  "endSec. Keep each correction within 20 seconds before/after the original candidate bounds. "
-                  "If a complete thought cannot be identified confidently within those limits, mark it uncertain "
-                  "with confidence below 0.75 and null timestamps. Do not invent words or timestamps.\n\n"
-                  "Return ONLY a JSON object with this schema: "
-                  '{"boundaries":[{"candidate_id":"...","startSec":12.34,'
-                  '"endSec":45.67,"confidence":0.0,"reason":"brief explanation"}]}. '
-                  "Include exactly one result for each candidate.\n\n"
-                  "CANDIDATES:\n"+json.dumps(candidate_payload,ensure_ascii=False,separators=(",",":"))+
-                  "\n\nFULL TIMED TRANSCRIPT (start\tend\tword):\n"+transcript
-              )
               endpoint="https://api.groq.com/openai/v1/chat/completions"
               headers={"Authorization":f"Bearer {api_key}","Content-Type":"application/json"}
-              payload={
-                  "model":"openai/gpt-oss-120b",
-                  "messages":[{"role":"user","content":prompt}],
-                  "reasoning_effort":"low",
-                  "include_reasoning":False,
-                  "temperature":0.1,
-                  "max_completion_tokens":6000,
-                  "response_format":{"type":"json_object"}
-              }
-              response=None
-              for attempt in range(1,3):
-                  try:
-                      response=requests.post(endpoint,headers=headers,json=payload,timeout=(20,120))
-                  except requests.RequestException as exc:
-                      if attempt==2:
-                          raise RuntimeError(f"Groq boundary request failed after {attempt} attempts: {type(exc).__name__}: {exc}") from exc
-                      wait=10
-                      print(f"[Groq] Boundary request network error ({type(exc).__name__}); retrying in {wait}s ({attempt}/2).",flush=True)
-                      time.sleep(wait)
-                      continue
-                  if response.status_code not in (429,500,502,503,504) or attempt==2:
-                      break
-                  wait=min(10*attempt,20)
-                  print(f"[Groq] Boundary model temporarily returned HTTP {response.status_code}; retrying in {wait}s ({attempt}/2).",flush=True)
-                  time.sleep(wait)
-              if response is None or not response.ok:
-                  raise RuntimeError(f"Groq boundary reasoning failed: HTTP {response.status_code}: {response.text[:1200]}")
-              body=response.json()
-              content=body.get("choices",[{}])[0].get("message",{}).get("content")
-              if not content: raise RuntimeError("Groq boundary model returned empty content.")
-              try: parsed=json.loads(content)
-              except ValueError as exc:
-                  raise RuntimeError(f"Groq boundary model returned invalid JSON: {content[:1000]}") from exc
               results_by_id={}
-              for result in parsed.get("boundaries",[]):
-                  if isinstance(result,dict) and result.get("candidate_id") is not None:
-                      results_by_id[str(result["candidate_id"])]=result
-              usage=body.get("usage") or {}
-              print(f"[Groq] GPT-OSS 120B analyzed {len(candidate_payload)} candidate boundaries; input_tokens={usage.get('prompt_tokens','?')} output_tokens={usage.get('completion_tokens','?')}.",flush=True)
+              for item_index,item in enumerate(items):
+                  bounds=read_bounds(item["summary"])
+                  if not bounds:
+                      continue
+                  clip_id=str(item["summary"].get("id",""))
+                  if not clip_id:
+                      continue
+                  # Only send the transcript surrounding this candidate. The model is
+                  # permitted to extend at most 20s on either side, so the full source
+                  # transcript adds tokens without adding useful boundary evidence.
+                  context_start=max(0.0,bounds[0]-20.0)
+                  context_end=bounds[1]+20.0
+                  context_words=[w for w in words if float(w["end"])>=context_start and float(w["start"])<=context_end]
+                  if not context_words:
+                      print(f"[Groq] No timed transcript context for candidate {clip_id}; rejecting boundary.",flush=True)
+                      continue
+                  transcript_excerpt="\\n".join(
+                      f"{w['start']:.2f}\\t{w['end']:.2f}\\t{w['text']}" for w in context_words
+                  )
+                  candidate_payload={
+                      "candidate_id":clip_id,
+                      "reelsaw_score":item["score"],
+                      "title":str(item["summary"].get("title",""))[:180],
+                      "original_start_sec":round(bounds[0],3),
+                      "original_end_sec":round(bounds[1],3),
+                      "allowed_context_start_sec":round(context_start,3),
+                      "allowed_context_end_sec":round(context_end,3)
+                  }
+                  prompt=(
+                      "You are a professional short-form video editor. Correct only the spoken-thought "
+                      "boundaries of this one Reelsaw-selected candidate. Reelsaw owns moment selection "
+                      "and scoring: do not choose another moment, rerank, or change candidate identity.\\n\\n"
+                      "OPENING: move backward to the actual beginning of the sentence/thought, including "
+                      "necessary question/setup words; never start halfway through a clause. ENDING: move "
+                      "forward until the speaker completes the thought, answer, reveal, punchline, or necessary "
+                      "exchange. Do not stop at an arbitrary pause. Avoid unrelated discussion and preserve "
+                      "the entire selected moment.\\n\\n"
+                      "All timestamps are source-part seconds. Return startSec exactly matching a transcript "
+                      "word start and endSec exactly matching a transcript word end. Corrections must remain "
+                      "within 20 seconds before/after the original candidate bounds. If uncertain, return "
+                      "confidence below 0.75 and null timestamps. Never invent words or timestamps.\\n\\n"
+                      "Return ONLY JSON: "
+                      '{"boundaries":[{"candidate_id":"...","startSec":12.34,'
+                      '"endSec":45.67,"confidence":0.0,"reason":"brief explanation"}]}.\\n\\n'
+                      "CANDIDATE:\\n"+json.dumps(candidate_payload,ensure_ascii=False,separators=(",",":"))+
+                      "\\n\\nTIMED WORDS FOR THIS CANDIDATE ONLY (start\\tend\\tword):\\n"+transcript_excerpt
+                  )
+                  payload={
+                      "model":"openai/gpt-oss-120b",
+                      "messages":[{"role":"user","content":prompt}],
+                      "reasoning_effort":"low",
+                      "include_reasoning":False,
+                      "temperature":0.1,
+                      "max_completion_tokens":1200,
+                      "response_format":{"type":"json_object"}
+                  }
+                  response=None
+                  for attempt in range(1,3):
+                      try:
+                          response=requests.post(endpoint,headers=headers,json=payload,timeout=(20,120))
+                      except requests.RequestException as exc:
+                          if attempt==2:
+                              raise RuntimeError(f"Groq boundary request for candidate {clip_id} failed after {attempt} attempts: {type(exc).__name__}: {exc}") from exc
+                          wait=10
+                          print(f"[Groq] Candidate {clip_id} network error ({type(exc).__name__}); retrying in {wait}s ({attempt}/2).",flush=True)
+                          time.sleep(wait)
+                          continue
+                      if response.status_code not in (429,500,502,503,504) or attempt==2:
+                          break
+                      wait=min(10*attempt,20)
+                      print(f"[Groq] Candidate {clip_id} temporarily returned HTTP {response.status_code}; retrying in {wait}s ({attempt}/2).",flush=True)
+                      time.sleep(wait)
+                  if response is None or not response.ok:
+                      raise RuntimeError(f"Groq boundary reasoning failed for candidate {clip_id}: HTTP {response.status_code}: {response.text[:1200]}")
+                  body=response.json()
+                  content=body.get("choices",[{}])[0].get("message",{}).get("content")
+                  if not content: raise RuntimeError(f"Groq boundary model returned empty content for candidate {clip_id}.")
+                  try: parsed=json.loads(content)
+                  except ValueError as exc:
+                      raise RuntimeError(f"Groq boundary model returned invalid JSON for candidate {clip_id}: {content[:1000]}") from exc
+                  for result in parsed.get("boundaries",[]):
+                      if isinstance(result,dict) and str(result.get("candidate_id",""))==clip_id:
+                          results_by_id[clip_id]=result
+                  usage=body.get("usage") or {}
+                  print(f"[Groq] Candidate {clip_id}: {len(context_words)} timed words, input_tokens={usage.get('prompt_tokens','?')} output_tokens={usage.get('completion_tokens','?')}.",flush=True)
+                  # Small spacing keeps sequential candidate requests comfortably
+                  # below the account TPM ceiling without adding a long fixed wait.
+                  if item_index+1<len(items):
+                      time.sleep(2)
               return results_by_id
           transcript_by_project={}
           project_parts={x["project_id"]:x["part"] for x in results}
