@@ -112,8 +112,9 @@ jobs:
           fi
           mkdir -p downloads output/reelsaw-clips
 
-      - name: Install Python HTTP client
-        run: python -m pip install --disable-pip-version-check "requests>=2.31,<3"
+      - name: Ensure Python HTTP client is available
+        run: |
+          python -c "import requests" 2>/dev/null || python -m pip install --disable-pip-version-check "requests>=2.31,<3"
 
       - name: Download original MP4 through SaveAPI
         env:
@@ -467,14 +468,14 @@ jobs:
           )
           projects=[]
           for index,part in enumerate(uploads,1):
-              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","instructions":selection_instructions}})
+              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","maxClips":requested,"instructions":selection_instructions}})
               project_id=created.get("id") or (created.get("project") or {}).get("id")
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
               print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
           deadline=time.time()+3.5*60*60
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
-          def process(project):
+          def wait_project(project):
               part=project["part"]; pid=project["project_id"]
               while time.time()<deadline:
                   state=call("wait_for_project",{"id":pid,"timeoutSeconds":120})
@@ -490,74 +491,107 @@ jobs:
               clips=project_state.get("clips") or []
               ready=[c for c in clips if str(c.get("status","")).lower() in ("done","complete","completed")]
               if not ready: raise RuntimeError(f"Project {pid} completed without rendered clips: {json.dumps(project_state)[:2500]}")
-              downloaded=[]
-              for clip_summary in ready:
-                  clip_id=clip_summary.get("id")
-                  if not clip_id: raise RuntimeError(f"get_project returned a clip without id: {json.dumps(clip_summary)[:1000]}")
-                  full=call("get_clip",{"id":str(clip_id)})
-                  clip=full.get("clip") if isinstance(full.get("clip"),dict) else full
-                  # Keep Reelsaw's scene-by-scene automatic face/split/stack layouts, but replace
-                  # only its "fit" sections (whole 16:9 frame on a blurred 9:16 background) with
-                  # a centre crop. This removes blurred top/bottom padding without flattening the
-                  # rest of the clip into one framing mode.
-                  detected=clip.get("layoutSegments") or []
-                  framing_sections=[]
-                  replaced_fit=0
-                  for segment in detected:
-                      mode=str(segment.get("layout","")).lower()
-                      start=segment.get("start"); end=segment.get("end")
-                      if start is None or end is None or float(end)<=float(start):
-                          continue
-                      if mode in ("fit","none"):
-                          # Do not shrink a landscape frame onto a blurred canvas: fill 9:16
-                          # with a centre crop for this scene only.
-                          mode="center"
-                          replaced_fit+=1
-                      if mode not in ("auto","face","split","stack","fit","center"):
-                          mode="auto"
-                      framing_sections.append({"start":float(start),"end":float(end),"mode":mode})
-                  if replaced_fit:
-                      print(f"[Framing] Replacing {replaced_fit} blurred whole-frame section(s) with vertical crops; preserving {len(framing_sections)-replaced_fit} detected face/split/stack/subject sections scene by scene.",flush=True)
-                      changed=call("update_clip",{"id":str(clip_id),"layoutSections":framing_sections})
-                      if changed.get("isError"):
-                          raise RuntimeError(f"Could not apply no-blur framing to clip {clip_id}: {json.dumps(changed)[:1200]}")
-                      rerender_deadline=time.time()+20*60
-                      while time.time()<rerender_deadline:
-                          refreshed=call("get_clip",{"id":str(clip_id)})
-                          current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
-                          clip_status=str(current_clip.get("status","")).lower()
-                          if clip_status in ("done","complete","completed"):
-                              clip=current_clip
-                              break
-                          if clip_status in ("failed","error","cancelled"):
-                              raise RuntimeError(f"Framing re-render failed for clip {clip_id}: {json.dumps(current_clip)[:1500]}")
-                          print(f"[Framing] Clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
-                          time.sleep(5)
-                      else:
-                          raise TimeoutError(f"Clip {clip_id} did not finish its framing re-render within 20 minutes.")
-                  else:
-                      print(f"[Framing] Clip {clip_id}: no blurred whole-frame sections detected; automatic framing retained.",flush=True)
-                  links=clip.get("links") or {}
-                  video_url=clip.get("videoUrl") or clip.get("downloadUrl") or clip.get("video_url") or links.get("video") or links.get("clip")
-                  if not video_url: raise RuntimeError(f"get_clip for {clip_id} returned no video link: {json.dumps(full)[:1800]}")
-                  if video_url.startswith("/"): video_url=base+video_url
-                  with requests.get(video_url,headers={"Authorization":f"Bearer {auth['api_key']}"},stream=True,timeout=(30,600)) as response:
-                      if not response.ok: raise RuntimeError(f"Clip {clip_id} download failed: HTTP {response.status_code}: {response.text[:300]}")
-                      target=output/f"part_{part:02d}_clip_{str(clip_id)[:12]}.mp4"
-                      with target.open("wb") as stream:
-                          for chunk in response.iter_content(1024*1024):
-                              if chunk: stream.write(chunk)
-                  if not target.exists() or target.stat().st_size<50000: raise RuntimeError(f"Clip is empty/too small: {target}")
-                  downloaded.append({"clip_id":str(clip_id),"file":str(target),"size_bytes":target.stat().st_size})
-                  print(f"[Delivery] {target.name}: {target.stat().st_size:,} bytes",flush=True)
-              return {"part":part,"project_id":pid,"clips":downloaded}
+              return {"part":part,"project_id":pid,"clips":ready}
           with concurrent.futures.ThreadPoolExecutor(max_workers=len(projects)) as pool:
-              results=list(pool.map(process,projects))
-          all_clips=[clip for result in results for clip in result["clips"]]
-          if not all_clips: raise RuntimeError("No MP4 clips downloaded.")
+              results=list(pool.map(wait_project,projects))
+          def numeric_score(value):
+              if isinstance(value,bool): return None
+              if isinstance(value,(int,float)): return float(value)
+              if isinstance(value,str):
+                  try: return float(value.strip())
+                  except (ValueError,TypeError): return None
+              if isinstance(value,dict):
+                  for key in ("total","overall","score","value","totalScore","rubricTotal"):
+                      if key in value:
+                          found=numeric_score(value[key])
+                          if found is not None: return found
+              return None
+          candidates=[]
+          for result in results:
+              for summary in result["clips"]:
+                  score=numeric_score(summary.get("score"))
+                  if score is None:
+                      raise RuntimeError(
+                          "Reelsaw returned a completed clip without a readable numeric score; "
+                          f"cannot safely rank the final {requested}. Clip keys={sorted(summary.keys())}; "
+                          f"score={json.dumps(summary.get('score'),ensure_ascii=False)[:800]}"
+                      )
+                  candidates.append({"part":result["part"],"project_id":result["project_id"],"summary":summary,"score":score})
+          if not candidates: raise RuntimeError("No completed, scored Reelsaw clips were returned.")
+          # Reelsaw has already applied its own rubric, relative quality gate and pairwise ordering.
+          # This lightweight deterministic pass ranks those existing scores across source parts;
+          # it adds no model calls and only the final winners are downloaded/reframed.
+          candidates.sort(key=lambda item:(-item["score"],item["part"],str(item["summary"].get("id",""))))
+          selected=candidates[:requested]
+          print(f"[Ranking] {len(candidates)} scored candidates across {len(results)} part(s); selecting the top {len(selected)} of {requested} requested by Reelsaw score.",flush=True)
+          for rank,item in enumerate(selected,1):
+              clip=item["summary"]
+              print(f"[Ranking] #{rank} score={item['score']:.2f} part={item['part']} id={clip.get('id')} title={clip.get('title','')!r} hook={clip.get('hook','')!r}",flush=True)
+          Path("output/reelsaw-ranking.json").write_text(json.dumps([
+              {"rank":rank,"part":item["part"],"project_id":item["project_id"],"clip_id":item["summary"].get("id"),
+               "score":item["score"],"title":item["summary"].get("title"),"hook":item["summary"].get("hook"),
+               "durationSec":item["summary"].get("durationSec"),"bounds":item["summary"].get("bounds")}
+              for rank,item in enumerate(selected,1)
+          ],indent=2,ensure_ascii=False))
+          output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
+          downloaded=[]
+          for rank,item in enumerate(selected,1):
+              part=item["part"]; clip_summary=item["summary"]; clip_id=clip_summary.get("id")
+              if not clip_id: raise RuntimeError(f"Ranked clip has no id: {json.dumps(clip_summary)[:1000]}")
+              full=call("get_clip",{"id":str(clip_id)})
+              clip=full.get("clip") if isinstance(full.get("clip"),dict) else full
+              # Preserve Reelsaw's scene-by-scene face/split/stack layouts; replace only
+              # blurred full-frame fit sections with a clean vertical centre crop.
+              detected=clip.get("layoutSegments") or []
+              framing_sections=[]; replaced_fit=0
+              for segment in detected:
+                  mode=str(segment.get("layout","")).lower()
+                  start_sec=segment.get("start"); end_sec=segment.get("end")
+                  if start_sec is None or end_sec is None or float(end_sec)<=float(start_sec):
+                      continue
+                  if mode in ("fit","none"):
+                      mode="center"; replaced_fit+=1
+                  if mode not in ("auto","face","split","stack","fit","center"):
+                      mode="auto"
+                  framing_sections.append({"start":float(start_sec),"end":float(end_sec),"mode":mode})
+              if replaced_fit:
+                  print(f"[Framing] Selected #{rank}: replacing {replaced_fit} blurred whole-frame section(s); preserving other scene detections.",flush=True)
+                  changed=call("update_clip",{"id":str(clip_id),"layoutSections":framing_sections})
+                  if changed.get("isError"):
+                      raise RuntimeError(f"Could not apply no-blur framing to selected clip {clip_id}: {json.dumps(changed)[:1200]}")
+                  rerender_deadline=time.time()+20*60
+                  while time.time()<rerender_deadline:
+                      refreshed=call("get_clip",{"id":str(clip_id)})
+                      current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
+                      clip_status=str(current_clip.get("status","")).lower()
+                      if clip_status in ("done","complete","completed"):
+                          clip=current_clip; break
+                      if clip_status in ("failed","error","cancelled"):
+                          raise RuntimeError(f"Selected clip framing re-render failed for {clip_id}: {json.dumps(current_clip)[:1500]}")
+                      print(f"[Framing] Selected clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
+                      time.sleep(5)
+                  else:
+                      raise TimeoutError(f"Selected clip {clip_id} did not finish framing re-render within 20 minutes.")
+              else:
+                  print(f"[Framing] Selected #{rank}: no blurred whole-frame sections; automatic framing retained.",flush=True)
+              links=clip.get("links") or {}
+              video_url=clip.get("videoUrl") or clip.get("downloadUrl") or clip.get("video_url") or links.get("video") or links.get("clip")
+              if not video_url: raise RuntimeError(f"get_clip for selected clip {clip_id} returned no video link: {json.dumps(full)[:1800]}")
+              if video_url.startswith("/"): video_url=base+video_url
+              with requests.get(video_url,headers={"Authorization":f"Bearer {auth['api_key']}"},stream=True,timeout=(30,600)) as response:
+                  if not response.ok: raise RuntimeError(f"Selected clip {clip_id} download failed: HTTP {response.status_code}: {response.text[:300]}")
+                  target=output/f"rank_{rank:02d}_part_{part:02d}_clip_{str(clip_id)[:12]}.mp4"
+                  with target.open("wb") as stream:
+                      for chunk in response.iter_content(1024*1024):
+                          if chunk: stream.write(chunk)
+              if not target.exists() or target.stat().st_size<50000: raise RuntimeError(f"Selected clip is empty/too small: {target}")
+              downloaded.append({"rank":rank,"score":item["score"],"part":part,"clip_id":str(clip_id),"file":str(target),"size_bytes":target.stat().st_size})
+              print(f"[Delivery] Selected #{rank}: {target.name}, {target.stat().st_size:,} bytes",flush=True)
+          if not downloaded: raise RuntimeError("No ranked clips were downloaded.")
           Path("output/reelsaw-project-id.txt").write_text("\n".join(f"part {x['part']}: {x['project_id']}" for x in results))
           Path("output/reelsaw-projects.json").write_text(json.dumps(results,indent=2))
-          print(f"[Delivery] Collected {len(all_clips)} clips from {len(results)} concurrently processed parts.",flush=True)
+          Path("output/reelsaw-selected.json").write_text(json.dumps(downloaded,indent=2))
+          print(f"[Delivery] Collected {len(candidates)} scored candidates; delivered {len(downloaded)} top-ranked clips from {len(results)} part(s).",flush=True)
           PY
           for f in output/reelsaw-clips/*.mp4; do
             test -s "$f"
@@ -579,6 +613,8 @@ jobs:
             output/reelsaw-project-id.txt
             output/reelsaw-projects.json
             output/reelsaw-parts.json
+            output/reelsaw-ranking.json
+            output/reelsaw-selected.json
           if-no-files-found: error
           retention-days: 3
 
