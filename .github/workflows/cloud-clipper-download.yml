@@ -99,8 +99,17 @@ jobs:
           NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg curl jq skopeo
+          missing=()
+          command -v ffmpeg >/dev/null 2>&1 || missing+=(ffmpeg)
+          command -v curl >/dev/null 2>&1 || missing+=(curl)
+          command -v jq >/dev/null 2>&1 || missing+=(jq)
+          command -v skopeo >/dev/null 2>&1 || missing+=(skopeo)
+          if [ "${#missing[@]}" -gt 0 ]; then
+            sudo apt-get update
+            sudo apt-get install -y "${missing[@]}"
+          else
+            echo "[Setup] ffmpeg, curl, jq and skopeo already available; skipping apt package refresh."
+          fi
           mkdir -p downloads output/reelsaw-clips
 
       - name: Install Python HTTP client
@@ -357,13 +366,13 @@ jobs:
             -e ANALYZE_JUDGE_MODEL=openrouter:meta-llama/llama-4-scout \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=4 \
-            -e ANALYZE_SCORE_SAMPLES=3 \
+            -e ANALYZE_SCORE_SAMPLES=2 \
             -e ANALYZE_PAIRWISE=on \
-            -e ANALYZE_PAIRWISE_PASSES=3 \
+            -e ANALYZE_PAIRWISE_PASSES=1 \
             -e ANALYZE_SCORE_RULE=relative \
             -e ANALYZE_MIN_SCORE_FLOOR=25 \
             -e ANALYZE_SCORE_MAD_K=1 \
-            -e TRANSCRIBE_CONCURRENCY=3 \
+            -e TRANSCRIBE_CONCURRENCY=4 \
             -e RENDER_CONCURRENCY=2 \
             -e STAGE_CONCURRENCY=4 \
             -e REFINE_SCENES=true \
@@ -447,52 +456,14 @@ jobs:
           count=len(uploads)
           print(f"[Reelsaw] Creating {count} source-part projects in automatic quality-gated mode; requested count is a preference, not a quota.",flush=True)
           selection_instructions = (
-              "V3 EDITORIAL SELECTION DIRECTIVE. Act as a senior short-form editor selecting moments for "
-              "strangers on TikTok and YouTube Shorts, not as a transcript summarizer. Analyze the entire "
-              "available source from beginning to end. Do not favor the opening, the loudest section, the "
-              "most recent section, or the first candidates found. Build a broad candidate pool across every "
-              "topic/conversation segment, including the middle and ending; then deduplicate, score, compare, "
-              "and retain only moments that independently deserve publication.\n\n"
-              "SCORE EACH CANDIDATE OUT OF 100 using these editorial priorities: (1) immediate hook and "
-              "curiosity in the first 1-3 seconds: 25 points; (2) standalone clarity for a viewer with no "
-              "prior context: 20 points; (3) complete story, explanation, exchange, or action with a satisfying "
-              "payoff: 20 points; (4) originality, specificity, insight, surprise, or entertainment value: "
-              "15 points; (5) emotional impact, humor, tension, disagreement, or shareability: 10 points; "
-              "(6) clean audio and useful visual information: 10 points. A high score requires evidence in "
-              "the actual moment, not a promising topic or an imagined viral outcome.\n\n"
-              "HOOK TEST: the opening must make a new viewer want the next sentence or action immediately. "
-              "Prefer a bold but accurate claim, unusual question, surprising admission, concrete problem, "
-              "unexpected reaction, sharp disagreement, or visually legible action. Reject slow introductions, "
-              "greetings, throat-clearing, vague statements, generic questions, contextless pronouns, and hooks "
-              "that promise something the clip never delivers. Do not fabricate or rewrite what the speaker said.\n\n"
-              "COMPLETENESS TEST: include the minimum setup needed to understand who/what is being discussed, "
-              "preserve the reasoning or sequence that makes the moment meaningful, and end only after the "
-              "answer, punchline, reveal, reaction, or action payoff has landed. Never begin mid-word or mid-"
-              "sentence, remove a necessary question, cut away before the explanation, or end on an unfinished "
-              "thought. Trim dead air and repetition without damaging natural speech. Prefer a complete 20-60 "
-              "second mini-story or argument; go shorter only when the moment is genuinely complete.\n\n"
-              "PODCAST CRITERIA: favor specific opinions supported by reasoning, vivid personal stories, "
-              "surprising admissions, useful advice with concrete detail, memorable back-and-forth, genuine "
-              "disagreement, and funny exchanges with a clear payoff. A topic being controversial is not enough. "
-              "Reject generic agreement, repeated talking points, long setup with a weak conclusion, inside jokes "
-              "that outsiders cannot understand, and clips whose meaning depends on unseen earlier discussion.\n\n"
-              "STREAM/GAMEPLAY CRITERIA: favor a visible and understandable situation, a clear objective or "
-              "stakes, meaningful on-screen action, authentic streamer reaction, and a payoff viewers can see "
-              "or hear. Keep enough visual lead-in to explain what happened. Reject ordinary gameplay, random "
-              "shouting, isolated reactions, long stretches with no meaningful change, or moments where the "
-              "important event is off-screen and unexplained. The creator/streamer should remain the clear focus.\n\n"
-              "REJECTION AND PENALTIES: reject sponsor reads, ads, intros/outros, housekeeping, self-promotion, "
-              "requests to like/subscribe, dead air, technical interruptions, repeated moments, low-information "
-              "banter, unclear references, and clips that need a title or caption to make sense. Penalize "
-              "misleading edits, missing context, excessive setup, weak endings, audio obscured by noise/music, "
-              "and duplicate moments. Never select a clip solely because it is loud, emotional, controversial, "
-              "or contains a keyword. Do not invent context, dialogue, reactions, or visual events.\n\n"
-              "DIVERSITY AND FINAL RANKING: avoid selecting multiple clips that make the same point or use the "
-              "same exchange. Prefer distinct topics, speakers, emotional tones, and source locations when their "
-              "quality is comparable. Compare candidates against one another, not against an imagined universal "
-              "viral score. Keep only strong candidates; do not fill a quota with weak material. The requested "
-              "clip count is guidance, not permission to lower the quality bar. Choose the strongest complete "
-              "moments from the whole source, not merely the most frequent topic."
+              "V4 EDITORIAL BRIEF — select publishable short-form moments, not merely interesting topics. Review the FULL source, including beginning, middle and ending. Build candidates across the timeline before ranking; do not over-select the opening or one conversation.\n\n"
+              "SCORE /100: hook in first 1–3 seconds 25; standalone clarity 20; complete setup-to-payoff arc 20; specificity/originality/insight 15; emotion/humor/tension/shareability 10; clean speech and useful visual evidence 10. Score only what is actually present.\n\n"
+              "HOOK: start on the first necessary word/action; prefer a surprising claim, concrete question, sharp disagreement, confession, reveal, funny line, or visible challenge. Reject greetings, vague openings, contextless pronouns and hooks that promise a payoff the clip never delivers.\n\n"
+              "ARC: preserve the question/problem, essential context, reasoning or exchange, and the answer/reveal/punchline/reaction. Start and end on complete thoughts; never cut mid-word, remove the question that makes an answer intelligible, or stop before payoff. Target 20–60 seconds; shorter only for a fully self-contained moment.\n\n"
+              "PODCAST: prioritize vivid first-person stories, defensible opinions with reasons, useful specific advice, unexpected admissions, memorable debate and humor with a clear payoff. Reject generic agreement, repeated points and inside references outsiders cannot decode.\n\n"
+              "GROUP / STREAM: prioritize a clear game or social premise, understandable stakes, distinct participant interaction, visible clues/reactions, suspense and a reveal/payoff. Keep the relevant faces or on-screen evidence visible. Reject random shouting, ordinary gameplay, isolated reactions and moments whose key event is off-screen or unexplained.\n\n"
+              "REJECT ads, sponsor reads, intros/outros, housekeeping, self-promotion, dead air, technical faults, repetitive exchanges, weak endings, misleading edits and music/noise that masks speech. Do not invent dialogue, context or visual events.\n\n"
+              "FINAL: remove near-duplicates; spread selections across different topics, speakers and timeline regions. Rank strongest first. Keep only moments that work for a stranger with no title or prior context; requested count is a ceiling/preference, never a reason to include weak clips."
           )
           projects=[]
           for index,part in enumerate(uploads,1):
