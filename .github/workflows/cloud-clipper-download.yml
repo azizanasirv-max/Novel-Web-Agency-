@@ -529,32 +529,55 @@ jobs:
               if len(parts)==2: return int(parts[0])*60+float(parts[1])
               raise ValueError("Unsupported VTT timestamp: "+value)
           def parse_word_vtt(raw):
-              lines=raw.replace("\r","").splitlines()
-              words=[]; i=0
-              while i<len(lines):
-                  line=lines[i].strip()
-                  match=re.match(r"^(\d{2}:)?\d{2}:\d{2}[.,]\d{3}\s+-->\s+(\d{2}:)?\d{2}:\d{2}[.,]\d{3}",line)
-                  if not match:
-                      i+=1; continue
-                  times=line.split("-->")
-                  left=times[0].strip().split()[0]; right=times[1].strip().split()[0]
-                  try: start=parse_time(left); end=parse_time(right)
-                  except ValueError:
-                      i+=1; continue
-                  i+=1; payload=[]
-                  while i<len(lines) and lines[i].strip():
-                      payload.append(lines[i].strip()); i+=1
-                  text_value=html.unescape(re.sub(r"<[^>]+>"," "," ".join(payload))).strip()
-                  if text_value and end>start:
-                      tokens=text_value.split()
-                      # Normally words=1 yields one token per cue. Distribute a multiword
-                      # cue evenly rather than losing its timing if a provider groups words.
-                      span=(end-start)/len(tokens)
-                      for n,token in enumerate(tokens):
-                          words.append({"text":token,"start":start+n*span,"end":start+(n+1)*span})
-                  i+=1
+              # Reelsaw VTT wordTimes format: each cue has a sentence range; every
+              # subsequent word is prefixed by an inline <HH:MM:SS.mmm> start marker.
+              lines=raw.replace("\r\n","\n").replace("\r","\n").lstrip("\ufeff").splitlines()
+              words=[]; cue_start=None; cue_end=None; body=[]
+              cue_re=re.compile(r"^\s*(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})\s+-->\s+(?:(\d+):)?(\d{1,2}):(\d{2})[.,](\d{3})(?:\s+.*)?$")
+              marker_re=re.compile(r"<((?:\d{1,2}:)?\d{2}:\d{2}\.\d{3})>")
+              def flush():
+                  nonlocal cue_start,cue_end,body
+                  if cue_start is None or cue_end is None or not body: return
+                  text_line=" ".join(body).strip()
+                  if not text_line: return
+                  # Inline timestamps mark the START of the word immediately following.
+                  pieces=[]; cursor=0; next_start=cue_start
+                  for marker in marker_re.finditer(text_line):
+                      prior=text_line[cursor:marker.start()].strip()
+                      if prior:
+                          for token in prior.split():
+                              pieces.append({"text":token,"start":next_start})
+                      next_start=parse_time(marker.group(1)); cursor=marker.end()
+                  tail=text_line[cursor:].strip()
+                  if tail:
+                      for token in tail.split():
+                          pieces.append({"text":token,"start":next_start})
+                  # If the first cue word is before any marker, cue_start is its start.
+                  pieces=[p for p in pieces if p["text"] and cue_start-0.02<=p["start"]<cue_end]
+                  for n,p in enumerate(pieces):
+                      next_word=pieces[n+1]["start"] if n+1<len(pieces) else cue_end
+                      stop=max(p["start"]+0.025,min(cue_end,next_word))
+                      words.append({"text":html.unescape(re.sub(r"<[^>]+>","",p["text"])),"start":p["start"],"end":stop})
+              for line in lines:
+                  match=cue_re.match(line)
+                  if match:
+                      flush(); body=[]
+                      h1,m1,s1,ms1,h2,m2,s2,ms2=match.groups()
+                      cue_start=(int(h1 or 0)*3600+int(m1)*60+int(s1)+int(ms1)/1000)
+                      cue_end=(int(h2 or 0)*3600+int(m2)*60+int(s2)+int(ms2)/1000)
+                  elif not line.strip():
+                      flush(); cue_start=None; cue_end=None; body=[]
+                  elif cue_start is not None and line.strip()!="WEBVTT":
+                      body.append(line.strip())
+              flush()
               words.sort(key=lambda w:(w["start"],w["end"]))
-              return words
+              # De-duplicate boundary overlaps without moving the source timestamps.
+              clean=[]
+              for word in words:
+                  if clean and word["text"]==clean[-1]["text"] and abs(word["start"]-clean[-1]["start"])<0.015:
+                      continue
+                  clean.append(word)
+              return clean
           def read_bounds(summary):
               b=summary.get("bounds") or {}
               if isinstance(b,(list,tuple)) and len(b)>=2:
