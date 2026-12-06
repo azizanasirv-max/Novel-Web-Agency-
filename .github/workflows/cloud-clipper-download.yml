@@ -28,8 +28,9 @@ permissions:
   packages: read
 
 concurrency:
-  # Give each explicitly queued source run its own slot; a slow project cannot block the next source.
-  group: reelsaw-clipper-${{ github.run_id }}
+  # Reelsaw shares one OpenRouter budget across runs. Queue requests instead of
+  # allowing overlapping analysis jobs to exhaust the account's in-flight budget.
+  group: reelsaw-openrouter-budget
   cancel-in-progress: false
 
 jobs:
@@ -367,7 +368,7 @@ jobs:
             -e AI_MODEL=openrouter:meta-llama/llama-4-scout \
             -e ANALYZE_JUDGE_MODEL=openrouter:meta-llama/llama-4-scout \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
-            -e ANALYZE_CONCURRENCY=4 \
+            -e ANALYZE_CONCURRENCY=1 \
             -e ANALYZE_SCORE_SAMPLES=2 \
             -e ANALYZE_PAIRWISE=on \
             -e ANALYZE_PAIRWISE_PASSES=1 \
@@ -376,7 +377,7 @@ jobs:
             -e ANALYZE_SCORE_MAD_K=1 \
             -e TRANSCRIBE_CONCURRENCY=4 \
             -e RENDER_CONCURRENCY=2 \
-            -e STAGE_CONCURRENCY=4 \
+            -e STAGE_CONCURRENCY=1 \
             -e REFINE_SCENES=true \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
             ghcr.io/osbytes/reelsaw:0.59.1
@@ -493,8 +494,11 @@ jobs:
               ready=[c for c in clips if str(c.get("status","")).lower() in ("done","complete","completed")]
               if not ready: raise RuntimeError(f"Project {pid} completed without rendered clips: {json.dumps(project_state)[:2500]}")
               return {"part":part,"project_id":pid,"clips":ready}
-          with concurrent.futures.ThreadPoolExecutor(max_workers=len(projects)) as pool:
-              results=list(pool.map(wait_project,projects))
+          # Process split parts one at a time: they share the same OpenRouter
+          # credentials and simultaneous analyze stages can trigger HTTP 402.
+          results=[]
+          for project in projects:
+              results.append(wait_project(project))
           def numeric_score(value):
               if isinstance(value,bool): return None
               if isinstance(value,(int,float)): return float(value)
@@ -599,22 +603,25 @@ jobs:
               # Find the first word touching the original opening boundary.
               i0=next((i for i,w in enumerate(words) if w["end"]>start-0.08),None)
               if i0 is None: return None,"no transcript word at opening"
-              # Walk back to the preceding sentence end or a meaningful pause.
+              # Walk back farther to recover the full opening sentence when
+              # Reelsaw's proposed start lands inside a sentence or thought.
+              # The wider 15s window is transcript-only and adds no model calls.
+              opening_lookback=15.0
               first=i0
               while first>0:
                   prev=words[first-1]; cur=words[first]
                   if sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75: break
-                  if start-words[first-1]["start"]>7.0: break
+                  if start-words[first-1]["start"]>opening_lookback: break
                   first-=1
               if first==0:
                   opening=words[first]["start"]
               else:
                   prev=words[first-1]; cur=words[first]
                   if not (sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75):
-                      return None,"could not locate a safe sentence opening within 7s"
+                      return None,"could not locate a safe sentence opening within 15s"
                   opening=cur["start"]
-              new_start=max(0.0,opening-0.12)
-              if start-new_start>7.0: return None,"opening extension exceeds 7s"
+              new_start=max(0.0,opening-0.18)
+              if start-new_start>15.1: return None,"opening extension exceeds 15s"
               # Find the last word at or before the original end, then its next
               # sentence terminator or long pause. Never accept a mid-thought ending.
               i1=max((i for i,w in enumerate(words) if w["start"]<end+0.02),default=-1)
