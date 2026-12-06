@@ -639,8 +639,8 @@ jobs:
                   if not context_words:
                       print(f"[Groq] No timed transcript context for candidate {clip_id}; rejecting boundary.",flush=True)
                       continue
-                  transcript_excerpt="\\n".join(
-                      f"{w['start']:.2f}\\t{w['end']:.2f}\\t{w['text']}" for w in context_words
+                  transcript_excerpt="\n".join(
+                      f"{w['start']:.2f}\t{w['end']:.2f}\t{w['text']}" for w in context_words
                   )
                   candidate_payload={
                       "candidate_id":clip_id,
@@ -654,21 +654,21 @@ jobs:
                   prompt=(
                       "You are a professional short-form video editor. Correct only the spoken-thought "
                       "boundaries of this one Reelsaw-selected candidate. Reelsaw owns moment selection "
-                      "and scoring: do not choose another moment, rerank, or change candidate identity.\\n\\n"
+                      "and scoring: do not choose another moment, rerank, or change candidate identity.\n\n"
                       "OPENING: move backward to the actual beginning of the sentence/thought, including "
                       "necessary question/setup words; never start halfway through a clause. ENDING: move "
                       "forward until the speaker completes the thought, answer, reveal, punchline, or necessary "
                       "exchange. Do not stop at an arbitrary pause. Avoid unrelated discussion and preserve "
-                      "the entire selected moment.\\n\\n"
+                      "the entire selected moment.\n\n"
                       "All timestamps are source-part seconds. Return startSec exactly matching a transcript "
                       "word start and endSec exactly matching a transcript word end. Corrections must remain "
                       "within 20 seconds before/after the original candidate bounds. If uncertain, return "
-                      "confidence below 0.75 and null timestamps. Never invent words or timestamps.\\n\\n"
+                      "confidence below 0.75 and null timestamps. Never invent words or timestamps.\n\n"
                       "Return ONLY JSON: "
                       '{"boundaries":[{"candidate_id":"...","startSec":12.34,'
-                      '"endSec":45.67,"confidence":0.0,"reason":"brief explanation"}]}.\\n\\n'
-                      "CANDIDATE:\\n"+json.dumps(candidate_payload,ensure_ascii=False,separators=(",",":"))+
-                      "\\n\\nTIMED WORDS FOR THIS CANDIDATE ONLY (start\\tend\\tword):\\n"+transcript_excerpt
+                      '"endSec":45.67,"confidence":0.0,"reason":"brief explanation"}]}.\n\n'
+                      "CANDIDATE:\n"+json.dumps(candidate_payload,ensure_ascii=False,separators=(",",":"))+
+                      "\n\nTIMED WORDS FOR THIS CANDIDATE ONLY (start\tend\tword):\n"+transcript_excerpt
                   )
                   payload={
                       "model":"openai/gpt-oss-120b",
