@@ -603,11 +603,12 @@ jobs:
               # Find the first word touching the original opening boundary.
               i0=next((i for i,w in enumerate(words) if w["end"]>start-0.08),None)
               if i0 is None: return None,"no transcript word at opening"
-              # Walk back farther to recover the full opening sentence when
-              # Reelsaw's proposed start lands inside a sentence or thought.
-              # The wider 15s window is transcript-only and adds no model calls.
+              # Prefer a true sentence/pause boundary, searching up to 15s back.
+              # If punctuation is missing, retain the extra context rather than
+              # rejecting a useful candidate or starting at Reelsaw's mid-thought cut.
               opening_lookback=15.0
               first=i0
+              opening_method="sentence_or_pause"
               while first>0:
                   prev=words[first-1]; cur=words[first]
                   if sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75: break
@@ -615,15 +616,19 @@ jobs:
                   first-=1
               if first==0:
                   opening=words[first]["start"]
+                  opening_method="source_part_start"
               else:
                   prev=words[first-1]; cur=words[first]
-                  if not (sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75):
-                      return None,"could not locate a safe sentence opening within 15s"
-                  opening=cur["start"]
+                  if sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75:
+                      opening=cur["start"]
+                  else:
+                      opening=words[first]["start"]
+                      opening_method="15s_context_fallback"
               new_start=max(0.0,opening-0.18)
               if start-new_start>15.1: return None,"opening extension exceeds 15s"
-              # Find the last word at or before the original end, then its next
-              # sentence terminator or long pause. Never accept a mid-thought ending.
+              # Prefer the next sentence terminator or meaningful pause.
+              # When ASR punctuation is absent, extend to the furthest available
+              # word within 8s so the clip has more context instead of being discarded.
               i1=max((i for i,w in enumerate(words) if w["start"]<end+0.02),default=-1)
               if i1<0: return None,"no transcript word at ending"
               boundary_word=None
@@ -634,14 +639,20 @@ jobs:
                   if sentence_boundary(w) or gap>=0.80:
                       boundary_word=w
                       break
+              ending_method="sentence_or_pause"
               if boundary_word is None:
-                  return None,"no complete sentence/pause within 8s after original ending"
+                  eligible=[w for w in words[i1:] if w["start"]<=end+8.0]
+                  if not eligible:
+                      return None,"no transcript words available near ending"
+                  boundary_word=eligible[-1]
+                  ending_method="8s_context_fallback"
               new_end=boundary_word["end"]+0.28
               if new_end-end>8.3: return None,"ending extension exceeds 8s"
               if new_end-new_start<3.0: return None,"refined clip shorter than 3s"
               return {"startSec":round(new_start,3),"endSec":round(new_end,3),
                       "originalStartSec":round(start,3),"originalEndSec":round(end,3),
-                      "startDeltaSec":round(new_start-start,3),"endDeltaSec":round(new_end-end,3)},None
+                      "startDeltaSec":round(new_start-start,3),"endDeltaSec":round(new_end-end,3),
+                      "openingMethod":opening_method,"endingMethod":ending_method},None
           transcript_by_project={}
           project_parts={x["project_id"]:x["part"] for x in results}
           for result in results:
