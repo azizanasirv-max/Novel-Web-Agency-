@@ -29,7 +29,7 @@ permissions:
 
 concurrency:
   group: reelsaw-clipper
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   process-video:
