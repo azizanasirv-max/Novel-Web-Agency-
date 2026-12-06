@@ -37,7 +37,7 @@ jobs:
   process-video:
     name: SaveAPI download -> Reelsaw pipeline -> MP4 artifact
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17-alpine
@@ -482,7 +482,7 @@ jobs:
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
               print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
-          deadline=time.time()+14*60
+          deadline=time.time()+10*60
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           def wait_project(project):
               part=project["part"]; pid=project["project_id"]
@@ -791,7 +791,7 @@ jobs:
                   changed=call("update_clip",{"id":str(clip_id),"startSec":refined["startSec"],"endSec":refined["endSec"]})
                   if changed.get("isError"):
                       raise RuntimeError(f"Could not refine source bounds for clip {clip_id}: {json.dumps(changed)[:1200]}")
-                  rerender_deadline=time.time()+20*60
+                  rerender_deadline=time.time()+90
                   while time.time()<rerender_deadline:
                       refreshed=call("get_clip",{"id":str(clip_id)})
                       current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
@@ -803,7 +803,7 @@ jobs:
                       print(f"[Boundary] Clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
                       time.sleep(5)
                   else:
-                      raise TimeoutError(f"Boundary-refinement render for {clip_id} exceeded 20 minutes.")
+                      raise TimeoutError(f"Boundary-refinement render for {clip_id} exceeded the 90-second fast-render limit.")
                   print(f"[Boundary] Refined clip {clip_id}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
               else:
                   print(f"[Boundary] Clip {clip_id} already aligns with complete sentence boundaries.",flush=True)
@@ -826,7 +826,7 @@ jobs:
                   changed=call("update_clip",{"id":str(clip_id),"layoutSections":framing_sections})
                   if changed.get("isError"):
                       raise RuntimeError(f"Could not apply no-blur framing to selected clip {clip_id}: {json.dumps(changed)[:1200]}")
-                  rerender_deadline=time.time()+20*60
+                  rerender_deadline=time.time()+90
                   while time.time()<rerender_deadline:
                       refreshed=call("get_clip",{"id":str(clip_id)})
                       current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
@@ -838,7 +838,7 @@ jobs:
                       print(f"[Framing] Selected clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
                       time.sleep(5)
                   else:
-                      raise TimeoutError(f"Selected clip {clip_id} did not finish framing re-render within 20 minutes.")
+                      raise TimeoutError(f"Selected clip {clip_id} framing re-render exceeded the 90-second fast-render limit.")
               else:
                   print(f"[Framing] Selected #{rank}: no blurred whole-frame sections; automatic framing retained.",flush=True)
               links=clip.get("links") or {}
