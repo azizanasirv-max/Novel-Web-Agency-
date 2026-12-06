@@ -518,19 +518,139 @@ jobs:
                       )
                   candidates.append({"part":result["part"],"project_id":result["project_id"],"summary":summary,"score":score})
           if not candidates: raise RuntimeError("No completed, scored Reelsaw clips were returned.")
-          # Reelsaw has already applied its own rubric, relative quality gate and pairwise ordering.
-          # This lightweight deterministic pass ranks those existing scores across source parts;
-          # it adds no model calls and only the final winners are downloaded/reframed.
+          # Reelsaw has already scored and pairwise-ranked the candidate pool.
+          # Reuse its own word-timed transcript to snap boundaries to complete sentences.
+          # This makes no additional model calls: GET /api/projects/:id/transcript.vtt?words=1
+          # returns the word timings Reelsaw already generated during transcription.
+          import re, html
+          def parse_time(value):
+              parts=value.replace(",",".").split(":")
+              if len(parts)==3: return int(parts[0])*3600+int(parts[1])*60+float(parts[2])
+              if len(parts)==2: return int(parts[0])*60+float(parts[1])
+              raise ValueError("Unsupported VTT timestamp: "+value)
+          def parse_word_vtt(raw):
+              lines=raw.replace("\\r","").splitlines()
+              words=[]; i=0
+              while i<len(lines):
+                  line=lines[i].strip()
+                  match=re.match(r"^(\\d{2}:)?\\d{2}:\\d{2}[.,]\\d{3}\\s+-->\\s+(\\d{2}:)?\\d{2}:\\d{2}[.,]\\d{3}",line)
+                  if not match:
+                      i+=1; continue
+                  times=line.split("-->")
+                  left=times[0].strip().split()[0]; right=times[1].strip().split()[0]
+                  try: start=parse_time(left); end=parse_time(right)
+                  except ValueError:
+                      i+=1; continue
+                  i+=1; payload=[]
+                  while i<len(lines) and lines[i].strip():
+                      payload.append(lines[i].strip()); i+=1
+                  text_value=html.unescape(re.sub(r"<[^>]+>"," "," ".join(payload))).strip()
+                  if text_value and end>start:
+                      tokens=text_value.split()
+                      # Normally words=1 yields one token per cue. Distribute a multiword
+                      # cue evenly rather than losing its timing if a provider groups words.
+                      span=(end-start)/len(tokens)
+                      for n,token in enumerate(tokens):
+                          words.append({"text":token,"start":start+n*span,"end":start+(n+1)*span})
+                  i+=1
+              words.sort(key=lambda w:(w["start"],w["end"]))
+              return words
+          def read_bounds(summary):
+              b=summary.get("bounds") or {}
+              if isinstance(b,(list,tuple)) and len(b)>=2:
+                  return float(b[0]),float(b[1])
+              if not isinstance(b,dict): b={}
+              start=next((b[k] for k in ("startSec","start","startSeconds","from") if b.get(k) is not None),None)
+              end=next((b[k] for k in ("endSec","end","endSeconds","to") if b.get(k) is not None),None)
+              if start is None: start=summary.get("startSec",summary.get("start"))
+              if end is None: end=summary.get("endSec",summary.get("end"))
+              if start is None or end is None: return None
+              return float(start),float(end)
+          def sentence_boundary(word):
+              return bool(re.search(r"[.!?][\\\"')\\]]*$",word["text"]))
+          def refine_bounds(bounds,words):
+              if not words: return None,"empty word transcript"
+              start,end=bounds
+              if end<=start: return None,"invalid original bounds"
+              # Find the first word touching the original opening boundary.
+              i0=next((i for i,w in enumerate(words) if w["end"]>start-0.08),None)
+              if i0 is None: return None,"no transcript word at opening"
+              # Walk back to the preceding sentence end or a meaningful pause.
+              first=i0
+              while first>0:
+                  prev=words[first-1]; cur=words[first]
+                  if sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75: break
+                  if start-words[first-1]["start"]>7.0: break
+                  first-=1
+              if first==0:
+                  opening=words[first]["start"]
+              else:
+                  prev=words[first-1]; cur=words[first]
+                  if not (sentence_boundary(prev) or cur["start"]-prev["end"]>=0.75):
+                      return None,"could not locate a safe sentence opening within 7s"
+                  opening=cur["start"]
+              new_start=max(0.0,opening-0.12)
+              if start-new_start>7.0: return None,"opening extension exceeds 7s"
+              # Find the last word at or before the original end, then its next
+              # sentence terminator or long pause. Never accept a mid-thought ending.
+              i1=max((i for i,w in enumerate(words) if w["start"]<end+0.02),default=-1)
+              if i1<0: return None,"no transcript word at ending"
+              boundary_word=None
+              for j in range(i1,min(len(words),i1+80)):
+                  w=words[j]
+                  if w["start"]>end+8.0: break
+                  gap=(words[j+1]["start"]-w["end"]) if j+1<len(words) else 99.0
+                  if sentence_boundary(w) or gap>=0.80:
+                      boundary_word=w
+                      break
+              if boundary_word is None:
+                  return None,"no complete sentence/pause within 8s after original ending"
+              new_end=boundary_word["end"]+0.28
+              if new_end-end>8.3: return None,"ending extension exceeds 8s"
+              if new_end-new_start<3.0: return None,"refined clip shorter than 3s"
+              return {"startSec":round(new_start,3),"endSec":round(new_end,3),
+                      "originalStartSec":round(start,3),"originalEndSec":round(end,3),
+                      "startDeltaSec":round(new_start-start,3),"endDeltaSec":round(new_end-end,3)},None
+          transcript_by_project={}
+          project_parts={x["project_id"]:x["part"] for x in results}
+          for result in results:
+              pid=result["project_id"]
+              response=requests.get(f"{base}/api/projects/{pid}/transcript.vtt",
+                  params={"words":"1"},headers={"Authorization":f"Bearer {auth['api_key']}"},
+                  timeout=(20,120))
+              if not response.ok or "WEBVTT" not in response.text[:100]:
+                  raise RuntimeError(f"Could not retrieve Reelsaw word-timed transcript for project {pid}: HTTP {response.status_code}: {response.text[:500]}")
+              transcript=parse_word_vtt(response.text)
+              if not transcript:
+                  raise RuntimeError(f"Reelsaw returned no word-level cues for project {pid}; refusing to deliver unchecked clip boundaries.")
+              transcript_by_project[pid]=transcript
+              print(f"[Boundary] Loaded {len(transcript)} timed words for source part {result['part']}.",flush=True)
           candidates.sort(key=lambda item:(-item["score"],item["part"],str(item["summary"].get("id",""))))
-          selected=candidates[:requested]
-          print(f"[Ranking] {len(candidates)} scored candidates across {len(results)} part(s); selecting the top {len(selected)} of {requested} requested by Reelsaw score.",flush=True)
+          valid=[]
+          for item in candidates:
+              bounds=read_bounds(item["summary"])
+              if bounds is None:
+                  item["boundary_rejection"]="Reelsaw candidate omitted readable source bounds"
+              else:
+                  refined,reason=refine_bounds(bounds,transcript_by_project[item["project_id"]])
+                  if refined:
+                      item["refined_bounds"]=refined
+                      valid.append(item)
+                  else:
+                      item["boundary_rejection"]=reason
+                      print(f"[Boundary] Rejecting candidate id={item['summary'].get('id')} score={item['score']:.2f}: {reason}",flush=True)
+          selected=valid[:requested]
+          if len(selected)<requested:
+              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed sentence-boundary validation; refusing to publish incomplete clips.")
+          print(f"[Ranking] {len(candidates)} scored candidates; {len(valid)} passed boundary checks; selecting the top {len(selected)} complete clips.",flush=True)
           for rank,item in enumerate(selected,1):
-              clip=item["summary"]
-              print(f"[Ranking] #{rank} score={item['score']:.2f} part={item['part']} id={clip.get('id')} title={clip.get('title','')!r} hook={clip.get('hook','')!r}",flush=True)
+              clip=item["summary"]; b=item["refined_bounds"]
+              print(f"[Ranking] #{rank} score={item['score']:.2f} part={item['part']} id={clip.get('id')} title={clip.get('title','')!r} bounds={b['startSec']:.2f}-{b['endSec']:.2f}s (start {b['startDeltaSec']:+.2f}s, end {b['endDeltaSec']:+.2f}s)",flush=True)
           Path("output/reelsaw-ranking.json").write_text(json.dumps([
               {"rank":rank,"part":item["part"],"project_id":item["project_id"],"clip_id":item["summary"].get("id"),
                "score":item["score"],"title":item["summary"].get("title"),"hook":item["summary"].get("hook"),
-               "durationSec":item["summary"].get("durationSec"),"bounds":item["summary"].get("bounds")}
+               "durationSec":item["summary"].get("durationSec"),"originalBounds":item["summary"].get("bounds"),
+               "refinedBounds":item.get("refined_bounds")}
               for rank,item in enumerate(selected,1)
           ],indent=2,ensure_ascii=False))
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
@@ -540,6 +660,32 @@ jobs:
               if not clip_id: raise RuntimeError(f"Ranked clip has no id: {json.dumps(clip_summary)[:1000]}")
               full=call("get_clip",{"id":str(clip_id)})
               clip=full.get("clip") if isinstance(full.get("clip"),dict) else full
+              # Apply source-clock bounds snapped to the existing word transcript.
+              # Reelsaw re-renders the original source with its native smart framing.
+              refined=item["refined_bounds"]
+              old_bounds=read_bounds(clip) or read_bounds(clip_summary)
+              if old_bounds is None:
+                  raise RuntimeError(f"Selected clip {clip_id} has no readable current bounds.")
+              if abs(old_bounds[0]-refined["startSec"])>0.04 or abs(old_bounds[1]-refined["endSec"])>0.04:
+                  changed=call("update_clip",{"id":str(clip_id),"startSec":refined["startSec"],"endSec":refined["endSec"]})
+                  if changed.get("isError"):
+                      raise RuntimeError(f"Could not refine source bounds for clip {clip_id}: {json.dumps(changed)[:1200]}")
+                  rerender_deadline=time.time()+20*60
+                  while time.time()<rerender_deadline:
+                      refreshed=call("get_clip",{"id":str(clip_id)})
+                      current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
+                      clip_status=str(current_clip.get("status","")).lower()
+                      if clip_status in ("done","complete","completed"):
+                          clip=current_clip; break
+                      if clip_status in ("failed","error","cancelled"):
+                          raise RuntimeError(f"Boundary-refinement render failed for {clip_id}: {json.dumps(current_clip)[:1500]}")
+                      print(f"[Boundary] Clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
+                      time.sleep(5)
+                  else:
+                      raise TimeoutError(f"Boundary-refinement render for {clip_id} exceeded 20 minutes.")
+                  print(f"[Boundary] Refined clip {clip_id}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
+              else:
+                  print(f"[Boundary] Clip {clip_id} already aligns with complete sentence boundaries.",flush=True)
               # Preserve Reelsaw's scene-by-scene face/split/stack layouts; replace only
               # blurred full-frame fit sections with a clean vertical centre crop.
               detected=clip.get("layoutSegments") or []
