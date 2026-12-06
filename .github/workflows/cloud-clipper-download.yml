@@ -37,7 +37,8 @@ jobs:
   process-video:
     name: SaveAPI download -> Reelsaw pipeline -> MP4 artifact
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 15-minute target with a small 3-minute allowance for occasional provider latency.
+    timeout-minutes: 18
     services:
       postgres:
         image: postgres:17-alpine
@@ -482,7 +483,8 @@ jobs:
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
               print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
-          deadline=time.time()+10*60
+          # No separate 10-minute Reelsaw cutoff. The whole job timeout above is the
+          # single hard stop, leaving Reelsaw the remaining runtime to finish naturally.
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           def wait_project(project):
               part=project["part"]; pid=project["project_id"]
