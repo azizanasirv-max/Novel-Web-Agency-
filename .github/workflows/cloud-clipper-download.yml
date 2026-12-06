@@ -37,8 +37,9 @@ jobs:
   process-video:
     name: SaveAPI download -> Reelsaw pipeline -> MP4 artifact
     runs-on: ubuntu-latest
-    # 15-minute target with a small 3-minute allowance for occasional provider latency.
-    timeout-minutes: 18
+    # Optimize for a ~10–15 minute run, but allow slow provider stages to finish.
+    # GitHub Actions' maximum job duration is the outer safety ceiling.
+    timeout-minutes: 360
     services:
       postgres:
         image: postgres:17-alpine
@@ -482,13 +483,12 @@ jobs:
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
               print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
-          # Allow Reelsaw up to 13 minutes to finish its native processing stages.
-          # The 18-minute job timeout remains the overall safety limit.
-          deadline=time.time()+13*60
+          # Poll Reelsaw's native stages until the project reaches a terminal state.
+          # There is no artificial project-processing deadline.
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           def wait_project(project):
               part=project["part"]; pid=project["project_id"]
-              while time.time()<deadline:
+              while True:
                   state=call("wait_for_project",{"id":pid,"timeoutSeconds":120})
                   status=str(state.get("status","")).lower()
                   stage=state.get("stage") or "working"
@@ -496,7 +496,6 @@ jobs:
                   detail=state.get("stageDetail")
                   print(f"[Reelsaw] part={part} status={status or 'working'} stage={stage} progress={progress} detail={detail}",flush=True)
                   if status in ("done","complete","completed","failed","error","cancelled"): break
-              else: raise TimeoutError(f"Project {pid} exceeded the total processing limit.")
               if status in ("failed","error","cancelled"): raise RuntimeError(f"Reelsaw project {pid} failed: {json.dumps(state)[:2500]}")
               project_state=call("get_project",{"id":pid})
               clips=project_state.get("clips") or []
@@ -803,8 +802,7 @@ jobs:
                   changed=call("update_clip",{"id":str(clip_id),"startSec":refined["startSec"],"endSec":refined["endSec"]})
                   if changed.get("isError"):
                       raise RuntimeError(f"Could not refine source bounds for clip {clip_id}: {json.dumps(changed)[:1200]}")
-                  rerender_deadline=time.time()+90
-                  while time.time()<rerender_deadline:
+                  while True:
                       refreshed=call("get_clip",{"id":str(clip_id)})
                       current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
                       clip_status=str(current_clip.get("status","")).lower()
@@ -814,8 +812,6 @@ jobs:
                           raise RuntimeError(f"Boundary-refinement render failed for {clip_id}: {json.dumps(current_clip)[:1500]}")
                       print(f"[Boundary] Clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
                       time.sleep(5)
-                  else:
-                      raise TimeoutError(f"Boundary-refinement render for {clip_id} exceeded the 90-second fast-render limit.")
                   print(f"[Boundary] Refined clip {clip_id}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
               else:
                   print(f"[Boundary] Clip {clip_id} already aligns with complete sentence boundaries.",flush=True)
@@ -838,8 +834,7 @@ jobs:
                   changed=call("update_clip",{"id":str(clip_id),"layoutSections":framing_sections})
                   if changed.get("isError"):
                       raise RuntimeError(f"Could not apply no-blur framing to selected clip {clip_id}: {json.dumps(changed)[:1200]}")
-                  rerender_deadline=time.time()+90
-                  while time.time()<rerender_deadline:
+                  while True:
                       refreshed=call("get_clip",{"id":str(clip_id)})
                       current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
                       clip_status=str(current_clip.get("status","")).lower()
@@ -849,8 +844,6 @@ jobs:
                           raise RuntimeError(f"Selected clip framing re-render failed for {clip_id}: {json.dumps(current_clip)[:1500]}")
                       print(f"[Framing] Selected clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
                       time.sleep(5)
-                  else:
-                      raise TimeoutError(f"Selected clip {clip_id} framing re-render exceeded the 90-second fast-render limit.")
               else:
                   print(f"[Framing] Selected #{rank}: no blurred whole-frame sections; automatic framing retained.",flush=True)
               links=clip.get("links") or {}
