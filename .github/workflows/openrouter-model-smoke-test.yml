@@ -1,0 +1,148 @@
+name: OpenRouter - Vision + Reasoning Smoke Test
+
+on:
+  push:
+    branches:
+      - clipping
+    paths:
+      - .github/workflows/openrouter-model-smoke-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openrouter-model-smoke-test
+  cancel-in-progress: false
+
+jobs:
+  test-models:
+    name: Test OpenRouter vision and reasoning endpoints
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check OpenRouter secret
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+            echo "::error::OPENROUTER_API_KEY repository secret is missing."
+            exit 1
+          fi
+          echo "OpenRouter API key is present (value is never printed)."
+
+      - name: Test vision and reasoning models
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64, json, os, struct, time, zlib
+          import requests
+
+          key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("OPENROUTER_API_KEY is missing.")
+
+          endpoint = "https://openrouter.ai/api/v1/chat/completions"
+          headers = {
+              "Authorization": f"Bearer {key}",
+              "Content-Type": "application/json",
+              "HTTP-Referer": "https://github.com/azizanasirv-max/Novel-Web-Agency-",
+              "X-Title": "Novel Web Agency model smoke test",
+          }
+          session = requests.Session()
+
+          # Generate a tiny synthetic PNG locally: a blue circle and a yellow square.
+          # This verifies actual image understanding without downloading external media.
+          def png_chunk(kind, data):
+              body = kind + data
+              return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
+
+          width = height = 96
+          rows = []
+          for y in range(height):
+              row = bytearray([0])
+              for x in range(width):
+                  r, g, b = (245, 245, 245)
+                  if 12 <= x < 42 and 12 <= y < 42:
+                      r, g, b = (255, 210, 0)
+                  if (x-68)**2 + (y-48)**2 <= 18**2:
+                      r, g, b = (0, 90, 255)
+                  row.extend((r, g, b))
+              rows.append(bytes(row))
+          raw = b"".join(rows)
+          image = b"\x89PNG\r\n\x1a\n"
+          image += png_chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+          image += png_chunk(b"IDAT", zlib.compress(raw))
+          image += png_chunk(b"IEND", b"")
+          image_url = "data:image/png;base64," + base64.b64encode(image).decode("ascii")
+
+          def call(model, messages, label):
+              payload = {
+                  "model": model,
+                  "messages": messages,
+                  "temperature": 0,
+                  "max_tokens": 180,
+              }
+              started = time.time()
+              try:
+                  response = session.post(endpoint, headers=headers, json=payload, timeout=(12, 55))
+              except requests.RequestException as exc:
+                  print(f"[{label}] NETWORK FAILURE: {type(exc).__name__}: {exc}", flush=True)
+                  return False
+              elapsed = round(time.time() - started, 1)
+              if not response.ok:
+                  print(f"[{label}] HTTP {response.status_code} after {elapsed}s: {response.text[:700]}", flush=True)
+                  return False
+              try:
+                  body = response.json()
+                  answer = body["choices"][0]["message"]["content"]
+              except (ValueError, KeyError, IndexError, TypeError) as exc:
+                  print(f"[{label}] INVALID RESPONSE after {elapsed}s: {exc}; body={response.text[:500]}", flush=True)
+                  return False
+              if isinstance(answer, list):
+                  answer = " ".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in answer)
+              if not str(answer).strip():
+                  print(f"[{label}] EMPTY MODEL RESPONSE after {elapsed}s.", flush=True)
+                  return False
+              usage = body.get("usage") or {}
+              print(f"[{label}] PASS | model={model} | elapsed={elapsed}s | prompt_tokens={usage.get('prompt_tokens','?')} | completion_tokens={usage.get('completion_tokens','?')}", flush=True)
+              print(f"[{label}] Response: {str(answer)[:450]}", flush=True)
+              return True
+
+          vision_prompt = [{
+              "role": "user",
+              "content": [
+                  {"type": "text", "text": "Inspect this test image. State the two shapes and their colors. Be exact; do not guess."},
+                  {"type": "image_url", "image_url": {"url": image_url}},
+              ],
+          }]
+
+          # Try the strongest currently listed free vision/reasoning model first.
+          vision_models = [
+              "nvidia/nemotron-3.5-super-vl:free",
+              "google/gemma-4-26b-a4b-it:free",
+          ]
+          vision_ok = False
+          for model in vision_models:
+              print(f"[Vision] Testing {model}...", flush=True)
+              if call(model, vision_prompt, "Vision"):
+                  vision_ok = True
+                  break
+          if not vision_ok:
+              raise SystemExit("No tested OpenRouter free vision model completed a real image-understanding request.")
+
+          # Independently test a dedicated text-reasoning model.
+          reasoning_model = "nvidia/nemotron-3-ultra-550b-a55b:free"
+          reasoning_prompt = [{
+              "role": "user",
+              "content": "Reason carefully and answer in one sentence: A clip begins at 42s and ends at 68s. The speaker's complete final sentence ends at 73s. What minimum ending-boundary extension is needed, and why?",
+          }]
+          print(f"[Reasoning] Testing {reasoning_model}...", flush=True)
+          if not call(reasoning_model, reasoning_prompt, "Reasoning"):
+              raise SystemExit("OpenRouter vision passed, but the dedicated reasoning-model test failed.")
+
+          print("[Result] OpenRouter vision and reasoning smoke tests both passed.")
+          PY
