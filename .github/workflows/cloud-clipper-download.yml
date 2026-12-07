@@ -371,10 +371,10 @@ jobs:
             -e OPENAI_COMPATIBLE_API_KEY="$OPENROUTER_API_KEY" \
             -e OPENAI_COMPATIBLE_STRUCTURED_OUTPUTS=true \
             -e GROQ_API_KEY="$GROQ_API_KEY" \
-            -e AI_MODEL=openrouter:openrouter/free \
-            -e ANALYZE_JUDGE_MODEL=openrouter:openrouter/free \
+            -e AI_MODEL=openrouter:baidu/ernie-5.5-flash-preview:free \
+            -e ANALYZE_JUDGE_MODEL=openrouter:baidu/ernie-5.5-flash-preview:free \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
-            -e ANALYZE_CONCURRENCY=3 \
+            -e ANALYZE_CONCURRENCY=2 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
             -e ANALYZE_PAIRWISE_PASSES=1 \
@@ -383,7 +383,7 @@ jobs:
             -e ANALYZE_SCORE_MAD_K=1 \
             -e TRANSCRIBE_CONCURRENCY=4 \
             -e RENDER_CONCURRENCY=2 \
-            -e STAGE_CONCURRENCY=3 \
+            -e STAGE_CONCURRENCY=2 \
             -e REFINE_SCENES=true \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
             ghcr.io/osbytes/reelsaw:0.59.1
@@ -467,18 +467,11 @@ jobs:
           count=len(uploads)
           print(f"[Reelsaw] Creating {count} source-part projects; requesting up to {candidate_target} candidates to allow boundary-based replacements for {requested} final clips.",flush=True)
           selection_instructions = (
-              "V4 EDITORIAL: choose publishable Shorts, not just interesting topics. Review the FULL source across opening, middle and ending. Build a broad timeline-spanning candidate pool; avoid over-selecting one section.\n\n"
-              "SCORE /100: 1–3s hook 25; standalone clarity 20; complete setup-to-payoff arc 20; originality/specificity 15; humor/emotion/tension/shareability 10; clean speech/useful visuals 10. Judge only evidence in the moment.\n\n"
-              "HOOK: open on the first necessary word/action. Prefer a surprising claim, concrete question, disagreement, confession, reveal, funny line or visible challenge. Reject greetings, vague openings, contextless pronouns and false promises.\n\n"
-              "COMPLETENESS: preserve essential context, question/problem, reasoning/exchange and answer/reveal/punchline/reaction. Never cut mid-word, remove a needed question or stop before payoff. Target 20–60s; shorter only if self-contained.\n\n"
-              "PODCAST: favor vivid stories, reasoned opinions, useful specific advice, unexpected admissions, debate and humor with payoff. Reject generic agreement, repetition and unexplained inside references.\n\n"
-              "GROUP/STREAM: favor a clear premise, stakes, participant interaction, visible clues/reactions and reveal/payoff. Keep relevant faces/evidence visible. Reject random shouting, ordinary gameplay and unexplained off-screen events.\n\n"
-              "REJECT ads, sponsor reads, intros/outros, housekeeping, self-promotion, dead air, technical faults, repetition, weak endings, misleading edits and masked speech. Never invent dialogue, context or visuals.\n\n"
-              "FINAL: remove near-duplicates; diversify topics, speakers and timeline regions; rank strongest first. Each clip must make sense to a stranger without a title. Requested count is a preference, never a reason to keep weak clips."
+              "EDITORIAL V4: select only publishable standalone Shorts. Inspect the ENTIRE 3-minute window, including its beginning, middle and end; do not stop after the first good moment. Return every distinct strong moment that genuinely exists, including multiple moments when justified, while avoiding duplicates. Favor a compelling 1–3s hook, clear context, a complete setup-to-payoff, specific insight, vivid story, surprise, humor, disagreement, emotion, tension or useful advice. Preserve the full question/problem, reasoning and answer/reveal/punchline. Prefer 20–60s; shorter only when self-contained. Reject greetings, ads, sponsor reads, housekeeping, self-promotion, dead air, generic repetition, missing context and unfinished thoughts. Keep timestamps faithful to transcript; never invent speech or context. Quality over quota; do not pad weak windows."
           )
           projects=[]
           for index,part in enumerate(uploads,1):
-              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","maxClips":candidate_target,"instructions":selection_instructions}})
+              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","maxClips":candidate_target,"coldOpen":"off","instructions":selection_instructions}})
               project_id=created.get("id") or (created.get("project") or {}).get("id")
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
