@@ -399,9 +399,9 @@ jobs:
             -e GROQ_API_KEY="$GROQ_API_KEY" \
             -e AI_MODEL="google:${REELSAW_GEMINI_MODEL}" \
             -e ANALYZE_JUDGE_MODEL="google:${REELSAW_GEMINI_MODEL}" \
-            -e PROVIDER_CONCURRENCY=google=3 \
+            -e PROVIDER_CONCURRENCY=google=2 \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
-            -e ANALYZE_CONCURRENCY=3 \
+            -e ANALYZE_CONCURRENCY=2 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
             -e ANALYZE_PAIRWISE_PASSES=1 \
