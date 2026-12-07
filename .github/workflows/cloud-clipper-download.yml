@@ -370,6 +370,10 @@ jobs:
           with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
               env.write(f"REELSAW_GEMINI_MODEL={selected}\n")
           PY
+          # GITHUB_ENV applies automatically only to later steps. Source it here
+          # as well because this same step launches the Reelsaw container.
+          source "$GITHUB_ENV"
+          test -n "${REELSAW_GEMINI_MODEL:-}" || { echo "::error::Gemini model selection was not exported."; exit 1; }
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
           # layer transfer at a time. This avoids concurrent GHCR blob reads,
