@@ -313,6 +313,7 @@ jobs:
       - name: Start Reelsaw application container
         env:
           KILO_MODEL: nvidia/nemotron-3.5-super-vl:free
+          KILO_FALLBACK_MODEL: google/gemma-4-26b-a4b-it:free
           KILO_PROXY_PORT: "8765"
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
@@ -338,43 +339,109 @@ jobs:
           # deliberately strips Authorization before forwarding to Kilo.
           cat > "$RUNNER_TEMP/kilo-proxy.js" <<'JS'
           const http = require("node:http");
-          const https = require("node:https");
           const port = Number(process.env.KILO_PROXY_PORT || 8765);
-          const allowed = new Set(["/api/v1/models", "/api/v1/chat/completions"]);
-          const server = http.createServer((req, res) => {
+          const primary = process.env.KILO_MODEL;
+          const fallback = process.env.KILO_FALLBACK_MODEL;
+          const retryable = new Set([408, 429, 500, 502, 503, 504, 529]);
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+          function retryDelay(response, attempt) {
+            const raw = response?.headers?.get("retry-after");
+            if (raw) {
+              const seconds = Number(raw);
+              if (Number.isFinite(seconds)) return Math.min(Math.max(seconds * 1000, 1000), 30000);
+              const date = Date.parse(raw);
+              if (Number.isFinite(date)) return Math.min(Math.max(date - Date.now(), 1000), 30000);
+            }
+            return Math.min(4000 * (2 ** (attempt - 1)), 20000);
+          }
+          const server = http.createServer(async (req, res) => {
             const pathname = new URL(req.url, "http://127.0.0.1").pathname;
-            if (!["GET", "POST"].includes(req.method) || !allowed.has(pathname)) {
+            if (!["GET", "POST"].includes(req.method) ||
+                !["/api/v1/models", "/api/v1/chat/completions"].includes(pathname)) {
               res.writeHead(404, {"content-type": "text/plain"});
               return res.end("Not found");
             }
-            const headers = {};
-            for (const name of ["accept", "content-type", "content-length", "user-agent"]) {
-              if (req.headers[name]) headers[name] = req.headers[name];
-            }
-            const upstream = https.request({
-              hostname: "ai-gateway.kilo.ai",
-              port: 443,
-              path: req.url,
-              method: req.method,
-              headers,
-              timeout: 600000
-            }, (upstreamRes) => {
-              const out = {};
-              for (const name of ["content-type", "content-length", "cache-control", "retry-after", "x-request-id"]) {
-                if (upstreamRes.headers[name]) out[name] = upstreamRes.headers[name];
+            try {
+              const chunks = [];
+              for await (const chunk of req) chunks.push(chunk);
+              const raw = Buffer.concat(chunks).toString("utf8");
+              const upstreamUrl = "https://ai-gateway.kilo.ai" + req.url;
+              const headers = {"accept": req.headers.accept || "application/json"};
+              if (req.headers["content-type"]) headers["content-type"] = req.headers["content-type"];
+              if (req.method === "GET") {
+                const response = await fetch(upstreamUrl, {headers, signal: AbortSignal.timeout(30000)});
+                const body = await response.arrayBuffer();
+                res.writeHead(response.status, {"content-type": response.headers.get("content-type") || "application/json"});
+                return res.end(Buffer.from(body));
               }
-              res.writeHead(upstreamRes.statusCode || 502, out);
-              upstreamRes.pipe(res);
-            });
-            upstream.on("timeout", () => upstream.destroy(new Error("Kilo upstream timeout")));
-            upstream.on("error", (err) => {
-              if (!res.headersSent) res.writeHead(502, {"content-type": "text/plain"});
-              res.end("Kilo upstream error: " + err.message);
-            });
-            req.pipe(upstream);
+              let payload;
+              try { payload = JSON.parse(raw); }
+              catch { res.writeHead(400, {"content-type":"application/json"}); return res.end(JSON.stringify({error:"Invalid JSON request"})); }
+              const requested = payload.model || primary;
+              const models = [requested, fallback].filter((value, index, list) => value && list.indexOf(value) === index);
+              let lastStatus = 502;
+              let lastBody = JSON.stringify({error:"Kilo request failed"});
+              for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
+                const model = models[modelIndex];
+                const maxAttempts = modelIndex === 0 ? 3 : 2;
+                for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+                  try {
+                    const response = await fetch(upstreamUrl, {
+                      method: "POST",
+                      headers: {"content-type":"application/json", "accept":"application/json"},
+                      body: JSON.stringify({...payload, model}),
+                      signal: AbortSignal.timeout(300000)
+                    });
+                    const body = await response.text();
+                    if (response.ok) {
+                      console.log("[Kilo proxy] model=" + model + " succeeded" + (modelIndex ? " (fallback)" : ""));
+                      res.writeHead(response.status, {
+                        "content-type": response.headers.get("content-type") || "application/json",
+                        "x-kilo-selected-model": model
+                      });
+                      return res.end(body);
+                    }
+                    lastStatus = response.status;
+                    lastBody = body;
+                    if (retryable.has(response.status) && attempt < maxAttempts) {
+                      const delay = retryDelay(response, attempt);
+                      console.log("[Kilo proxy] " + model + " HTTP " + response.status + "; retry " + attempt + "/" + maxAttempts + " in " + Math.round(delay/1000) + "s");
+                      await sleep(delay);
+                      continue;
+                    }
+                    if (modelIndex === 0 && models.length > 1 && (retryable.has(response.status) || response.status === 400 || response.status === 404)) {
+                      console.log("[Kilo proxy] switching from " + model + " to fallback " + fallback + " after HTTP " + response.status);
+                      break;
+                    }
+                    res.writeHead(response.status, {"content-type":response.headers.get("content-type") || "application/json"});
+                    return res.end(body);
+                  } catch (error) {
+                    lastStatus = 502;
+                    lastBody = JSON.stringify({error:"Kilo upstream network error", detail:String(error).slice(0,500)});
+                    if (attempt < maxAttempts) {
+                      const delay = Math.min(4000 * (2 ** (attempt - 1)), 20000);
+                      console.log("[Kilo proxy] " + model + " network error; retrying in " + Math.round(delay/1000) + "s");
+                      await sleep(delay);
+                      continue;
+                    }
+                    if (modelIndex === 0 && models.length > 1) {
+                      console.log("[Kilo proxy] switching to fallback " + fallback + " after network errors");
+                      break;
+                    }
+                    res.writeHead(lastStatus, {"content-type":"application/json"});
+                    return res.end(lastBody);
+                  }
+                }
+              }
+              res.writeHead(lastStatus, {"content-type":"application/json"});
+              return res.end(lastBody);
+            } catch (error) {
+              if (!res.headersSent) res.writeHead(502, {"content-type":"application/json"});
+              res.end(JSON.stringify({error:"Kilo proxy internal error", detail:String(error).slice(0,500)}));
+            }
           });
           server.listen(port, "127.0.0.1", () => {
-            process.stdout.write("[Kilo proxy] Listening on 127.0.0.1:" + port + "\\n");
+            console.log("[Kilo proxy] listening on 127.0.0.1:" + port + "; primary=" + primary + "; fallback=" + fallback);
           });
           JS
           docker run --pull=missing -d --name kilo-proxy --network host \
@@ -388,12 +455,15 @@ jobs:
             fi
             sleep 2
           done
-          if ! printf '%s' "$kilo_models" | jq -e --arg model "$KILO_MODEL" '.data | any(.id == $model)' >/dev/null; then
-            echo "::error::Kilo free model $KILO_MODEL is not reachable or is no longer listed. No API key was used."
-            docker logs kilo-proxy --tail 80 || true
-            exit 1
-          fi
-          echo "[Kilo] Confirmed free vision model $KILO_MODEL in the live catalogue without an API key."
+          for model in "$KILO_MODEL" "$KILO_FALLBACK_MODEL"; do
+            if ! printf '%s' "$kilo_models" | jq -e --arg model "$model" '.data | any(.id == $model)' >/dev/null; then
+              echo "::error::Kilo free model $model is not listed in the live catalogue. No API key was used."
+              docker logs kilo-proxy --tail 80 || true
+              exit 1
+            fi
+            echo "[Kilo] Confirmed free model in live catalogue: $model"
+          done
+          node --check "$RUNNER_TEMP/kilo-proxy.js"
           python - <<'PY'
           import json, os, requests
           endpoint=f"http://127.0.0.1:{os.environ['KILO_PROXY_PORT']}/api/v1/chat/completions"
@@ -497,6 +567,7 @@ jobs:
           NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
           REELSAW_URL: http://127.0.0.1:3000
           KILO_MODEL: nvidia/nemotron-3.5-super-vl:free
+          KILO_FALLBACK_MODEL: google/gemma-4-26b-a4b-it:free
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -559,8 +630,7 @@ jobs:
               ready=[c for c in clips if str(c.get("status","")).lower() in ("done","complete","completed")]
               if not ready: raise RuntimeError(f"Project {pid} completed without rendered clips: {json.dumps(project_state)[:2500]}")
               return {"part":part,"project_id":pid,"clips":ready}
-          # Process split parts one at a time: they share the same OpenRouter
-          # credentials and simultaneous analyze stages can trigger HTTP 402.
+          # Process split parts one at a time to keep free-model request bursts controlled.
           results=[]
           for project in projects:
               results.append(wait_project(project))
@@ -679,6 +749,7 @@ jobs:
               headers={"Content-Type":"application/json"}
               model=os.environ["KILO_MODEL"]
               results_by_id={}
+              selected_models={}
               for item_index,item in enumerate(items):
                   bounds=read_bounds(item["summary"])
                   if not bounds:
@@ -734,23 +805,20 @@ jobs:
                       "response_format":{"type":"json_object"}
                   }
                   response=None
+                  response=None
                   for attempt in range(1,3):
                       try:
-                          response=requests.post(endpoint,headers=headers,json=payload,timeout=(20,120))
+                          response=requests.post(endpoint,headers=headers,json=payload,timeout=(20,360))
+                          break
                       except requests.RequestException as exc:
                           if attempt==2:
                               raise RuntimeError(f"Kilo boundary request for candidate {clip_id} failed after {attempt} attempts: {type(exc).__name__}: {exc}") from exc
-                          wait=10
-                          print(f"[Kilo] Candidate {clip_id} network error ({type(exc).__name__}); retrying in {wait}s ({attempt}/2).",flush=True)
+                          wait=8
+                          print(f"[Kilo] Local proxy/network error for candidate {clip_id}; retrying in {wait}s ({attempt}/2).",flush=True)
                           time.sleep(wait)
-                          continue
-                      if response.status_code not in (429,500,502,503,504) or attempt==2:
-                          break
-                      wait=min(10*attempt,20)
-                      print(f"[Kilo] Candidate {clip_id} temporarily returned HTTP {response.status_code}; retrying in {wait}s ({attempt}/2).",flush=True)
-                      time.sleep(wait)
                   if response is None or not response.ok:
-                      raise RuntimeError(f"Kilo boundary reasoning failed for candidate {clip_id}: HTTP {response.status_code}: {response.text[:1200]}")
+                      raise RuntimeError(f"Kilo primary/fallback reasoning failed for candidate {clip_id}: HTTP {response.status_code}: {response.text[:1200]}")
+                  selected_models[clip_id]=response.headers.get("x-kilo-selected-model",model)
                   body=response.json()
                   content=body.get("choices",[{}])[0].get("message",{}).get("content")
                   if not content: raise RuntimeError(f"Kilo boundary model returned empty content for candidate {clip_id}.")
@@ -759,6 +827,7 @@ jobs:
                       raise RuntimeError(f"Kilo boundary model returned invalid JSON for candidate {clip_id}: {content[:1000]}") from exc
                   for result in parsed.get("boundaries",[]):
                       if isinstance(result,dict) and str(result.get("candidate_id",""))==clip_id:
+                          result["_model_used"]=selected_models.get(clip_id,model)
                           results_by_id[clip_id]=result
                   usage=body.get("usage") or {}
                   print(f"[Kilo] Candidate {clip_id}: {len(context_words)} timed words, input_tokens={usage.get('prompt_tokens','?')} output_tokens={usage.get('completion_tokens','?')}.",flush=True)
@@ -795,7 +864,7 @@ jobs:
                   if bounds is None:
                       reason="Reelsaw candidate omitted readable source bounds"
                   elif not answer:
-                      reason="Groq did not return a boundary result for this candidate"
+                      reason="Kilo did not return a boundary result for this candidate"
                   else:
                       try:
                           confidence=float(answer.get("confidence",0))
@@ -804,20 +873,20 @@ jobs:
                       except (TypeError,ValueError,KeyError):
                           confidence=0; proposed_start=None; proposed_end=None
                       if confidence<0.75 or proposed_start is None or proposed_end is None:
-                          reason="Groq could not identify complete thought boundaries with sufficient confidence"
+                          reason="Kilo could not identify complete thought boundaries with sufficient confidence"
                       elif proposed_start>bounds[0]+0.05 or proposed_end<bounds[1]-0.05:
-                          reason="Groq boundary would remove part of Reelsaw's selected moment"
+                          reason="Kilo boundary would remove part of Reelsaw's selected moment"
                       elif bounds[0]-proposed_start>20.0 or proposed_end-bounds[1]>20.0:
-                          reason="Groq boundary correction exceeds the 20s context limit"
+                          reason="Kilo boundary correction exceeds the 20s context limit"
                       else:
                           snapped_start=nearest_word_boundary(proposed_start,words,"start")
                           snapped_end=nearest_word_boundary(proposed_end,words,"end")
                           if snapped_start is None or snapped_end is None:
-                              reason="Groq timestamps do not align with actual transcript word boundaries"
+                              reason="Kilo timestamps do not align with actual transcript word boundaries"
                           elif snapped_start>bounds[0]+0.05 or snapped_end<bounds[1]-0.05:
                               reason="Word-boundary snapping would remove part of Reelsaw's selected moment"
                           elif snapped_end-snapped_start<3.0 or snapped_end<=snapped_start:
-                              reason="Groq returned invalid or too-short boundaries"
+                              reason="Kilo returned invalid or too-short boundaries"
                           else:
                               refined={
                                   "startSec":round(max(0.0,snapped_start-0.12),3),
@@ -826,8 +895,8 @@ jobs:
                                   "originalEndSec":round(bounds[1],3),
                                   "startDeltaSec":round(max(0.0,snapped_start-0.12)-bounds[0],3),
                                   "endDeltaSec":round(snapped_end+0.18-bounds[1],3),
-                                  "openingMethod":"kilo_nemotron_3_5_super_vl",
-                                  "endingMethod":"kilo_nemotron_3_5_super_vl",
+                                  "openingMethod":"kilo:" + str(answer.get("_model_used",model))",
+                                  "endingMethod":"kilo:" + str(answer.get("_model_used",model))",
                                   "confidence":round(confidence,3),
                                   "reason":str(answer.get("reason",""))[:240]
                               }
@@ -841,7 +910,7 @@ jobs:
           selected=valid[:requested]
           if len(selected)<requested:
               raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed Kilo complete-thought boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
-          print(f"[Ranking] {len(candidates)} Reelsaw-scored candidates; {len(valid)} passed Groq boundary validation; selecting the top {len(selected)} by Reelsaw score.",flush=True)
+          print(f"[Ranking] {len(candidates)} Reelsaw-scored candidates; {len(valid)} passed Kilo boundary validation; selecting the top {len(selected)} by Reelsaw score.",flush=True)
           for rank,item in enumerate(selected,1):
               clip=item["summary"]; b=item["refined_bounds"]
               print(f"[Ranking] #{rank} Reelsaw score={item['score']:.2f} boundary_confidence={b['confidence']:.2f} part={item['part']} id={clip.get('id')} title={clip.get('title','')!r} bounds={b['startSec']:.2f}-{b['endSec']:.2f}s (start {b['startDeltaSec']:+.2f}s, end {b['endDeltaSec']:+.2f}s)",flush=True)
