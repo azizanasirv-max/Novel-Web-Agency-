@@ -374,7 +374,7 @@ jobs:
             -e AI_MODEL=openrouter:baidu/ernie-5.5-flash-preview:free \
             -e ANALYZE_JUDGE_MODEL=openrouter:baidu/ernie-5.5-flash-preview:free \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
-            -e ANALYZE_CONCURRENCY=2 \
+            -e ANALYZE_CONCURRENCY=3 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
             -e ANALYZE_PAIRWISE_PASSES=1 \
