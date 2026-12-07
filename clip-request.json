@@ -2,5 +2,5 @@
   "video_url": "https://www.youtube.com/watch?v=1M5JCzaHF3o",
   "confirm_rights": true,
   "num_clips": 5,
-  "dispatch_revision": "groq-local-transcript-context-2026-12-06-v2"
+  "dispatch_revision": "gemma4-vision-model-2026-12-07-v1"
 }
