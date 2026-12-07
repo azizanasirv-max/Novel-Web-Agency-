@@ -28,9 +28,8 @@ permissions:
   packages: read
 
 concurrency:
-  # Reelsaw shares one OpenRouter budget across runs. Queue requests instead of
-  # allowing overlapping analysis jobs to exhaust the account's in-flight budget.
-  group: reelsaw-fast-analysis-v1
+  # Serialize runs so the Gemini API quota is not consumed by overlapping jobs.
+  group: reelsaw-gemini-analysis-v1
   cancel-in-progress: false
 
 jobs:
@@ -313,13 +312,13 @@ jobs:
 
       - name: Start Reelsaw application container
         env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          GOOGLE_GENERATIVE_AI_API_KEY: ${{ secrets.GOOGLE_GENERATIVE_AI_API_KEY }}
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
-            echo "::error::OPENROUTER_API_KEY repository secret is missing."
+          if [ -z "${GOOGLE_GENERATIVE_AI_API_KEY:-}" ]; then
+            echo "::error::GOOGLE_GENERATIVE_AI_API_KEY repository secret is missing."
             exit 1
           fi
           if [ -z "${GROQ_API_KEY:-}" ]; then
@@ -341,6 +340,36 @@ jobs:
             exit 1
           fi
           echo "[Groq] API key accepted; Whisper and GPT-OSS 120B boundary reasoning are available."
+          # Preflight a primary stable Gemini model and fail over to another stable
+          # Flash model on rate limits, overload, or transient provider errors.
+          # This selects a model before processing; it is not mid-project failover.
+          python - <<'PY'
+          import os, requests
+          key=os.environ["GOOGLE_GENERATIVE_AI_API_KEY"]
+          models=("gemini-3.8-flash","gemini-3.5-flash-lite")
+          transient={429,500,502,503,504}
+          selected=None
+          for model in models:
+              url=f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+              try:
+                  response=requests.post(url,headers={"x-goog-api-key":key,"Content-Type":"application/json"},
+                      json={"contents":[{"parts":[{"text":"Reply with OK."}]}],
+                            "generationConfig":{"maxOutputTokens":8,"temperature":0}},timeout=(15,45))
+              except requests.RequestException as exc:
+                  print(f"[Gemini] {model} connection check failed: {type(exc).__name__}.",flush=True)
+                  continue
+              if response.ok:
+                  selected=model
+                  print(f"[Gemini] {model} is responding; selected for Reelsaw analysis.",flush=True)
+                  break
+              print(f"[Gemini] {model} returned HTTP {response.status_code}; checking fallback if eligible.",flush=True)
+              if response.status_code not in transient and response.status_code != 404:
+                  raise SystemExit(f"Gemini authentication/configuration failed with HTTP {response.status_code}; check the API key and project access.")
+          if not selected:
+              raise SystemExit("Neither stable Gemini model passed the availability check; refusing to start a run that would fail during analysis.")
+          with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
+              env.write(f"REELSAW_GEMINI_MODEL={selected}\\n")
+          PY
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
           # layer transfer at a time. This avoids concurrent GHCR blob reads,
@@ -366,13 +395,11 @@ jobs:
             -e DATA_DIR=/data \
             -e SIGNUP_MODE=open \
             -e EMAIL_DRIVER=none \
-            -e OPENAI_COMPATIBLE_NAME=openrouter \
-            -e OPENAI_COMPATIBLE_BASE_URL=https://openrouter.ai/api/v1 \
-            -e OPENAI_COMPATIBLE_API_KEY="$OPENROUTER_API_KEY" \
-            -e OPENAI_COMPATIBLE_STRUCTURED_OUTPUTS=true \
+            -e GOOGLE_GENERATIVE_AI_API_KEY="$GOOGLE_GENERATIVE_AI_API_KEY" \
             -e GROQ_API_KEY="$GROQ_API_KEY" \
-            -e AI_MODEL=openrouter:baidu/ernie-5.5-flash-preview:free \
-            -e ANALYZE_JUDGE_MODEL=openrouter:baidu/ernie-5.5-flash-preview:free \
+            -e AI_MODEL="google:${REELSAW_GEMINI_MODEL}" \
+            -e ANALYZE_JUDGE_MODEL="google:${REELSAW_GEMINI_MODEL}" \
+            -e PROVIDER_CONCURRENCY=google=3 \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=3 \
             -e ANALYZE_SCORE_SAMPLES=1 \
