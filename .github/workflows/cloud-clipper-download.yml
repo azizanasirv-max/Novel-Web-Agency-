@@ -374,7 +374,7 @@ jobs:
             -e AI_MODEL=openrouter:openrouter/free \
             -e ANALYZE_JUDGE_MODEL=openrouter:openrouter/free \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
-            -e ANALYZE_CONCURRENCY=2 \
+            -e ANALYZE_CONCURRENCY=3 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
             -e ANALYZE_PAIRWISE_PASSES=1 \
@@ -383,7 +383,7 @@ jobs:
             -e ANALYZE_SCORE_MAD_K=1 \
             -e TRANSCRIBE_CONCURRENCY=4 \
             -e RENDER_CONCURRENCY=2 \
-            -e STAGE_CONCURRENCY=2 \
+            -e STAGE_CONCURRENCY=3 \
             -e REFINE_SCENES=true \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
             ghcr.io/osbytes/reelsaw:0.59.1
