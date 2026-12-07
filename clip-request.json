@@ -2,5 +2,5 @@
   "video_url": "https://www.youtube.com/watch?v=1M5JCzaHF3o",
   "confirm_rights": true,
   "num_clips": 5,
-  "dispatch_revision": "kilo-nemotron-gemma-fallback-retry-2026-12-07-r1"
+  "dispatch_revision": "kilo-nemotron-dual-model-proxyfix-2026-12-07-r2"
 }
