@@ -1,0 +1,127 @@
+name: OpenRouter Provider Smoke Test
+
+on:
+  push:
+    branches:
+      - clipping
+    paths:
+      - .github/workflows/openrouter-provider-smoke-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openrouter-provider-smoke-test
+  cancel-in-progress: true
+
+jobs:
+  test-openrouter:
+    name: Test OpenRouter text reasoning and vision models
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check existing OpenRouter secret
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+            echo "::error::OPENROUTER_API_KEY repository Actions secret is missing."
+            exit 1
+          fi
+          echo "[OpenRouter] API key is present; value will not be printed."
+
+      - name: Run small live inference tests
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          python - <<'PY'
+          import base64, json, os, struct, time, urllib.error, urllib.request, zlib
+
+          KEY = os.environ["OPENROUTER_API_KEY"]
+          ENDPOINT = "https://openrouter.ai/api/v1/chat/completions"
+          headers = {
+              "Authorization": "Bearer " + KEY,
+              "Content-Type": "application/json",
+              "HTTP-Referer": "https://github.com/azizanasirv-max/Novel-Web-Agency-",
+              "X-Title": "Novel Web Agency OpenRouter Smoke Test",
+          }
+
+          def png_solid_rgb(r, g, b, width=32, height=32):
+              def chunk(kind, data):
+                  return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+              raw = b"".join(b"\x00" + bytes((r, g, b)) * width for _ in range(height))
+              return (b"\x89PNG\r\n\x1a\n"
+                      + chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+                      + chunk(b"IDAT", zlib.compress(raw))
+                      + chunk(b"IEND", b""))
+
+          image_data = base64.b64encode(png_solid_rgb(230, 30, 30)).decode("ascii")
+
+          def request(model, content, label):
+              payload = {
+                  "model": model,
+                  "messages": [{"role": "user", "content": content}],
+                  "max_tokens": 120,
+                  "temperature": 0,
+              }
+              req = urllib.request.Request(ENDPOINT, data=json.dumps(payload).encode(), headers=headers, method="POST")
+              started = time.time()
+              try:
+                  with urllib.request.urlopen(req, timeout=45) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+                  choices = data.get("choices") or []
+                  answer = (choices[0].get("message") or {}).get("content") if choices else None
+                  if isinstance(answer, list):
+                      answer = " ".join(str(x.get("text", "")) for x in answer if isinstance(x, dict))
+                  if not answer or not str(answer).strip():
+                      raise RuntimeError("model returned an empty answer")
+                  elapsed = round(time.time() - started, 1)
+                  print(f"[PASS] {label}: {model} responded in {elapsed}s.")
+                  print("[Response]", str(answer).strip().replace("\n", " ")[:350])
+                  usage = data.get("usage") or {}
+                  if usage:
+                      print(f"[Usage] prompt={usage.get('prompt_tokens','?')} completion={usage.get('completion_tokens','?')}")
+                  return True
+              except urllib.error.HTTPError as exc:
+                  detail = exc.read(1200).decode("utf-8", "replace")
+                  print(f"[FAIL] {label}: {model} HTTP {exc.code}: {detail}")
+              except Exception as exc:
+                  print(f"[FAIL] {label}: {model}: {type(exc).__name__}: {exc}")
+              return False
+
+          results = []
+          results.append(request(
+              "nvidia/nemotron-3-ultra:free",
+              "Solve this carefully and give only the answer with a short explanation: "
+              "A clip starts at 42 seconds. Extend its opening backward by 7 seconds and its ending "
+              "forward by 11 seconds from 68 seconds. What are the new start and end times?",
+              "Text reasoning"
+          ))
+
+          vision_prompt = [{
+              "type": "text",
+              "text": "Inspect this image. What is its dominant color? Answer with one color name."
+          }, {
+              "type": "image_url",
+              "image_url": {"url": "data:image/png;base64," + image_data}
+          }]
+          results.append(request(
+              "nvidia/nemotron-3.5-super-vl:free",
+              vision_prompt,
+              "Primary vision + reasoning"
+          ))
+          results.append(request(
+              "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+              vision_prompt,
+              "Fallback vision + reasoning"
+          ))
+
+          passed = sum(results)
+          print(f"[Summary] {passed}/3 OpenRouter model tests passed.")
+          if passed == 0:
+              raise SystemExit("No tested OpenRouter model completed inference.")
+          if not results[1] and not results[2]:
+              raise SystemExit("Text reasoning works, but neither tested vision model passed.")
+          PY
