@@ -368,7 +368,7 @@ jobs:
           if not selected:
               raise SystemExit("Neither stable Gemini model passed the availability check; refusing to start a run that would fail during analysis.")
           with open(os.environ["GITHUB_ENV"],"a",encoding="utf-8") as env:
-              env.write(f"REELSAW_GEMINI_MODEL={selected}\\n")
+              env.write(f"REELSAW_GEMINI_MODEL={selected}\n")
           PY
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
