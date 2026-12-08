@@ -922,8 +922,8 @@ jobs:
                                   "originalEndSec":round(bounds[1],3),
                                   "startDeltaSec":round(max(0.0,snapped_start-0.12)-bounds[0],3),
                                   "endDeltaSec":round(snapped_end+0.18-bounds[1],3),
-                                  "openingMethod":"openrouter:" + str(answer.get("_model_used",model))",
-                                  "endingMethod":"openrouter:" + str(answer.get("_model_used",model))",
+                                  "openingMethod":"openrouter:" + str(answer.get("_model_used",model)),
+                                  "endingMethod":"openrouter:" + str(answer.get("_model_used",model)),
                                   "confidence":round(confidence,3),
                                   "reason":str(answer.get("reason",""))[:240]
                               }
