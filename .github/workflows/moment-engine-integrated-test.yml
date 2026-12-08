@@ -31,7 +31,7 @@ concurrency:
 jobs:
   integrated-discovery:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -107,6 +107,7 @@ jobs:
           set -euo pipefail
           python moment-engine/discover_moments.py \
             --video-url "$VIDEO_URL" \
+            --whisper-model large-v3-turbo \
             --source-video downloads/source-video.mp4 \
             --output moment-discovery-result.json \
             --transcript-output moment-transcript.json \
@@ -129,10 +130,13 @@ jobs:
           assert result["duration_seconds"] and result["duration_seconds"] > 100
           refined=json.loads(Path("refined-moments.json").read_text())
           assert refined["candidate_count"] == len(result["candidates"])
+          assert refined["transcript_quality"]["model"] == "faster-whisper/large-v3-turbo"
+          assert refined["passed_count"] + refined["review_count"] == refined["candidate_count"]
           assert all(item["start"] >= 0 and item["end"] > item["start"] for item in refined["refined_candidates"])
           print("Integrated discovery + boundary refinement: PASS")
-          print("boundary_pass_count:",sum(x["validation"]["status"] == "pass" for x in refined["refined_candidates"]))
-          print("boundary_review_count:",sum(x["validation"]["status"] == "review" for x in refined["refined_candidates"]))
+          print("boundary_pass_count:",refined["passed_count"])
+          print("boundary_review_count:",refined["review_count"])
+          print("transcript_quality:",json.dumps(refined["transcript_quality"]))
           print(json.dumps(result["inputs"],indent=2))
           print("duration_seconds:",result["duration_seconds"])
           print("candidate_count:",len(result["candidates"]))
