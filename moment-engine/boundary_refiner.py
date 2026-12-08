@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 TERMINAL = re.compile(r'[.!?]["\'”’)]*$')
-INCOMPLETE_OPENERS = re.compile(r"^(but|and|because|so|which|that|although|however|therefore|then|or|yet)\\b", re.I)
+INCOMPLETE_OPENERS = re.compile(r"^(but|and|because|so|which|that|although|however|therefore|then|or|yet)\b", re.I)
 
 
 def _valid_words(transcript: dict[str, Any]) -> list[dict[str, Any]]:
