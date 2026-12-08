@@ -181,7 +181,7 @@ def _video_duration_seconds(html: str) -> float | None:
 
     # Some watch-page variants expose lengthSeconds elsewhere in serialized
     # player/page data even when the named player-response object is not found.
-    for match in re.finditer(r'"lengthSeconds"\\s*:\\s*"?(\\d+(?:\\.\\d+)?)"?', html):
+    for match in re.finditer(r'"lengthSeconds"\s*:\s*"?(\d+(?:\.\d+)?)"?', html):
         try:
             value = float(match.group(1))
         except (TypeError, ValueError):
