@@ -41,9 +41,8 @@ jobs:
   process-video:
     name: SaveAPI download -> Reelsaw pipeline -> MP4 artifact
     runs-on: ubuntu-latest
-    # Optimize for a ~10–15 minute run, but allow slow provider stages to finish.
-    # GitHub Actions' maximum job duration is the outer safety ceiling.
-    timeout-minutes: 360
+    # Allow legitimate provider pacing, but never let a stalled Reelsaw project occupy a runner indefinitely.
+    timeout-minutes: 60
     services:
       postgres:
         image: postgres:17-alpine
@@ -461,6 +460,56 @@ jobs:
           'use strict';
           const originalFetch = globalThis.fetch;
           if (typeof originalFetch !== 'function') throw new Error('Global fetch is unavailable; cannot enforce Groq strict-schema compatibility.');
+
+          // Groq's free-tier TPM ceiling is low. Reelsaw's default output cap (16,384)
+          // reserves far more output than these short JSON answers need. Serialize
+          // chat calls and pace them against a conservative rolling token budget.
+          const WINDOW_MS = 60_000;
+          let tokenBudget = 6_800;
+          let reservations = [];
+          let requestQueue = Promise.resolve();
+          let cooldownUntil = 0;
+          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+          function estimateTokens(payload) {
+            const prompt = JSON.stringify(payload.messages || payload.prompt || []);
+            const inputTokens = Math.ceil(prompt.length / 4);
+            const outputTokens = Number(payload.max_tokens || payload.max_completion_tokens || 1024);
+            return Math.max(256, inputTokens + Math.min(Number.isFinite(outputTokens) && outputTokens > 0 ? outputTokens : 1024, 1024));
+          }
+
+          async function reserveTokens(tokens) {
+            let release;
+            const previous = requestQueue;
+            requestQueue = new Promise((resolve) => { release = resolve; });
+            await previous;
+            let waitedMs = 0;
+            try {
+              while (true) {
+                const now = Date.now();
+                reservations = reservations.filter((entry) => now - entry.at < WINDOW_MS);
+                const used = reservations.reduce((sum, entry) => sum + entry.tokens, 0);
+                const cooldown = Math.max(0, cooldownUntil - now);
+                if (cooldown > 0) {
+                  await sleep(cooldown);
+                  waitedMs += cooldown;
+                  continue;
+                }
+                if (used === 0 || used + tokens <= tokenBudget) {
+                  reservations.push({ at: now, tokens: Math.min(tokens, tokenBudget) });
+                  break;
+                }
+                const waitMs = Math.max(250, reservations[0].at + WINDOW_MS + 250 - now);
+                await sleep(waitMs);
+                waitedMs += waitMs;
+              }
+              return { release, waitedMs };
+            } catch (error) {
+              release();
+              throw error;
+            }
+          }
+
           globalThis.fetch = async function reelsawStrictSchemaFetch(input, init) {
             const url = typeof input === 'string' ? input : (input && input.url) || '';
             if (!url.includes('api.groq.com/openai/v1/chat/completions') || !init || typeof init.body !== 'string') {
@@ -492,7 +541,26 @@ jobs:
                 process.stderr.write('[Groq schema] normalized ' + objects + ' object schema(s) for ' + (payload.response_format.json_schema.name || 'unnamed') + '\\n');
               }
             }
-            return originalFetch.call(this, input, init);
+
+            const estimated = estimateTokens(payload);
+            const slot = await reserveTokens(estimated);
+            try {
+              const response = await originalFetch.call(this, input, init);
+              const reportedLimit = Number(response.headers && response.headers.get && response.headers.get('x-ratelimit-limit-tokens'));
+              if (Number.isFinite(reportedLimit) && reportedLimit > 0) {
+                tokenBudget = Math.max(1_000, Math.min(6_800, Math.floor(reportedLimit * 0.85)));
+              }
+              if (response.status === 429) {
+                const retryAfter = Number(response.headers && response.headers.get && response.headers.get('retry-after') || 0);
+                if (retryAfter > 0) cooldownUntil = Math.max(cooldownUntil, Date.now() + (retryAfter + 1) * 1_000);
+              }
+              if (process.env.REELSAW_SCHEMA_DIAGNOSTICS === '1' && slot.waitedMs > 0) {
+                process.stderr.write('[Groq pacing] waited ' + Math.ceil(slot.waitedMs / 1_000) + 's; estimated ' + estimated + ' tokens; rolling budget ' + tokenBudget + '/min\\n');
+              }
+              return response;
+            } finally {
+              slot.release();
+            }
           };
           NODE
           node --check "$RUNNER_TEMP/reelsaw-strict-schema.cjs"
@@ -511,11 +579,13 @@ jobs:
             -e GROQ_API_KEY="$GROQ_API_KEY" \
             -e AI_MODEL="groq:$GROQ_LANGUAGE_MODEL" \
             -e ANALYZE_JUDGE_MODEL="groq:$GROQ_LANGUAGE_MODEL" \
-            -e PROVIDER_CONCURRENCY=groq=4 \
+            -e PROVIDER_CONCURRENCY=groq=1 \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
-            -e ANALYZE_CONCURRENCY=4 \
+            -e ANALYZE_CONCURRENCY=1 \
+          -e LLM_MAX_OUTPUT_TOKENS=1024 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
+          -e ANALYZE_PAIRWISE_PASSES=1 \
             -e ANALYZE_SCORE_RULE=relative \
             -e ANALYZE_MIN_SCORE_FLOOR=25 \
             -e ANALYZE_SCORE_MAD_K=1 \
@@ -613,19 +683,27 @@ jobs:
               project_id=created.get("id") or (created.get("project") or {}).get("id")
               if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
               projects.append({"part":index,"project_id":str(project_id)})
-              print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; automatic relative quality gate enabled (no fixed maxClips quota).",flush=True)
-          # Poll Reelsaw's native stages until the project reaches a terminal state.
-          # There is no artificial project-processing deadline.
+              print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; Reelsaw candidate cap={candidate_target}; workflow will rank the top {requested} after boundary validation.",flush=True)
+          # Poll native Reelsaw stages. A long stage is allowed, but unchanged
+          # stage/progress for 8 minutes is treated as a genuine stall (not a hard
+          # total-runtime cap); the job-level timeout is only the outer safety net.
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           def wait_project(project):
               part=project["part"]; pid=project["project_id"]
+              last_signature=None; last_change=time.monotonic()
               while True:
-                  state=call("wait_for_project",{"id":pid,"timeoutSeconds":30})
+                  state=call("wait_for_project",{"id":pid,"timeoutSeconds":15})
                   status=str(state.get("status","")).lower()
                   stage=state.get("stage") or "working"
                   progress=state.get("stageProgress")
                   detail=state.get("stageDetail")
-                  print(f"[Reelsaw] part={part} status={status or 'working'} stage={stage} progress={progress} detail={detail}",flush=True)
+                  signature=(status,stage,progress,json.dumps(detail,sort_keys=True))
+                  now=time.monotonic()
+                  if signature != last_signature:
+                      last_signature=signature; last_change=now
+                      print(f"[Reelsaw] part={part} status={status or 'working'} stage={stage} progress={progress} detail={detail}",flush=True)
+                  elif now-last_change >= 480:
+                      raise RuntimeError(f"Reelsaw project {pid} stalled: stage={stage}, progress={progress}, detail={detail}; unchanged for 8 minutes.")
                   if status in ("done","complete","completed","failed","error","cancelled"): break
               if status in ("failed","error","cancelled"): raise RuntimeError(f"Reelsaw project {pid} failed: {json.dumps(state)[:2500]}")
               project_state=call("get_project",{"id":pid})
