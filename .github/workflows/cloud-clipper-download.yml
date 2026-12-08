@@ -335,9 +335,9 @@ jobs:
           fi
           echo "[Groq] Whisper Large v3 is available for transcription."
 
-          # OpenRouter's free models do not require an API key. Reelsaw's OpenAI-compatible
-          # SDK attaches a placeholder bearer header, so this localhost-only proxy
-          # deliberately strips Authorization before forwarding to OpenRouter.
+# OpenRouter inference uses the repository secret; the proxy injects it upstream.
+# Reelsaw sends placeholder provider auth to localhost; the proxy replaces it.
+
           cat > "$RUNNER_TEMP/openrouter-proxy.js" <<'JS'
           const http = require("node:http");
           const port = Number(process.env.OPENROUTER_PROXY_PORT || 8765);
@@ -476,7 +476,7 @@ jobs:
           done
           for model in "$OPENROUTER_MODEL" "$OPENROUTER_FALLBACK_MODEL"; do
             if ! printf '%s' "$openrouter_models" | jq -e --arg model "$model" '.data | any(.id == $model)' >/dev/null; then
-              echo "::error::OpenRouter free model $model is not listed in the live catalogue. No API key was used."
+              echo "::error::OpenRouter free model $model is not listed in the live catalogue. Authentication is enabled."
               docker logs openrouter-proxy --tail 80 || true
               exit 1
             fi
@@ -493,10 +493,10 @@ jobs:
           if not response.ok:
               raise SystemExit(f"OpenRouter primary/fallback inference test failed: HTTP {response.status_code}: {response.text[:1000]}")
           content=response.json().get("choices",[{}])[0].get("message",{}).get("content")
-          if not content:
+          if not isinstance(content,str) or not content.strip():
               raise SystemExit("OpenRouter primary/fallback inference test returned no message content.")
           selected=response.headers.get("x-openrouter-selected-model","unknown")
-          print(f"[OpenRouter] Inference smoke test passed using {selected}; response={str(content)[:80]!r}.",flush=True)
+          print(f"[OpenRouter] Inference smoke test passed using {selected}; response={content[:80]!r}.",flush=True)
           PY
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
