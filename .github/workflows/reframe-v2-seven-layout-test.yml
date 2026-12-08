@@ -1,4 +1,4 @@
-name: OpenShorts Reframe V2 seven-layout CPU test
+name: OpenShorts Reframe V2 seven-layout CPU test (container-only FFmpeg)
 on:
   push:
     branches: [reframe-v2-integration]
