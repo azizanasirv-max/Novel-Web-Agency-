@@ -1,9 +1,5 @@
 #!/usr/bin/env python3
-"""Fast local CPU transcription with word-level timestamps for Moment Engine.
-
-Default is faster-whisper's multilingual tiny model with CTranslate2 int8 CPU
-inference. It prioritizes throughput and low memory/download cost over accuracy.
-"""
+"""Accurate local CPU transcription with word-level timestamps for Moment Engine."""
 from __future__ import annotations
 
 import argparse
@@ -12,7 +8,9 @@ import time
 from pathlib import Path
 from typing import Any
 
-MODEL_SIZE = "tiny"
+# Large-v3-turbo is a substantially stronger speech recognizer than tiny while
+# retaining much better CPU throughput than full large-v3.
+MODEL_SIZE = "large-v3-turbo"
 COMPUTE_TYPE = "int8"
 
 
@@ -24,6 +22,8 @@ def transcribe_audio(
     compute_type: str = COMPUTE_TYPE,
     language: str | None = None,
     cpu_threads: int = 4,
+    beam_size: int = 5,
+    vad_filter: bool = True,
 ) -> dict[str, Any]:
     try:
         from faster_whisper import WhisperModel
@@ -41,12 +41,13 @@ def transcribe_audio(
     segments_iter, info = model.transcribe(
         str(audio_path),
         language=language,
-        beam_size=1,
+        beam_size=max(1, beam_size),
         best_of=1,
         temperature=0.0,
         condition_on_previous_text=False,
         word_timestamps=True,
-        vad_filter=False,
+        vad_filter=vad_filter,
+        vad_parameters={"min_silence_duration_ms": 500, "speech_pad_ms": 200} if vad_filter else None,
     )
 
     segments: list[dict[str, Any]] = []
@@ -72,15 +73,21 @@ def transcribe_audio(
                 "end": round(float(segment.end), 3),
                 "text": text,
                 "words": words,
+                "avg_logprob": round(float(segment.avg_logprob), 4) if getattr(segment, "avg_logprob", None) is not None else None,
+                "no_speech_prob": round(float(segment.no_speech_prob), 4) if getattr(segment, "no_speech_prob", None) is not None else None,
             })
 
+    probabilities = [w["probability"] for w in all_words if w["probability"] is not None]
     result = {
-        "schema_version": "1.0",
+        "schema_version": "1.1",
         "model": f"faster-whisper/{model_size}",
         "device": device,
         "compute_type": compute_type,
+        "beam_size": max(1, beam_size),
+        "vad_filter": vad_filter,
         "language": getattr(info, "language", language),
         "language_probability": round(float(info.language_probability), 4) if getattr(info, "language_probability", None) is not None else None,
+        "mean_word_probability": round(sum(probabilities) / len(probabilities), 4) if probabilities else None,
         "duration_seconds": round(float(info.duration), 3) if getattr(info, "duration", None) is not None else None,
         "segment_count": len(segments),
         "word_count": len(all_words),
@@ -88,8 +95,9 @@ def transcribe_audio(
         "segments": segments,
         "words": all_words,
         "notes": [
-            "tiny is the fastest standard Whisper model size; expect lower accuracy than base, small, or large-v3-turbo.",
-            "Word timestamps are approximate alignment estimates, not guaranteed perfect sentence boundaries.",
+            "large-v3-turbo with int8 CPU inference and beam search is used for improved recognition accuracy.",
+            "VAD filters long non-speech intervals; word timestamps remain estimates, not acoustic ground truth.",
+            "Word and segment confidence diagnostics are retained for downstream boundary review.",
             "No cloud transcription API is used."
         ],
     }
@@ -104,11 +112,16 @@ def main() -> int:
     parser.add_argument("--model", default=MODEL_SIZE, choices=["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"])
     parser.add_argument("--language", default=None, help="Optional ISO language code; auto-detect when omitted")
     parser.add_argument("--cpu-threads", type=int, default=4)
+    parser.add_argument("--beam-size", type=int, default=5)
+    parser.add_argument("--no-vad", action="store_true", help="Disable voice activity detection")
     args = parser.parse_args()
     if not args.audio.is_file():
         parser.error(f"Audio file does not exist: {args.audio}")
-    result = transcribe_audio(args.audio, args.output, model_size=args.model, language=args.language, cpu_threads=args.cpu_threads)
-    print(json.dumps({k: result[k] for k in ("model", "device", "compute_type", "language", "duration_seconds", "segment_count", "word_count", "elapsed_seconds")}, indent=2))
+    result = transcribe_audio(
+        args.audio, args.output, model_size=args.model, language=args.language,
+        cpu_threads=args.cpu_threads, beam_size=args.beam_size, vad_filter=not args.no_vad,
+    )
+    print(json.dumps({k: result[k] for k in ("model", "device", "compute_type", "beam_size", "vad_filter", "language", "language_probability", "mean_word_probability", "duration_seconds", "segment_count", "word_count", "elapsed_seconds")}, indent=2))
     return 0
 
 
