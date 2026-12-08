@@ -109,6 +109,17 @@ class HeatmapParsingTests(unittest.TestCase):
         self.assertIsNone(method)
 
 
+    def test_duration_fallback_from_serialized_page_field(self):
+        from extract_heatmap import _video_duration_seconds
+        html = '<script>window.bootstrap = {"other": {"lengthSeconds": "2480"}};</script>'
+        self.assertEqual(_video_duration_seconds(html), 2480.0)
+
+    def test_duration_rejects_zero_and_missing_values(self):
+        from extract_heatmap import _video_duration_seconds
+        self.assertIsNone(_video_duration_seconds('<script>{"lengthSeconds":"0"}</script>'))
+        self.assertIsNone(_video_duration_seconds('<html>no duration here</html>'))
+
+
 class ReplayPeakTests(unittest.TestCase):
     def test_finds_peak_and_suppresses_neighboring_peak(self):
         values = [0.12, 0.18, 0.22, 0.88, 0.92, 0.84, 0.20, 0.18, 0.16, 0.15, 0.14,
