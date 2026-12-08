@@ -22,8 +22,13 @@ on:
         required: true
         type: number
         default: 5
+      source_artifact_run_id:
+        description: "Reuse source-video-cache from an earlier run; blank means use SaveAPI once"
+        required: false
+        type: string
 
 permissions:
+  actions: read
   contents: read
   packages: read
 
@@ -65,6 +70,7 @@ jobs:
           INPUT_VIDEO_URL: ${{ inputs.video_url }}
           INPUT_CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
           INPUT_NUM_CLIPS: ${{ inputs.num_clips }}
+          INPUT_SOURCE_ARTIFACT_RUN_ID: ${{ inputs.source_artifact_run_id }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -76,11 +82,13 @@ jobs:
                   raise SystemExit("Request rejected: explicit rights confirmation is required.")
               url = str(request.get("video_url", "")).strip()
               clips = str(request.get("num_clips", 5))
+              source_run_id = str(request.get("source_artifact_run_id") or "").strip()
           else:
               url = os.environ.get("INPUT_VIDEO_URL", "").strip()
               if os.environ.get("INPUT_CONFIRM_RIGHTS", "").lower() != "true":
                   raise SystemExit("Explicit rights confirmation is required.")
               clips = os.environ.get("INPUT_NUM_CLIPS", "5")
+              source_run_id = os.environ.get("INPUT_SOURCE_ARTIFACT_RUN_ID", "").strip()
           from urllib.parse import urlparse
           parsed = urlparse(url)
           if parsed.scheme != "https" or not parsed.hostname:
@@ -92,7 +100,8 @@ jobs:
               out.write(f"video_url={url}\n")
               out.write("confirm_rights=true\n")
               out.write(f"num_clips={count}\n")
-          print(f"Authorized request loaded: {count} clips.")
+              out.write(f"source_artifact_run_id={source_run_id}\n")
+          print(f"Authorized request loaded: {count} clips; source artifact run: {source_run_id or chr(110)+chr(111)+chr(110)+chr(101)}.")
           PY
 
       - name: Validate request and install media tools
@@ -119,7 +128,17 @@ jobs:
         run: |
           python -c "import requests" 2>/dev/null || python -m pip install --disable-pip-version-check "requests>=2.31,<3"
 
+      - name: Restore original MP4 from an earlier GitHub Actions artifact
+        if: steps.request.outputs.source_artifact_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: downloads
+          run-id: ${{ steps.request.outputs.source_artifact_run_id }}
+          github-token: ${{ github.token }}
+
       - name: Download original MP4 through SaveAPI
+        if: steps.request.outputs.source_artifact_run_id == ''
         env:
           VIDEO_URL: ${{ steps.request.outputs.video_url }}
           DLGRAM_API_KEY: ${{ secrets.DLGRAM_API_KEY }}
@@ -251,6 +270,21 @@ jobs:
           PY
           ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 downloads/source-video.mp4
           test -s downloads/source-video.mp4
+
+      - name: Validate and cache original source MP4
+        run: |
+          set -euo pipefail
+          test -s downloads/source-video.mp4
+          duration="$(ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 downloads/source-video.mp4)"
+          echo "[Source] Valid MP4 ready: $(du -h downloads/source-video.mp4 | cut -f1), duration ${duration}s."
+
+      - name: Save original source MP4 in GitHub Actions artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-video-cache
+          path: downloads/source-video.mp4
+          if-no-files-found: error
+          retention-days: 90
 
       - name: Split large source into Reelsaw-safe parts (stream copy first)
         run: |
