@@ -325,6 +325,10 @@ jobs:
             exit 1
           fi
           echo "[Groq] Checking Whisper Large v3 transcription availability..."
+          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+            echo "::error::OPENROUTER_API_KEY repository Actions secret is missing."
+            exit 1
+          fi
           groq_models="$(curl --silent --show-error --fail \
             -H "Authorization: Bearer $GROQ_API_KEY" \
             -H "Content-Type: application/json" \
@@ -494,7 +498,7 @@ jobs:
               raise SystemExit(f"OpenRouter primary/fallback inference test failed: HTTP {response.status_code}: {response.text[:1000]}")
           content=response.json().get("choices",[{}])[0].get("message",{}).get("content")
           if not isinstance(content,str) or not content.strip():
-              raise SystemExit("OpenRouter primary/fallback inference test returned no message content.")
+              raise SystemExit("OpenRouter primary/fallback inference test returned null or empty message content.")
           selected=response.headers.get("x-openrouter-selected-model","unknown")
           print(f"[OpenRouter] Inference smoke test passed using {selected}; response={content[:80]!r}.",flush=True)
           PY
