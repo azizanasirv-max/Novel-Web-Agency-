@@ -74,17 +74,23 @@ jobs:
           if not vision_models:
               raise SystemExit(f"[Kilo] Catalogue is reachable ({len(models)} models; {len(free_models)} free), but it exposes no identifiable free vision model.")
 
+          # Test non-NVIDIA providers first. These IDs must also be present in
+          # the live free catalogue; no model ID is invented or hardcoded as available.
           preferred = [
-              "nvidia/nemotron-3.5-super-vl:free",
+              "particle-ai/particle-1:free",
+              "openrouter/free",
+              "stealth/tinsel-alpha",
               "google/gemma-4-26b-a4b-it:free",
+              "nvidia/nemotron-3.5-super-vl:free",
               "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
           ]
           by_id = {model_id(m): m for m in vision_models}
           ordered = [by_id[x] for x in preferred if x in by_id]
           ordered += [m for m in vision_models if model_id(m) not in preferred]
-          candidates = ordered[:3]
+          # Try every catalog-confirmed free model whose metadata indicates image input.
+          candidates = ordered
           print(f"[Kilo] Catalogue reachable: {len(models)} total models; {len(free_models)} free; {len(vision_models)} possible free vision models.", flush=True)
-          print("[Kilo] Inference candidates: " + ", ".join(model_id(m) for m in candidates), flush=True)
+          print("[Kilo] Inference candidates (all catalog-confirmed free vision entries): " + ", ".join(model_id(m) for m in candidates), flush=True)
 
           def png_chunk(kind, data):
               body = kind + data
