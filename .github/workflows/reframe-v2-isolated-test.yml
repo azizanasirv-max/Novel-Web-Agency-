@@ -65,8 +65,10 @@ jobs:
 
       - name: Run renderer with no Gemini credentials
         run: |
-          docker run --rm \
+          docker run --rm --user 0:0 \
             -e GOOGLE_API_KEY= \
+            -e GOOGLE_CLOUD_PROJECT= \
+            -e GOOGLE_APPLICATION_CREDENTIALS= \
             -e GEMINI_API_KEY= \
             -e SPLIT_LAYOUT=0 \
             -e SCREENCAST_LAYOUT=0 \
@@ -80,12 +82,11 @@ jobs:
       - name: Validate rendered MP4 files
         run: |
           set -euo pipefail
-          for f in /tmp/reframe-test/output/*.mp4; do
+          for name in general wide track; do
+            f="/tmp/reframe-test/output/${name}.mp4"
             test -s "$f"
-            ffprobe -v error -select_streams v:0 \
-              -show_entries stream=codec_name,width,height \
-              -of default=noprint_wrappers=1 "$f"
+            probe="$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name,width,height -of csv=p=0 "$f")"
+            echo "$name: $probe"
+            test "$probe" = "h264,1080,1920"
           done
-          count="$(find /tmp/reframe-test/output -maxdepth 1 -name '*.mp4' | wc -l)"
-          test "$count" -ge 3
-          echo "PASS: $count independent MP4 render(s) completed without Gemini credentials."
+          echo "PASS: all three 1080x1920 H.264 MP4 layouts rendered without Gemini credentials."
