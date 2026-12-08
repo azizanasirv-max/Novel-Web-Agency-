@@ -774,7 +774,7 @@ jobs:
           def openrouter_reason_boundaries(project_id,words,items):
               endpoint="http://127.0.0.1:" + os.environ["OPENROUTER_PROXY_PORT"] + "/api/v1/chat/completions"
               headers={"Content-Type":"application/json"}
-              model=os.environ["OPENROUTER_MODEL"]
+              model=os.environ["OPENROUTER_FALLBACK_MODEL"]
               results_by_id={}
               selected_models={}
               for item_index,item in enumerate(items):
