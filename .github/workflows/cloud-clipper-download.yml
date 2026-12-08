@@ -798,7 +798,8 @@ jobs:
               if not words or end_sec<=start_sec:
                   return None
               def sentence_end(value):
-                  return bool(re.search(r'[.!?…][”’"\\')\\]]*$',str(value).strip()))
+                  closing = chr(34) + chr(39) + "”’)]}"
+                  return str(value).strip().rstrip(closing).endswith((".", "!", "?", "…"))
               def token(i):
                   return clean_token(words[i]["text"]) if 0<=i<len(words) else ""
               def gap_before(i):
