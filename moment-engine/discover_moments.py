@@ -16,21 +16,25 @@ from semantic_detector import LocalSemanticModel, make_windows, score_windows, s
 from transcribe import transcribe_audio
 
 
-def download_audio(video_url: str, output_dir: Path) -> Path:
-    """Download best available audio only; yt-dlp writes the actual container extension."""
+def resolve_source_video(video_url: str, source_video: Path | None, output_dir: Path) -> Path:
+    """Use a pre-downloaded MP4 when supplied; otherwise use the SaveAPI MP4 downloader."""
+    if source_video is not None:
+        if not source_video.is_file() or source_video.stat().st_size <= 0:
+            raise RuntimeError(f"Provided source video is missing or empty: {source_video}")
+        print(f"[Source] Reusing downloaded MP4: {source_video} ({source_video.stat().st_size:,} bytes).", flush=True)
+        return source_video
+
     output_dir.mkdir(parents=True, exist_ok=True)
-    template = str(output_dir / "source.%(ext)s")
+    destination = output_dir / "source-video.mp4"
+    script = Path(__file__).with_name("saveapi_download.py")
     command = [
-        sys.executable, "-m", "yt_dlp",
-        "--no-playlist", "--no-warnings", "--no-progress",
-        "--extractor-args", "youtube:player_client=web_safari",
-        "-f", "bestaudio/best", "-o", template, video_url,
+        sys.executable, str(script), "--url", video_url,
+        "--output", str(destination),
     ]
-    subprocess.run(command, check=True, timeout=900)
-    candidates = [p for p in output_dir.glob("source.*") if p.is_file() and p.stat().st_size > 0]
-    if not candidates:
-        raise RuntimeError("yt-dlp completed but no audio file was produced")
-    return max(candidates, key=lambda p: p.stat().st_size)
+    subprocess.run(command, check=True, timeout=1200)
+    if not destination.is_file() or destination.stat().st_size <= 0:
+        raise RuntimeError("SaveAPI downloader completed without a valid MP4.")
+    return destination
 
 
 def add_replay_evidence(candidates: list[dict[str, Any]], heatmap: dict[str, Any]) -> list[dict[str, Any]]:
@@ -62,11 +66,11 @@ def add_replay_evidence(candidates: list[dict[str, Any]], heatmap: dict[str, Any
     return sorted(candidates, key=lambda x: x["combined_score"], reverse=True)
 
 
-def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int = 12) -> dict[str, Any]:
+def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int = 12, source_video: Path | None = None) -> dict[str, Any]:
     started = time.monotonic()
     heatmap = analyze_video(video_url)
     with tempfile.TemporaryDirectory(prefix="moment-engine-audio-") as temp:
-        audio_path = download_audio(video_url, Path(temp))
+        source_path = resolve_source_video(video_url, source_video, Path(temp))\n        audio_path = Path(temp) / "source-audio.wav"\n        subprocess.run([\n            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",\n            "-i", str(source_path), "-vn", "-ac", "1", "-ar", "16000",\n            "-c:a", "pcm_s16le", str(audio_path),\n        ], check=True, timeout=900)\n        if not audio_path.is_file() or audio_path.stat().st_size <= 44:\n            raise RuntimeError("FFmpeg produced no usable 16 kHz mono audio for Whisper.")
         transcript_path = Path(temp) / "transcript.json"
         transcript = transcribe_audio(audio_path, transcript_path, model_size="tiny", device="cpu", compute_type="int8")
         segments = transcript["segments"]
@@ -92,7 +96,7 @@ def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int 
     result = {
         "schema_version": "1.0",
         "video_id": heatmap["video_id"],
-        "source_url": video_url,
+        "source_url": video_url,\n        "source_video_bytes": source_path.stat().st_size,
         "duration_seconds": duration,
         "inputs": {
             "youtube_most_replayed": {
@@ -133,9 +137,9 @@ def main() -> int:
     parser.add_argument("--video-url", required=True)
     parser.add_argument("--output", type=Path, default=Path("moment-discovery.json"))
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache/models"))
-    parser.add_argument("--top-k", type=int, default=12)
+    parser.add_argument("--top-k", type=int, default=12)\n    parser.add_argument("--source-video", type=Path, help="Use an already-downloaded source MP4 instead of SaveAPI")
     args = parser.parse_args()
-    result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k)
+    result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k, args.source_video)
     print(json.dumps({
         "video_id": result["video_id"],
         "duration_seconds": result["duration_seconds"],
