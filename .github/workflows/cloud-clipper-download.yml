@@ -312,11 +312,11 @@ jobs:
 
       - name: Start Reelsaw application container
         env:
-          OPENROUTER_MODEL: nvidia/nemotron-3-ultra-550b-a35b:free
-          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3-ultra-550b-a35b:free
+          OPENROUTER_MODEL: nvidia/nemotron-3-ultra-550b-a55b:free
+          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3.5-lightning:free
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_PROXY_PORT: "8765"
-          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY }}
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY || secrets.GROK }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -478,14 +478,18 @@ jobs:
             fi
             sleep 2
           done
-          for model in "$OPENROUTER_MODEL" "$OPENROUTER_FALLBACK_MODEL"; do
-            if ! printf '%s' "$openrouter_models" | jq -e --arg model "$model" '.data | any(.id == $model)' >/dev/null; then
-              echo "::error::OpenRouter free model $model is not listed in the live catalogue. Authentication is enabled."
-              docker logs openrouter-proxy --tail 80 || true
-              exit 1
-            fi
-            echo "[OpenRouter] Confirmed free model in live catalogue: $model"
-          done
+          if ! printf '%s' "$openrouter_models" | jq -e --arg model "$OPENROUTER_MODEL" '.data | any(.id == $model)' >/dev/null; then
+            echo "::error::OpenRouter primary free model $OPENROUTER_MODEL is not listed in the live catalogue."
+            docker logs openrouter-proxy --tail 80 || true
+            exit 1
+          fi
+          echo "[OpenRouter] Confirmed primary free model in live catalogue: $OPENROUTER_MODEL"
+          if printf '%s' "$openrouter_models" | jq -e --arg model "$OPENROUTER_FALLBACK_MODEL" '.data | any(.id == $model)' >/dev/null; then
+            echo "[OpenRouter] Confirmed fallback free model in live catalogue: $OPENROUTER_FALLBACK_MODEL"
+          else
+            echo "::warning::Fallback model $OPENROUTER_FALLBACK_MODEL is not currently listed; continuing with the verified primary only."
+            OPENROUTER_FALLBACK_MODEL=""
+          fi
           node --check "$RUNNER_TEMP/openrouter-proxy.js"
           python - <<'PY'
           import json, os, requests
@@ -529,6 +533,8 @@ jobs:
             -e EMAIL_DRIVER=none \
             -e OPENAI_COMPATIBLE_NAME=openrouter \
             -e OPENAI_COMPATIBLE_BASE_URL="http://127.0.0.1:$OPENROUTER_PROXY_PORT/api/v1" \
+            -e OPENAI_COMPATIBLE_API_KEY="local-openrouter-proxy" \
+            -e OPENAI_COMPATIBLE_STRUCTURED_OUTPUTS=false \
             -e GROQ_API_KEY="$GROQ_API_KEY" \
             -e AI_MODEL="openrouter:$OPENROUTER_MODEL" \
             -e ANALYZE_JUDGE_MODEL="openrouter:$OPENROUTER_MODEL" \
@@ -545,6 +551,7 @@ jobs:
             -e RENDER_CONCURRENCY=2 \
             -e STAGE_CONCURRENCY=2 \
             -e REFINE_SCENES=true \
+            -e ONNX_EXECUTION_PROVIDER=cpu \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
             ghcr.io/osbytes/reelsaw:0.59.1
           for i in $(seq 1 60); do
@@ -760,14 +767,18 @@ jobs:
           def detect_audio_silences(media_path):
               """
               Detect real low-energy gaps directly from the source part.
-              Uses FFmpeg only; no extra Python package or model/API.
+              A scan failure is non-fatal: transcript/word timing remains the fallback.
               """
               command=[
                   "ffmpeg","-hide_banner","-nostats","-i",str(media_path),
                   "-vn","-af","silencedetect=noise=-32dB:d=0.28",
                   "-f","null","-"
               ]
-              proc=subprocess.run(command,capture_output=True,text=True,timeout=240)
+              try:
+                  proc=subprocess.run(command,capture_output=True,text=True,timeout=600)
+              except (subprocess.TimeoutExpired,OSError) as exc:
+                  print(f"[Boundary/VAD] Audio scan unavailable for {media_path.name} ({type(exc).__name__}); transcript heuristics will be used.",flush=True)
+                  return []
               log=(proc.stderr or "")+"\n"+(proc.stdout or "")
               if proc.returncode != 0:
                   print(f"[Boundary/VAD] Audio silence scan unavailable for {media_path.name}; transcript heuristics will be used.",flush=True)
@@ -786,7 +797,7 @@ jobs:
           CONNECTORS={"and","but","or","so","because","although","though","while","when","if","that","which","who","whose","where","to","of","for","with","from","as","than","then"}
           DISCOURSE_STARTS={"well","so","now","okay","ok","actually","basically","honestly","look","listen","anyway","anyways","first","second","finally"}
           def clean_token(value):
-              return re.sub(r"^[^\\w']+|[^\\w']+$","",str(value).lower())
+              return re.sub(r"^[^\w']+|[^\w']+$","",str(value).lower())
 
           def deterministic_boundaries(bounds, words, silences=None):
               """
@@ -811,7 +822,7 @@ jobs:
                   if not current or current in FILLERS or current in CONNECTORS:
                       return False
                   # Avoid stopping on articles, auxiliaries or dangling prepositions.
-                  if current in {"a","an","the","this","these","those","my","your","our","their","his","her","its","is","are","was","were","be","been","being","am","have","has","had","do","does","did","can","could","would","should","will","might","must","not","very","really","just"}:
+                  if current in {"a","an","the","this","these","those","my","your","our","their","his","her","its","i","you","he","she","we","they","it","me","him","us","them","what","which","who","whom","whose","where","when","why","how","there","here","is","are","was","were","be","been","being","am","have","has","had","do","does","did","can","could","would","should","will","might","must","not","very","really","just","up","out","off","into","onto","about","over","under","through","from","with","at","by","for","of","on","in","to"}:
                       return False
                   return True
 
@@ -991,7 +1002,7 @@ jobs:
           valid.sort(key=lambda item:(-item["score"],item["part"],str(item["summary"].get("id",""))))
           selected=valid[:requested]
           if len(selected)<requested:
-              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed deterministic transcript boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
+              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed deterministic audio/transcript boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
           print(f"[Ranking] {len(candidates)} Reelsaw-scored candidates; {len(valid)} passed deterministic audio/transcript boundary validation; selecting the top {len(selected)} by Reelsaw score.",flush=True)
           for rank,item in enumerate(selected,1):
               clip=item["summary"]; b=item["refined_bounds"]
