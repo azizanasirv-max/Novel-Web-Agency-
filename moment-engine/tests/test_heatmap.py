@@ -27,6 +27,60 @@ class VideoIdTests(unittest.TestCase):
 
 
 class HeatmapParsingTests(unittest.TestCase):
+
+    def test_current_ytinitialdata_macro_markers(self):
+        import json
+        payload = {
+            "frameworkUpdates": {
+                "entityBatchUpdate": {
+                    "mutations": [
+                        {"payload": {"unrelated": {"value": "not the heatmap"}}},
+                        {"payload": {"macroMarkersListEntity": {
+                            "markersList": {
+                                "markerType": "MARKER_TYPE_HEATMAP",
+                                "markers": [
+                                    {"startMillis": "0", "durationMillis": "5000", "intensityScoreNormalized": 0.15},
+                                    {"startMillis": "5000", "durationMillis": "5000", "intensityScoreNormalized": 0.92},
+                                    {"startMillis": "10000", "durationMillis": "5000", "intensityScoreNormalized": 0.2}
+                                ]
+                            }
+                        }}}
+                    ]
+                }
+            }
+        }
+        html = 'var ytInitialData = ' + json.dumps(payload) + ';'
+        markers, method = extract_heatmap_from_html(html)
+        self.assertEqual(method, "ytInitialData_macroMarkersListEntity")
+        self.assertEqual(len(markers), 3)
+        self.assertAlmostEqual(markers[1].intensity, 0.92)
+
+    def test_balanced_json_ignores_braces_inside_string(self):
+        import json
+        payload = {
+            "frameworkUpdates": {
+                "entityBatchUpdate": {
+                    "mutations": [{
+                        "payload": {"macroMarkersListEntity": {
+                            "markersList": {
+                                "markerType": "MARKER_TYPE_HEATMAP",
+                                "markers": [
+                                    {"startMillis": "0", "durationMillis": "1000", "intensityScoreNormalized": 0.2},
+                                    {"startMillis": "1000", "durationMillis": "1000", "intensityScoreNormalized": 0.8},
+                                    {"startMillis": "2000", "durationMillis": "1000", "intensityScoreNormalized": 0.2}
+                                ]
+                            }
+                        }}
+                    }]
+                }
+            },
+            "textWithBraces": "literal } { braces"
+        }
+        html = 'window["ytInitialData"] = ' + json.dumps(payload) + ';'
+        markers, method = extract_heatmap_from_html(html)
+        self.assertEqual(method, "ytInitialData_macroMarkersListEntity")
+        self.assertEqual(len(markers), 3)
+
     def test_embedded_heat_marker_records(self):
         html = """
         <script>
