@@ -47,7 +47,10 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r moment-engine/requirements-pipeline.txt
 
-      - name: Run all Moment Engine unit tests\n        run: python -m unittest discover -s moment-engine/tests -v\n\n      - name: Try primary source download through SaveAPI
+      - name: Run all Moment Engine unit tests
+        run: python -m unittest discover -s moment-engine/tests -v
+
+      - name: Try primary source download through SaveAPI
         id: saveapi
         continue-on-error: true
         env:
@@ -84,13 +87,12 @@ jobs:
           url=os.environ["VIDEO_URL"]
           match=re.search(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})",url)
           expected=match.group(1) if match else None
-          # The known cached artifact was created from this exact video URL.
           if expected != "1M5JCzaHF3o":
               raise SystemExit(f"Unexpected requested video ID: {expected}")
           if duration < 100:
               raise SystemExit(f"Source duration is implausibly short: {duration}s")
           if "Shannon Briggs" not in title:
-              raise SystemExit(f"Cached/SaveAPI source title does not match expected video: {title!r}")
+              raise SystemExit(f"Source title does not match expected video: {title!r}")
           print("Source validation: PASS")
           print("download_method:", "SaveAPI" if os.environ["SAVEAPI_OUTCOME"] == "success" else "existing GitHub artifact fallback")
           print("title:", title)
