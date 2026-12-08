@@ -1,0 +1,59 @@
+name: Moment Engine — Local Semantic Detector
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - "moment-engine/semantic_detector.py"
+      - "moment-engine/requirements-semantic.txt"
+      - "moment-engine/tests/**"
+      - ".github/workflows/moment-engine-semantic-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moment-engine-semantic-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semantic-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: moment-engine/requirements-semantic.txt
+      - name: Install lightweight CPU inference dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r moment-engine/requirements-semantic.txt
+      - name: Run deterministic unit tests
+        run: python -m unittest discover -s moment-engine/tests -v
+      - name: Download model and run real ONNX CPU inference
+        run: |
+          python moment-engine/semantic_detector.py --self-test --output semantic-self-test.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("semantic-self-test.json").read_text())
+          assert result["inference"] == "local_onnx_cpu"
+          assert result["candidate_windows"] >= 1
+          assert result["selected_count"] >= 1
+          assert result["elapsed_seconds"] > 0
+          print("ONNX model inference: PASS")
+          print("model:", result["model"])
+          print("runtime_seconds:", result["elapsed_seconds"])
+          print("top_candidates:", result["selected_count"])
+          PY
+      - name: Upload model inference result
+        uses: actions/upload-artifact@v4
+        with:
+          name: semantic-detector-cpu-self-test
+          path: semantic-self-test.json
+          retention-days: 3
