@@ -350,7 +350,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${GROQ_API_KEY:-}" ]; then
-            echo "::error::Groq is still used only for Whisper transcription. Add GROQ_API_KEY or GROK_API_KEY under repository Actions secrets."
+            echo "::error::Groq is required for Whisper transcription and Reelsaw editorial analysis. Add GROQ_API_KEY, GROK_API_KEY or GROK under repository Actions secrets."
             exit 1
           fi
           echo "[Groq] Checking Whisper Large v3 transcription availability..."
@@ -397,8 +397,8 @@ jobs:
             fi
           done < "$model_list"
           if [ -z "$GROQ_LANGUAGE_MODEL" ]; then echo "::error::No Groq model passed the Reelsaw structured clip-candidate test."; exit 1; fi
-          echo "[Groq] Selected fastest Reelsaw-compatible model: $GROQ_LANGUAGE_MODEL ($GROQ_BEST_LATENCY seconds)."
-          echo "[Reelsaw] Groq-safe settings: one analysis worker, one provider request at a time, one score sample, pairwise ranking off, 2,048-token output cap."
+          echo "[Groq] Selected lowest-latency model that passed the JSON-object clip-output test: $GROQ_LANGUAGE_MODEL ($GROQ_BEST_LATENCY seconds)."
+          echo "[Reelsaw] Groq-safe settings: JSON-object generation with local Zod validation; one analysis worker/provider request; one score sample; pairwise ranking off; 2,048-token output cap."
 
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
@@ -911,7 +911,7 @@ jobs:
 
               refined_start=max(0.0,min(start_sec,opening)-0.12)
               refined_end=max(end_sec,closing)+0.20
-              if refined_end<=refined_start or refined_end-refined_start<3.0:
+              if refined_end<=refined_start or refined_end-refined_start<3.0 or refined_end-refined_start>75.0:
                   return None
               start_delta=start_sec-refined_start
               end_delta=refined_end-end_sec
@@ -978,7 +978,7 @@ jobs:
           valid.sort(key=lambda item:(-item["score"],item["part"],str(item["summary"].get("id",""))))
           selected=valid[:requested]
           if len(selected)<requested:
-              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed deterministic audio/transcript boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
+              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed deterministic audio/transcript boundary validation and the 75-second maximum safety guard ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
           print(f"[Ranking] {len(candidates)} Reelsaw-scored candidates; {len(valid)} passed deterministic audio/transcript boundary validation; selecting the top {len(selected)} by Reelsaw score.",flush=True)
           for rank,item in enumerate(selected,1):
               clip=item["summary"]; b=item["refined_bounds"]
