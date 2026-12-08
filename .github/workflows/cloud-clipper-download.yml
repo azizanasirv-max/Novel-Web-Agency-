@@ -837,11 +837,18 @@ jobs:
                       raise RuntimeError(f"OpenRouter primary/fallback reasoning failed for candidate {clip_id}: HTTP {response.status_code}: {response.text[:1200]}")
                   selected_models[clip_id]=response.headers.get("x-openrouter-selected-model",model)
                   body=response.json()
-                  content=body.get("choices",[{}])[0].get("message",{}).get("content")
-                  if not content: raise RuntimeError(f"OpenRouter boundary model returned empty content for candidate {clip_id}.")
-                  try: parsed=json.loads(content)
+                  message=body.get("choices",[{}])[0].get("message",{})
+                  content=message.get("content")
+                  if isinstance(content,list):
+                      content="".join(part.get("text","") for part in content if isinstance(part,dict))
+                  if not isinstance(content,str) or not content.strip():
+                      raise RuntimeError(f"OpenRouter boundary model returned empty/non-text content for candidate {clip_id}.")
+                  try:
+                      parsed=json.loads(content)
                   except ValueError as exc:
                       raise RuntimeError(f"OpenRouter boundary model returned invalid JSON for candidate {clip_id}: {content[:1000]}") from exc
+                  if not isinstance(parsed,dict) or not isinstance(parsed.get("boundaries"),list):
+                      raise RuntimeError(f"OpenRouter boundary response for candidate {clip_id} omitted the boundaries array.")
                   for result in parsed.get("boundaries",[]):
                       if isinstance(result,dict) and str(result.get("candidate_id",""))==clip_id:
                           result["_model_used"]=selected_models.get(clip_id,model)
