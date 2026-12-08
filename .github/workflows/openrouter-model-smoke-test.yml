@@ -93,7 +93,7 @@ jobs:
               return ""
 
           def call(model, messages, label, validator):
-              payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 180}
+              payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 768, "reasoning": {"max_tokens": 256}}
               started = time.time()
               try:
                   response = session.post(endpoint, headers=headers, json=payload, timeout=(12, 55))
