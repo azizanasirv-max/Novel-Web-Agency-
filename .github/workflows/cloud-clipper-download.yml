@@ -447,7 +447,7 @@ jobs:
             -e REFINE_SCENES=true \
             -e ONNX_EXECUTION_PROVIDER=cpu \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
-            ghcr.io/osbytes/reelsaw:0.59.3
+            "$image"
           for i in $(seq 1 60); do
             if curl -fsS http://127.0.0.1:3000/api/health >/dev/null; then
               echo "[Reelsaw] Health check passed."
