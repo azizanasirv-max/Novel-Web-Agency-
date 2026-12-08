@@ -146,7 +146,8 @@ def main() -> int:
     parser.add_argument("--video-url", required=True)
     parser.add_argument("--output", type=Path, default=Path("moment-discovery.json"))
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache/models"))
-    parser.add_argument("--top-k", type=int, default=12)\n    parser.add_argument("--source-video", type=Path, help="Use an already-downloaded source MP4 instead of SaveAPI")
+    parser.add_argument("--top-k", type=int, default=12)
+    parser.add_argument("--source-video", type=Path, help="Use an already-downloaded source MP4 instead of SaveAPI")
     args = parser.parse_args()
     result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k, args.source_video)
     print(json.dumps({
