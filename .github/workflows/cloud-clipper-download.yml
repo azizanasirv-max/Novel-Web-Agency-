@@ -377,7 +377,26 @@ jobs:
           ' > "$model_list"
           if [ ! -s "$model_list" ]; then echo "::error::Groq returned no active candidate models."; exit 1; fi
           probe_prompt="Find strong standalone short-form moments in this timestamped transcript. Prefer complete thoughts, strong hooks and satisfying endings. Return JSON only as {clips:[{title,hook,startSec,endSec,score,reasoning,caption,hashtags}]}. Clip length 20-60 seconds. Transcript: [00:00-00:08] Most people think success comes from having more time, but that is not the real problem. [00:08-00:16] The real problem is spending attention on things that do not move the work forward. [00:16-00:24] I learned this building my first company and trying to do every task myself. [00:24-00:32] I was busy all day, but the business was not growing because I confused activity with progress. [00:32-00:40] One day a mentor asked a question that changed how I planned my week. [00:40-00:48] If you could only do three things this week, which three would make everything else easier? [00:48-00:56] That forced me to identify the small number of decisions that actually mattered. [00:56-01:04] I stopped measuring my day by messages answered and started measuring the results I created. [01:04-01:12] My team became faster when I gave them fewer priorities, not more instructions. [01:12-01:20] People do better work when they understand the outcome and have room to decide how to reach it. [01:20-01:28] If the same problem returns every week, it is probably a process problem rather than a people problem. [01:28-01:36] Write down the decision, explain why it matters, and make someone responsible for improving the process. [01:36-01:44] That is how you get consistent results without asking everyone to work longer hours."
-          map_schema="$(jq -cn '{type:"object",additionalProperties:false,properties:{clips:{type:"array",items:{type:"object",additionalProperties:false,properties:{title:{type:"string"},hook:{type:"string"},startSec:{type:"number"},endSec:{type:"number"},score:{type:"number"},reasoning:{type:"string"},caption:{type:"string"},hashtags:{type:"array",items:{type:"string"}}},required:["title","hook","startSec","endSec","score","reasoning","caption","hashtags"]}}},required:["clips"]}')"
+          # Mirror Reelsaw 0.59.3's actual map Zod schema, including its descriptions and bounds.
+          # A toy schema probe previously accepted GPT-OSS while the production map request failed.
+          map_schema="$(jq -cn '{
+            type:"object",additionalProperties:false,
+            properties:{clips:{type:"array",items:{
+              type:"object",additionalProperties:false,
+              properties:{
+                title:{type:"string",description:"Short, punchy title for the clip (max 80 chars)"},
+                hook:{type:"string",description:"A 3-8 word on-screen hook line that makes someone stop scrolling"},
+                startSec:{type:"number",description:"Clip start time in seconds, aligned to the start of a sentence"},
+                endSec:{type:"number",description:"Clip end time in seconds, aligned to the end of a sentence"},
+                score:{type:"number",minimum:0,maximum:100,description:"Virality score 0-100"},
+                reasoning:{type:"string",description:"One or two sentences on why this moment works as a short"},
+                caption:{type:"string",maxLength:300,description:"Ready-to-post caption for TikTok/Reels/Shorts: 1-2 punchy sentences, no hashtags"},
+                hashtags:{type:"array",maxItems:8,items:{type:"string"},description:"Suggested hashtags without the # symbol"}
+              },
+              required:["title","hook","startSec","endSec","score","reasoning","caption","hashtags"]
+            }}},
+            required:["clips"]
+          }')"
           probe_index=0
           while IFS= read -r candidate; do
             [ -n "$candidate" ] || continue
@@ -388,7 +407,7 @@ jobs:
             probe_result="$(curl --silent --show-error --max-time 20 -o "$response_file" -w '%{http_code} %{time_total}' -H "Authorization: Bearer $GROQ_API_KEY" -H "Content-Type: application/json" https://api.groq.com/openai/v1/chat/completions --data-binary "@$request_file")" || probe_result="000 999"
             status="$(printf "%s" "$probe_result" | cut -d" " -f1)"
             latency="$(printf "%s" "$probe_result" | cut -d" " -f2)"
-            if [ "$status" = "200" ] && jq -e '.choices[0].message.content | fromjson | (.clips | type == "array" and length > 0) and all(.clips[]; has("title") and has("hook") and has("startSec") and has("endSec") and has("score") and has("reasoning") and has("caption") and has("hashtags"))' "$response_file" >/dev/null 2>&1; then
+            if [ "$status" = "200" ] && jq -e '.choices[0].message.content | fromjson | (.clips | type == "array" and length > 0) and all(.clips[]; (.title | type == "string") and (.hook | type == "string") and (.startSec | type == "number") and (.endSec | type == "number") and (.endSec > .startSec) and ((.endSec - .startSec) >= 20) and ((.endSec - .startSec) <= 60) and (.score | type == "number") and (.reasoning | type == "string") and (.caption | type == "string") and (.hashtags | type == "array"))' "$response_file" >/dev/null 2>&1; then
               echo "[Groq] Exact Reelsaw clip-candidate schema passed: $candidate ($latency seconds)."
               if awk -v a="$latency" -v b="$GROQ_BEST_LATENCY" 'BEGIN { exit !(a < b) }'; then GROQ_BEST_LATENCY="$latency"; GROQ_LANGUAGE_MODEL="$candidate"; fi
             else
