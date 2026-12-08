@@ -384,7 +384,7 @@ jobs:
             probe_index=$((probe_index + 1))
             response_file="$RUNNER_TEMP/groq-map-probe-$probe_index.json"
             request_file="$RUNNER_TEMP/groq-map-probe-$probe_index-request.json"
-            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.2,max_tokens:1024,reasoning_effort:"low",response_format:{type:"json_object"}}' > "$request_file"
+            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.2,max_tokens:2048,reasoning_effort:"low",response_format:{type:"json_object"}}' > "$request_file"
             probe_result="$(curl --silent --show-error --max-time 20 -o "$response_file" -w '%{http_code} %{time_total}' -H "Authorization: Bearer $GROQ_API_KEY" -H "Content-Type: application/json" https://api.groq.com/openai/v1/chat/completions --data-binary "@$request_file")" || probe_result="000 999"
             status="$(printf "%s" "$probe_result" | cut -d" " -f1)"
             latency="$(printf "%s" "$probe_result" | cut -d" " -f2)"
@@ -398,7 +398,7 @@ jobs:
           done < "$model_list"
           if [ -z "$GROQ_LANGUAGE_MODEL" ]; then echo "::error::No Groq model passed the Reelsaw structured clip-candidate test."; exit 1; fi
           echo "[Groq] Selected fastest Reelsaw-compatible model: $GROQ_LANGUAGE_MODEL ($GROQ_BEST_LATENCY seconds)."
-          echo "[Reelsaw] Groq-safe settings: one analysis worker, one provider request at a time, one score sample, pairwise ranking off, 1,024-token output cap."
+          echo "[Reelsaw] Groq-safe settings: one analysis worker, one provider request at a time, one score sample, pairwise ranking off, 2,048-token output cap."
 
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
@@ -416,52 +416,14 @@ jobs:
             "docker://$image" "oci:$oci_layout:0.59.3"
           skopeo copy --image-parallel-copies 1 --format v2s2 \
             "oci:$oci_layout:0.59.3" "docker-daemon:$image"
-          # Reelsaw 0.59.3 marks caption optional via Zod .default(""). Groq strict
-          # JSON-schema mode rejects that schema because every property must be required.
-          # Remove only that default: the prompt already requires caption, and candidate
-          # normalization fills a missing caption with an empty string when parsing legacy output.
-          patch_container="$(docker create "$image")"
-          mkdir -p "$RUNNER_TEMP/reelsaw-dist"
-          docker cp "$patch_container:/app/server/dist/." "$RUNNER_TEMP/reelsaw-dist/"
-          node - "$RUNNER_TEMP/reelsaw-dist" <<'NODE'
-          const fs = require("node:fs");
-          const path = require("node:path");
-          const root = process.argv[2];
-          let matches = 0;
-          function walk(dir) {
-            for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
-              const file = path.join(dir, entry.name);
-              if (entry.isDirectory()) walk(file);
-              else if (entry.isFile() && file.endsWith(".js")) {
-                const before = fs.readFileSync(file, "utf8");
-                const count = before.split('.max(300).default("")').length - 1;
-                if (count) {
-                  matches += count;
-                  fs.writeFileSync(file, before.replaceAll('.max(300).default("")', '.max(300)'));
-                }
-              }
-            }
-          }
-          walk(root);
-          if (matches !== 1) throw new Error(`Expected exactly one caption schema default to patch; found ${matches}. Refusing to run an unpatched image.`);
-          console.log("[Reelsaw] Patched the caption field to be required for Groq strict JSON schema.");
-          NODE
-          docker cp "$RUNNER_TEMP/reelsaw-dist/." "$patch_container:/app/server/dist/"
-          patched_image="reelsaw-patched:0.59.3-groq-strict-schema"
-          docker commit "$patch_container" "$patched_image" >/dev/null
-          docker rm "$patch_container" >/dev/null
-          image="$patched_image"
-
-          # Groq constrained JSON Schema has produced non-retryable 400s with the
-          # full Reelsaw schema. Use JSON-object mode instead; AI SDK still validates
-          # the decoded object locally against Reelsaw's Zod schema.
-          cat > "$RUNNER_TEMP/reelsaw-strict-schema.cjs" <<'NODE'
+          # Groq JSON-object mode is validated locally by Reelsaw's Zod schema; no image patch is needed.
+          cat > "$RUNNER_TEMP/reelsaw-groq-json-pacing.cjs" <<'NODE'
           'use strict';
           const originalFetch=globalThis.fetch;
           if(typeof originalFetch!=='function')throw new Error('Global fetch unavailable.');
           const WINDOW_MS=60_000;let tokenBudget=6_800,reservations=[],queue=Promise.resolve(),cooldownUntil=0;
           const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-          function estimate(payload){const input=Math.ceil(JSON.stringify(payload.messages||payload.prompt||[]).length/3.7);const raw=Number(payload.max_tokens||payload.max_completion_tokens||1024);return Math.max(256,input+Math.min(2048,Number.isFinite(raw)&&raw>0?raw:2048)+128);}
+          function estimate(payload){const input=Math.ceil(JSON.stringify(payload.messages||payload.prompt||[]).length/3.7);const raw=Number(payload.max_tokens||payload.max_completion_tokens||2048);return Math.max(256,input+Math.min(2048,Number.isFinite(raw)&&raw>0?raw:2048)+128);}
           async function reserve(tokens){
             if(tokens>tokenBudget)throw new Error('Groq request estimate '+tokens+' exceeds safe TPM budget '+tokenBudget+'.');
             let release;const previous=queue;queue=new Promise(resolve=>{release=resolve;});await previous;let waited=0;
@@ -496,15 +458,15 @@ jobs:
             }finally{slot.release();}
           };
           NODE
-          node --check "$RUNNER_TEMP/reelsaw-strict-schema.cjs"
-          REELSAW_SCHEMA_DIAGNOSTICS=1 node - "$RUNNER_TEMP/reelsaw-strict-schema.cjs" <<'NODE'
+          node --check "$RUNNER_TEMP/reelsaw-groq-json-pacing.cjs"
+          REELSAW_SCHEMA_DIAGNOSTICS=1 node - "$RUNNER_TEMP/reelsaw-groq-json-pacing.cjs" <<'NODE'
           const assert=require('node:assert/strict'),path=process.argv[2],seen=[];
           global.fetch=async(input,init)=>{const body=init&&init.body!==undefined?init.body:await input.clone().text();seen.push(JSON.parse(body));return new Response('{"ok":true}',{status:200,headers:{'x-ratelimit-limit-tokens':'8000'}});};
           require(path);
           (async()=>{const payload={model:'gpt-oss-probe',messages:[{role:'user',content:'schema test'}],max_tokens:4096,response_format:{type:'json_schema',json_schema:{name:'nested_probe',strict:true,schema:{type:'object',properties:{outer:{type:'object',properties:{inner:{type:'string'}}}},required:[]}}}};const url='https://api.groq.com/openai/v1/chat/completions';await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});await fetch(new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}));assert.equal(seen.length,2);for(const sent of seen){assert.equal(sent.max_tokens,2048);assert.deepEqual(sent.response_format,{type:'json_object'});assert.equal(sent.reasoning_effort,'low');}console.log('[Groq] Preload self-test passed: init.body, Request.body, JSON-object conversion and output cap.');})().catch(error=>{console.error(error);process.exitCode=1;});
           NODE
           docker run --pull=never -d --name reelsaw-app --network host \
-            -v "$RUNNER_TEMP/reelsaw-strict-schema.cjs:/app/strict-json-schema.cjs:ro" \
+            -v "$RUNNER_TEMP/reelsaw-groq-json-pacing.cjs:/app/strict-json-schema.cjs:ro" \
             -e NODE_OPTIONS="--require=/app/strict-json-schema.cjs" \
             -e REELSAW_SCHEMA_DIAGNOSTICS=1 \
             -e NODE_ENV=production \
