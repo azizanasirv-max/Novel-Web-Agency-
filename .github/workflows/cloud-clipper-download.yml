@@ -42,7 +42,7 @@ jobs:
     name: SaveAPI download -> Reelsaw pipeline -> MP4 artifact
     runs-on: ubuntu-latest
     # Allow legitimate provider pacing, but never let a stalled Reelsaw project occupy a runner indefinitely.
-    timeout-minutes: 60
+    timeout-minutes: 90
     services:
       postgres:
         image: postgres:17-alpine
@@ -384,7 +384,7 @@ jobs:
             probe_index=$((probe_index + 1))
             response_file="$RUNNER_TEMP/groq-map-probe-$probe_index.json"
             request_file="$RUNNER_TEMP/groq-map-probe-$probe_index-request.json"
-            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" --argjson schema "$map_schema" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.4,max_tokens:4096,response_format:{type:"json_schema",json_schema:{name:"reelsaw_clip_candidates",strict:true,schema:$schema}}}' > "$request_file"
+            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" --argjson schema "$map_schema" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.4,max_tokens:768,response_format:{type:"json_schema",json_schema:{name:"reelsaw_clip_candidates",strict:true,schema:$schema}}}' > "$request_file"
             probe_result="$(curl --silent --show-error --max-time 20 -o "$response_file" -w '%{http_code} %{time_total}' -H "Authorization: Bearer $GROQ_API_KEY" -H "Content-Type: application/json" https://api.groq.com/openai/v1/chat/completions --data-binary "@$request_file")" || probe_result="000 999"
             status="$(printf "%s" "$probe_result" | cut -d" " -f1)"
             latency="$(printf "%s" "$probe_result" | cut -d" " -f2)"
@@ -398,7 +398,7 @@ jobs:
           done < "$model_list"
           if [ -z "$GROQ_LANGUAGE_MODEL" ]; then echo "::error::No Groq model passed the Reelsaw structured clip-candidate test."; exit 1; fi
           echo "[Groq] Selected fastest Reelsaw-compatible model: $GROQ_LANGUAGE_MODEL ($GROQ_BEST_LATENCY seconds)."
-          echo "[Reelsaw] Keeping evidence-backed settings: 4 map workers, one score sample, pairwise ranking off."
+          echo "[Reelsaw] Groq-safe settings: one analysis worker, one provider request at a time, one score sample, pairwise ranking off, 1,024-token output cap."
 
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
@@ -458,112 +458,53 @@ jobs:
           # every object schema in outgoing Groq requests so no Reelsaw stage can regress.
           cat > "$RUNNER_TEMP/reelsaw-strict-schema.cjs" <<'NODE'
           'use strict';
-          const originalFetch = globalThis.fetch;
-          if (typeof originalFetch !== 'function') throw new Error('Global fetch is unavailable; cannot enforce Groq strict-schema compatibility.');
-
-          // Groq's free-tier TPM ceiling is low. Reelsaw's default output cap (16,384)
-          // reserves far more output than these short JSON answers need. Serialize
-          // chat calls and pace them against a conservative rolling token budget.
-          const WINDOW_MS = 60_000;
-          let tokenBudget = 6_800;
-          let reservations = [];
-          let requestQueue = Promise.resolve();
-          let cooldownUntil = 0;
-          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-          function estimateTokens(payload) {
-            const prompt = JSON.stringify(payload.messages || payload.prompt || []);
-            const inputTokens = Math.ceil(prompt.length / 4);
-            const outputTokens = Number(payload.max_tokens || payload.max_completion_tokens || 1024);
-            return Math.max(256, inputTokens + Math.min(Number.isFinite(outputTokens) && outputTokens > 0 ? outputTokens : 1024, 1024));
+          const originalFetch=globalThis.fetch;
+          if(typeof originalFetch!=='function')throw new Error('Global fetch unavailable.');
+          const WINDOW_MS=60_000;let tokenBudget=6_800,reservations=[],queue=Promise.resolve(),cooldownUntil=0;
+          const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+          function estimate(payload){const input=Math.ceil(JSON.stringify(payload.messages||payload.prompt||[]).length/3.7);const raw=Number(payload.max_tokens||payload.max_completion_tokens||1024);return Math.max(256,input+Math.min(1024,Number.isFinite(raw)&&raw>0?raw:1024)+128);}
+          async function reserve(tokens){
+            if(tokens>tokenBudget)throw new Error('Groq request estimate '+tokens+' exceeds safe TPM budget '+tokenBudget+'.');
+            let release;const previous=queue;queue=new Promise(resolve=>{release=resolve;});await previous;let waited=0;
+            try{while(true){const now=Date.now();reservations=reservations.filter(x=>now-x.at<WINDOW_MS);const used=reservations.reduce((sum,x)=>sum+x.tokens,0),cool=Math.max(0,cooldownUntil-now);if(cool){await sleep(cool);waited+=cool;continue;}if(used+tokens<=tokenBudget){reservations.push({at:now,tokens});break;}const delay=Math.max(250,reservations[0].at+WINDOW_MS+250-now);await sleep(delay);waited+=delay;}return{release,waited};}catch(error){release();throw error;}
           }
-
-          async function reserveTokens(tokens) {
-            let release;
-            const previous = requestQueue;
-            requestQueue = new Promise((resolve) => { release = resolve; });
-            await previous;
-            let waitedMs = 0;
-            try {
-              while (true) {
-                const now = Date.now();
-                reservations = reservations.filter((entry) => now - entry.at < WINDOW_MS);
-                const used = reservations.reduce((sum, entry) => sum + entry.tokens, 0);
-                const cooldown = Math.max(0, cooldownUntil - now);
-                if (cooldown > 0) {
-                  await sleep(cooldown);
-                  waitedMs += cooldown;
-                  continue;
-                }
-                if (used === 0 || used + tokens <= tokenBudget) {
-                  reservations.push({ at: now, tokens: Math.min(tokens, tokenBudget) });
-                  break;
-                }
-                const waitMs = Math.max(250, reservations[0].at + WINDOW_MS + 250 - now);
-                await sleep(waitMs);
-                waitedMs += waitMs;
-              }
-              return { release, waitedMs };
-            } catch (error) {
-              release();
-              throw error;
+          globalThis.fetch=async function reelsawGroqFetch(input,init){
+            const url=typeof input==='string'?input:(input&&input.url)||String(input||'');
+            if(!url.includes('api.groq.com/openai/v1/chat/completions'))return originalFetch.call(this,input,init);
+            const isRequest=typeof Request!=='undefined'&&input instanceof Request;
+            let body=init&&init.body!==undefined?init.body:(isRequest?await input.clone().text():undefined);
+            if(Buffer.isBuffer(body))body=body.toString('utf8');
+            if(typeof body!=='string')return originalFetch.call(this,input,init);
+            let payload;try{payload=JSON.parse(body);}catch{return originalFetch.call(this,input,init);}
+            if(Number(payload.max_tokens)>1024)payload.max_tokens=1024;
+            if(Number(payload.max_completion_tokens)>1024)payload.max_completion_tokens=1024;
+            if(payload.max_tokens==null&&payload.max_completion_tokens==null)payload.max_tokens=1024;
+            const schema=payload.response_format&&payload.response_format.json_schema&&payload.response_format.json_schema.schema;
+            if(payload.response_format&&payload.response_format.type==='json_schema'&&schema){
+              let count=0;const seen=new Set();
+              function normalize(node){if(!node||typeof node!=='object'||seen.has(node))return;seen.add(node);if(node.type==='object'&&node.properties&&typeof node.properties==='object'&&!Array.isArray(node.properties)){node.required=Object.keys(node.properties);node.additionalProperties=false;count++;}for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(normalize);else if(value&&typeof value==='object')normalize(value);}}
+              normalize(schema);if(!count)throw new Error('Groq strict-schema normalizer found no object schemas.');
             }
-          }
-
-          globalThis.fetch = async function reelsawStrictSchemaFetch(input, init) {
-            const url = typeof input === 'string' ? input : (input && input.url) || '';
-            if (!url.includes('api.groq.com/openai/v1/chat/completions') || !init || typeof init.body !== 'string') {
-              return originalFetch.call(this, input, init);
-            }
-            let payload;
-            try { payload = JSON.parse(init.body); } catch { return originalFetch.call(this, input, init); }
-            const schema = payload && payload.response_format && payload.response_format.json_schema && payload.response_format.json_schema.schema;
-            if (payload.response_format && payload.response_format.type === 'json_schema' && schema) {
-              let objects = 0;
-              const seen = new Set();
-              function normalize(node) {
-                if (!node || typeof node !== 'object' || seen.has(node)) return;
-                seen.add(node);
-                if (node.type === 'object' && node.properties && typeof node.properties === 'object' && !Array.isArray(node.properties)) {
-                  node.required = Object.keys(node.properties);
-                  node.additionalProperties = false;
-                  objects++;
-                }
-                for (const value of Object.values(node)) {
-                  if (Array.isArray(value)) value.forEach(normalize);
-                  else if (value && typeof value === 'object') normalize(value);
-                }
-              }
-              normalize(schema);
-              if (objects === 0) throw new Error('Groq strict-schema normalizer found no object schemas; refusing an unnormalized request.');
-              init = { ...init, body: JSON.stringify(payload) };
-              if (process.env.REELSAW_SCHEMA_DIAGNOSTICS === '1') {
-                process.stderr.write('[Groq schema] normalized ' + objects + ' object schema(s) for ' + (payload.response_format.json_schema.name || 'unnamed') + '\\n');
-              }
-            }
-
-            const estimated = estimateTokens(payload);
-            const slot = await reserveTokens(estimated);
-            try {
-              const response = await originalFetch.call(this, input, init);
-              const reportedLimit = Number(response.headers && response.headers.get && response.headers.get('x-ratelimit-limit-tokens'));
-              if (Number.isFinite(reportedLimit) && reportedLimit > 0) {
-                tokenBudget = Math.max(1_000, Math.min(6_800, Math.floor(reportedLimit * 0.85)));
-              }
-              if (response.status === 429) {
-                const retryAfter = Number(response.headers && response.headers.get && response.headers.get('retry-after') || 0);
-                if (retryAfter > 0) cooldownUntil = Math.max(cooldownUntil, Date.now() + (retryAfter + 1) * 1_000);
-              }
-              if (process.env.REELSAW_SCHEMA_DIAGNOSTICS === '1' && slot.waitedMs > 0) {
-                process.stderr.write('[Groq pacing] waited ' + Math.ceil(slot.waitedMs / 1_000) + 's; estimated ' + estimated + ' tokens; rolling budget ' + tokenBudget + '/min\\n');
-              }
+            const tokens=estimate(payload),slot=await reserve(tokens);
+            try{
+              const serialized=JSON.stringify(payload);
+              if(isRequest){input=new Request(input,{...(init||{}),body:serialized});init=undefined;}else init={...(init||{}),body:serialized};
+              const response=await originalFetch.call(this,input,init);
+              const limit=Number(response.headers&&response.headers.get&&response.headers.get('x-ratelimit-limit-tokens'));
+              if(Number.isFinite(limit)&&limit>0)tokenBudget=Math.max(1000,Math.min(6800,Math.floor(limit*0.85)));
+              if(response.status===429){let retry=Number(response.headers&&response.headers.get&&response.headers.get('retry-after')||0);if(!(retry>0)){try{const data=await response.clone().json();const m=String(data&&data.error&&data.error.message||'').match(/try again in\s+([\d.]+)s/i);if(m)retry=Number(m[1]);}catch{}}if(retry>0)cooldownUntil=Math.max(cooldownUntil,Date.now()+(retry+1)*1000);}
+              if(process.env.REELSAW_SCHEMA_DIAGNOSTICS==='1')process.stderr.write('[Groq pacing] HTTP '+response.status+'; reserved '+tokens+' tokens; waited '+Math.ceil(slot.waited/1000)+'s; budget '+tokenBudget+'/min\n');
               return response;
-            } finally {
-              slot.release();
-            }
+            }finally{slot.release();}
           };
           NODE
           node --check "$RUNNER_TEMP/reelsaw-strict-schema.cjs"
+          REELSAW_SCHEMA_DIAGNOSTICS=1 node - "$RUNNER_TEMP/reelsaw-strict-schema.cjs" <<'NODE'
+          const assert=require('node:assert/strict'),path=process.argv[2],seen=[];
+          global.fetch=async(input,init)=>{const body=init&&init.body!==undefined?init.body:await input.clone().text();seen.push(JSON.parse(body));return new Response('{"ok":true}',{status:200,headers:{'x-ratelimit-limit-tokens':'8000'}});};
+          require(path);
+          (async()=>{const payload={model:'probe-model',messages:[{role:'user',content:'schema test'}],max_tokens:4096,response_format:{type:'json_schema',json_schema:{name:'nested_probe',strict:true,schema:{type:'object',properties:{outer:{type:'object',properties:{inner:{type:'string'}}}},required:[]}}}};const url='https://api.groq.com/openai/v1/chat/completions';await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});await fetch(new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}));assert.equal(seen.length,2);for(const sent of seen){assert.equal(sent.max_tokens,1024);assert.deepEqual(sent.response_format.json_schema.schema.required,['outer']);assert.deepEqual(sent.response_format.json_schema.schema.properties.outer.required,['inner']);assert.equal(sent.response_format.json_schema.schema.additionalProperties,false);}console.log('[Groq] Preload self-test passed: init.body, Request.body, nested schema and output cap.');})().catch(error=>{console.error(error);process.exitCode=1;});
+          NODE
           docker run --pull=never -d --name reelsaw-app --network host \
             -v "$RUNNER_TEMP/reelsaw-strict-schema.cjs:/app/strict-json-schema.cjs:ro" \
             -e NODE_OPTIONS="--require=/app/strict-json-schema.cjs" \
@@ -582,10 +523,12 @@ jobs:
             -e PROVIDER_CONCURRENCY=groq=1 \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=1 \
-          -e LLM_MAX_OUTPUT_TOKENS=1024 \
+            -e STAGE_CONCURRENCY=1 \
+            -e LLM_CALL_TIMEOUT_SECONDS=180 \
+            -e LLM_MAX_OUTPUT_TOKENS=1024 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
-          -e ANALYZE_PAIRWISE_PASSES=1 \
+            -e ANALYZE_PAIRWISE_PASSES=1 \
             -e ANALYZE_SCORE_RULE=relative \
             -e ANALYZE_MIN_SCORE_FLOOR=25 \
             -e ANALYZE_SCORE_MAD_K=1 \
@@ -675,7 +618,7 @@ jobs:
           count=len(uploads)
           print(f"[Reelsaw] Creating {count} source-part projects; requesting up to {candidate_target} candidates to allow boundary-based replacements for {requested} final clips.",flush=True)
           selection_instructions = (
-              "EDITORIAL V4: select only publishable standalone Shorts. Inspect the ENTIRE 3-minute window, including its beginning, middle and end; do not stop after the first good moment. Return every distinct strong moment that genuinely exists, including multiple moments when justified, while avoiding duplicates. Favor a compelling 1–3s hook, clear context, a complete setup-to-payoff, specific insight, vivid story, surprise, humor, disagreement, emotion, tension or useful advice. Preserve the full question/problem, reasoning and answer/reveal/punchline. Prefer 20–60s; shorter only when self-contained. Reject greetings, ads, sponsor reads, housekeeping, self-promotion, dead air, generic repetition, missing context and unfinished thoughts. Keep timestamps faithful to transcript; never invent speech or context. Quality over quota; do not pad weak windows."
+              "EDITORIAL V5: select only publishable standalone Shorts. Inspect the ENTIRE 3-minute window from beginning through middle to end; do not stop after the first good moment. Find distinct standout moments: compelling hook, surprising claim, conflict, emotion, humor, story, practical insight or useful advice. Include enough setup to understand why the moment matters. NEVER begin halfway through the opening sentence: preserve the complete opening thought and its hook. NEVER end before the complete answer, reveal, punchline or payoff; preserve the final sentence and natural completion. Prefer 20–60s, allowing slightly longer when needed to finish the thought; shorter only when fully self-contained. Reject greetings, ads, sponsor reads, housekeeping, self-promotion, dead air, generic repetition, missing context and unfinished thoughts. Keep timestamps faithful to transcript; never invent speech or context. Return distinct moments only. Quality over quota; do not pad weak windows."
           )
           projects=[]
           for index,part in enumerate(uploads,1):
@@ -872,7 +815,7 @@ jobs:
                   # ASR punctuation after titles/abbreviations is not a sentence end.
                   if token in {"mr.","mrs.","ms.","dr.","prof.","sr.","jr.","e.g.","i.e.","etc.","vs.","st."}:
                       return False
-                  if re.search(r"\\d\\.$",token):
+                  if re.search(r"\d\.$",token):
                       return False
                   return text.endswith((".", "!", "?", "…"))
               def token(i):
@@ -892,7 +835,7 @@ jobs:
 
               # Opening candidates: acoustic silence ends are strongest; transcript
               # word gaps and discourse markers are fallbacks when punctuation is absent.
-              lower=max(0.0,start_sec-14.0)
+              lower=max(0.0,start_sec-18.0)
               opening_candidates=[]
               for silence_start,silence_end in silences:
                   if lower<=silence_end<=start_sec+0.15:
@@ -918,8 +861,12 @@ jobs:
               # Prefer the latest credible sentence/pause start, but don't start on
               # a filler when the next meaningful word immediately follows.
               opening=None; opening_method="conservative-lead-in"
-              if opening_candidates:
-                  opening,_,opening_method=max(opening_candidates,key=lambda x:(x[0],x[1]))
+              strong_openings=[x for x in opening_candidates if x[2] in ("punctuated-sentence","audio-silence","transcript-start")]
+              pause_openings=[x for x in opening_candidates if x[2] in ("word-timing-pause","discourse-marker")]
+              if strong_openings:
+                  opening,_,opening_method=max(strong_openings,key=lambda x:x[0])
+              elif pause_openings:
+                  opening,_,opening_method=max(pause_openings,key=lambda x:x[0])
               else:
                   prior=[w for w in words if start_sec-3.0<=float(w["start"])<=start_sec]
                   opening=float(prior[0]["start"]) if prior else min(start_sec,float(words[0]["start"]))
@@ -960,12 +907,11 @@ jobs:
                       next_token=token(i+1)
                       # A long gap is persuasive only after a complete lexical unit.
                       if punct:
-                          closing=float(words[i]["end"])
-                          ending_method="transcript-punctuation"
-                          # If speech resumes almost immediately, punctuation was
-                          # likely inserted by ASR; don't split a continuous phrase.
+                          # Do not commit this boundary until ASR punctuation is corroborated.
                           if pause<0.18 and next_token not in DISCOURSE_STARTS:
                               continue
+                          closing=float(words[i]["end"])
+                          ending_method="transcript-punctuation"
                           break
                       if next_token in DISCOURSE_STARTS and pause>=0.28:
                           closing=float(words[i]["end"])
@@ -983,7 +929,7 @@ jobs:
                       # If there is no clear pause, include a few more words rather
                       # than cutting at the first timestamp after the old endpoint.
                       nearby=[i for i,w in enumerate(words)
-                              if end_sec-0.12<=float(w["end"])<=end_sec+2.5 and complete_ending(i)]
+                              if end_sec-0.12<=float(w["end"])<=end_sec+6.0 and complete_ending(i)]
                       if nearby:
                           idx=nearby[-1]
                           closing=float(words[idx]["end"])
@@ -1084,6 +1030,7 @@ jobs:
           ],indent=2,ensure_ascii=False))
           output=Path("output/reelsaw-clips"); output.mkdir(parents=True,exist_ok=True)
           downloaded=[]
+          boundary_render_deadline=time.monotonic()+1800
           for rank,item in enumerate(selected,1):
               part=item["part"]; clip_summary=item["summary"]; clip_id=clip_summary.get("id")
               if not clip_id: raise RuntimeError(f"Ranked clip has no id: {json.dumps(clip_summary)[:1000]}")
@@ -1099,7 +1046,7 @@ jobs:
                   changed=call("update_clip",{"id":str(clip_id),"startSec":refined["startSec"],"endSec":refined["endSec"]})
                   if changed.get("isError"):
                       raise RuntimeError(f"Could not refine source bounds for clip {clip_id}: {json.dumps(changed)[:1200]}")
-                  render_deadline=time.monotonic()+1800
+                  
                   while True:
                       refreshed=call("get_clip",{"id":str(clip_id)})
                       current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
@@ -1108,8 +1055,8 @@ jobs:
                           clip=current_clip; break
                       if clip_status in ("failed","error","cancelled"):
                           raise RuntimeError(f"Boundary-refinement render failed for {clip_id}: {json.dumps(current_clip)[:1500]}")
-                      if time.monotonic()>render_deadline:
-                          raise RuntimeError(f"Boundary-refinement render exceeded 30 minutes for {clip_id}; last status={clip_status or 'unknown'}.")
+                      if time.monotonic()>boundary_render_deadline:
+                          raise RuntimeError(f"Combined boundary-refinement renders exceeded the 30-minute safety window; last clip={clip_id}, status={clip_status or 'unknown'}.")
                       print(f"[Boundary] Clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
                       time.sleep(5)
                   print(f"[Boundary] Refined clip {clip_id}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
