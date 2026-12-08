@@ -104,7 +104,7 @@ def _extract_balanced_json(text: str, anchor: str) -> dict[str, Any] | None:
         if escaped:
             escaped = False
             continue
-        if char == "\\\\":
+        if char == "\\":
             escaped = True
             continue
         if char == '"':
@@ -164,7 +164,12 @@ def _current_heat_markers(html: str) -> list[HeatMarker]:
 
 
 def _video_duration_seconds(html: str) -> float | None:
-    """Read duration from ytInitialPlayerResponse when present."""
+    """Read duration from player response, then from the page's duration fields.
+
+    YouTube can embed the player response in different script/bootstrap shapes.
+    The narrow field fallback handles those variants without guessing duration
+    from heatmap width or marker count.
+    """
     data = _extract_balanced_json(html, "ytInitialPlayerResponse")
     if data:
         try:
@@ -173,6 +178,16 @@ def _video_duration_seconds(html: str) -> float | None:
                 return value
         except (TypeError, ValueError, AttributeError):
             pass
+
+    # Some watch-page variants expose lengthSeconds elsewhere in serialized
+    # player/page data even when the named player-response object is not found.
+    for match in re.finditer(r'"lengthSeconds"\\s*:\\s*"?(\\d+(?:\\.\\d+)?)"?', html):
+        try:
+            value = float(match.group(1))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            return value
     return None
 
 
