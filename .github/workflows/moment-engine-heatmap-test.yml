@@ -10,9 +10,10 @@ on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "Optional public YouTube URL for a live extraction smoke test"
-        required: false
+        description: "Public YouTube URL for the live extraction smoke test"
+        required: true
         type: string
+        default: "https://www.youtube.com/watch?v=1M5JCzaHF3o"
 
 permissions:
   contents: read
@@ -34,19 +35,35 @@ jobs:
         run: python -m unittest discover -s moment-engine/tests -v
 
       - name: Live YouTube extraction smoke test
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.video_url != '' }}
+        env:
+          VIDEO_URL: ${{ github.event_name == 'workflow_dispatch' && inputs.video_url || '' }}
         run: |
-          python moment-engine/extract_heatmap.py --video-url "${{ inputs.video_url }}" --output heatmap-result.json
+          if [ -z "$VIDEO_URL" ]; then
+            VIDEO_URL="$(cat moment-engine/live-test-video.txt)"
+          fi
+          python moment-engine/extract_heatmap.py --video-url "$VIDEO_URL" --output heatmap-result.json
           python - <<'PY'
           import json
           from pathlib import Path
           result = json.loads(Path("heatmap-result.json").read_text())
+          print("video_id:", result["video_id"])
           print("status:", result["status"])
           print("method:", result["method"])
+          print("duration_seconds:", result["duration_seconds"])
           print("markers:", result["marker_count"])
           print("replay peaks:", len(result["replay_peaks"]))
-          if result["status"] == "available":
-              print("Live Most Replayed extraction: PASS")
-          else:
-              print("Live extraction completed, but this video/page exposes no official heatmap.")
+          if result["status"] != "available":
+              raise SystemExit("Live YouTube page did not expose Most Replayed heatmap data.")
+          if result["marker_count"] < 3:
+              raise SystemExit("Heatmap was present but contained too few markers for peak analysis.")
+          print("Live Most Replayed extraction: PASS")
+          print(json.dumps(result["replay_peaks"], indent=2))
           PY
+      - name: Upload live extraction result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: most-replayed-live-test
+          path: heatmap-result.json
+          if-no-files-found: ignore
+          retention-days: 3
