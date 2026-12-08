@@ -11,7 +11,7 @@ from typing import Any
 TERMINAL = re.compile(r'[.!?]["\'”’)]*$')
 INCOMPLETE_OPENERS = re.compile(
     r"^(but|and|because|so|which|that|although|however|therefore|then|or|yet|"
-    r"though|while|when|if|unless|since|as)\\b", re.I
+    r"though|while|when|if|unless|since|as)\b", re.I
 )
 
 
