@@ -45,7 +45,7 @@ jobs:
           p = Path('/tmp/openshorts/Dockerfile')
           s = p.read_text()
           s = s.replace(' && pip check \\\n && pip install --no-index --no-deps -q -r requirements.txt -r requirements-billing.txt',
-                        " && echo 'Skipping full-app dependency audit for renderer-only test' \\\n && pip install --no-index --no-deps -q -r requirements.txt -r requirements-billing.txt", 1)
+                        " && echo 'Skipping full-app dependency checks and app-only requirements for renderer-only test'", 1)
           p.write_text(s)
           PY
 
