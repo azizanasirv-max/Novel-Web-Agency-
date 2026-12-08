@@ -312,10 +312,6 @@ jobs:
 
       - name: Start Reelsaw application container
         env:
-          OPENROUTER_MODEL: nvidia/nemotron-3-ultra-550b-a55b:free
-          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3.5-lightning:free
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_PROXY_PORT: "8765"
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY || secrets.GROK }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -325,10 +321,6 @@ jobs:
             exit 1
           fi
           echo "[Groq] Checking Whisper Large v3 transcription availability..."
-          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
-            echo "::error::OPENROUTER_API_KEY repository Actions secret is missing."
-            exit 1
-          fi
           groq_models="$(curl --silent --show-error --fail \
             -H "Authorization: Bearer $GROQ_API_KEY" \
             -H "Content-Type: application/json" \
@@ -338,174 +330,30 @@ jobs:
             exit 1
           fi
           echo "[Groq] Whisper Large v3 is available for transcription."
-
-          # Text-only OpenRouter reasoning; Reelsaw keeps its native reframing and no external vision model is required.
-          # Reelsaw sends placeholder provider auth to localhost; the proxy replaces it.
-
-          cat > "$RUNNER_TEMP/openrouter-proxy.js" <<'JS'
-          const http = require("node:http");
-          const port = Number(process.env.OPENROUTER_PROXY_PORT || 8765);
-          const primary = process.env.OPENROUTER_MODEL;
-          const fallback = process.env.OPENROUTER_FALLBACK_MODEL;
-          const apiKey = process.env.OPENROUTER_API_KEY;
-          if (!apiKey) throw new Error("OPENROUTER_API_KEY is missing");
-          const retryable = new Set([408, 429, 500, 502, 503, 504, 529]);
-          const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-          function retryDelay(response, attempt) {
-            const raw = response?.headers?.get("retry-after");
-            if (raw) {
-              const seconds = Number(raw);
-              if (Number.isFinite(seconds)) return Math.min(Math.max(seconds * 1000, 1000), 30000);
-              const date = Date.parse(raw);
-              if (Number.isFinite(date)) return Math.min(Math.max(date - Date.now(), 1000), 30000);
-            }
-            return Math.min(4000 * (2 ** (attempt - 1)), 20000);
-          }
-          const server = http.createServer(async (req, res) => {
-            const pathname = new URL(req.url, "http://127.0.0.1").pathname;
-            if (!["GET", "POST"].includes(req.method) ||
-                !["/api/v1/models", "/api/v1/chat/completions"].includes(pathname)) {
-              res.writeHead(404, {"content-type": "text/plain"});
-              return res.end("Not found");
-            }
-            try {
-              const chunks = [];
-              for await (const chunk of req) chunks.push(chunk);
-              const raw = Buffer.concat(chunks).toString("utf8");
-              const upstreamUrl = "https://openrouter.ai" + req.url;
-              const headers = {"accept": req.headers.accept || "application/json", "authorization": "Bearer " + apiKey, "http-referer": "https://github.com/azizanasirv-max/Novel-Web-Agency-", "x-title": "Novel Web Agency Cloud Clipper"};
-              if (req.headers["content-type"]) headers["content-type"] = req.headers["content-type"];
-              if (req.method === "GET") {
-                const response = await fetch(upstreamUrl, {headers, signal: AbortSignal.timeout(30000)});
-                const body = await response.arrayBuffer();
-                res.writeHead(response.status, {"content-type": response.headers.get("content-type") || "application/json"});
-                return res.end(Buffer.from(body));
-              }
-              let payload;
-              try { payload = JSON.parse(raw); }
-              catch { res.writeHead(400, {"content-type":"application/json"}); return res.end(JSON.stringify({error:"Invalid JSON request"})); }
-              const requested = String(payload.model || primary).replace(/^openrouter:/i, '');
-              const models = [requested, fallback].filter((value, index, list) => value && list.indexOf(value) === index);
-              let lastStatus = 502;
-              let lastBody = JSON.stringify({error:"OpenRouter request failed"});
-              for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
-                const model = models[modelIndex];
-                const maxAttempts = 2;
-                for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-                  try {
-                    // A slow primary must not consume the whole job: give it 65s,
-                    // then immediately try the fallback. The fallback gets 90s.
-                    const upstreamTimeout = modelIndex === 0 ? 65000 : 90000;
-                    const response = await fetch(upstreamUrl, {
-                      method: "POST",
-                      headers: {"content-type":"application/json", "accept":"application/json", "authorization":"Bearer " + apiKey, "http-referer":"https://github.com/azizanasirv-max/Novel-Web-Agency-", "x-title":"Novel Web Agency Cloud Clipper"},
-                      body: JSON.stringify({...payload, model, reasoning: payload.reasoning || {max_tokens: 256}}),
-                      signal: AbortSignal.timeout(upstreamTimeout)
-                    });
-                    const body = await response.text();
-                    if (response.ok) {
-                      let parsed;
-                      try { parsed = JSON.parse(body); } catch {}
-                      const content = parsed?.choices?.[0]?.message?.content;
-                      const hasText = (typeof content === "string" && content.trim().length > 0) ||
-                        (Array.isArray(content) && content.some(item => typeof item?.text === "string" && item.text.trim()));
-                      if (!hasText) {
-                        lastStatus = 502;
-                        lastBody = JSON.stringify({error:"OpenRouter returned HTTP success but null/empty assistant content", model});
-                        console.log("[OpenRouter proxy] " + model + " returned empty content; trying fallback if available.");
-                        if (modelIndex === 0 && models.length > 1) break;
-                        res.writeHead(502, {"content-type":"application/json"});
-                        return res.end(lastBody);
-                      }
-                      console.log("[OpenRouter proxy] model=" + model + " succeeded" + (modelIndex ? " (fallback)" : ""));
-                      res.writeHead(response.status, {
-                        "content-type": response.headers.get("content-type") || "application/json",
-                        "x-openrouter-selected-model": model
-                      });
-                      return res.end(body);
-                    }
-                    lastStatus = response.status;
-                    lastBody = body;
-                    if (retryable.has(response.status) && attempt < maxAttempts) {
-                      const delay = retryDelay(response, attempt);
-                      console.log("[OpenRouter proxy] " + model + " HTTP " + response.status + "; retry " + attempt + "/" + maxAttempts + " in " + Math.round(delay/1000) + "s");
-                      await sleep(delay);
-                      continue;
-                    }
-                    if (modelIndex === 0 && models.length > 1 && (retryable.has(response.status) || response.status === 400 || response.status === 404)) {
-                      console.log("[OpenRouter proxy] switching from " + model + " to fallback " + fallback + " after HTTP " + response.status);
-                      break;
-                    }
-                    res.writeHead(response.status, {"content-type":response.headers.get("content-type") || "application/json"});
-                    return res.end(body);
-                  } catch (error) {
-                    lastStatus = 502;
-                    lastBody = JSON.stringify({error:"OpenRouter upstream network error", detail:String(error).slice(0,500)});
-                    // Network errors and upstream timeouts switch models immediately.
-                    // Retrying a timed-out primary was the cause of the previous 90s smoke-test failure.
-                    if (modelIndex === 0 && models.length > 1) {
-                      lastStatus = 504;
-                      console.log("[OpenRouter proxy] " + model + " timed out or had a network error; switching immediately to fallback " + fallback);
-                      break;
-                    }
-                    res.writeHead(lastStatus, {"content-type":"application/json"});
-                    return res.end(lastBody);
-                  }
-                }
-              }
-              res.writeHead(lastStatus, {"content-type":"application/json"});
-              return res.end(lastBody);
-            } catch (error) {
-              if (!res.headersSent) res.writeHead(502, {"content-type":"application/json"});
-              res.end(JSON.stringify({error:"OpenRouter proxy internal error", detail:String(error).slice(0,500)}));
-            }
-          });
-          server.listen(port, "127.0.0.1", () => {
-            console.log("[OpenRouter proxy] listening on 127.0.0.1:" + port + "; primary=" + primary + "; fallback=" + fallback);
-          });
-          JS
-          docker run --pull=missing -d --name openrouter-proxy --network host \
-            -e OPENROUTER_PROXY_PORT="$OPENROUTER_PROXY_PORT" \
-            -e OPENROUTER_MODEL="$OPENROUTER_MODEL" \
-            -e OPENROUTER_FALLBACK_MODEL="$OPENROUTER_FALLBACK_MODEL" \
-            -e OPENROUTER_API_KEY="$OPENROUTER_API_KEY" \
-            -v "$RUNNER_TEMP/openrouter-proxy.js:/proxy.js:ro" \
-            node:22-alpine node /proxy.js >/dev/null
-          openrouter_models=""
-          for i in $(seq 1 30); do
-            if openrouter_models="$(curl --silent --show-error --fail "http://127.0.0.1:$OPENROUTER_PROXY_PORT/api/v1/models" 2>/dev/null)"; then
+          GROQ_LANGUAGE_MODEL=""
+          for candidate in llama-3.3-70b-versatile llama-3.1-8b-instant; do
+            if printf '%s' "$groq_models" | jq -e --arg model "$candidate" '.data | any(.id == $model)' >/dev/null; then
+              GROQ_LANGUAGE_MODEL="$candidate"
               break
             fi
-            sleep 2
           done
-          if ! printf '%s' "$openrouter_models" | jq -e --arg model "$OPENROUTER_MODEL" '.data | any(.id == $model)' >/dev/null; then
-            echo "::error::OpenRouter primary free model $OPENROUTER_MODEL is not listed in the live catalogue."
-            docker logs openrouter-proxy --tail 80 || true
+          if [ -z "$GROQ_LANGUAGE_MODEL" ]; then
+            echo "::error::No supported Groq chat model found (checked llama-3.3-70b-versatile and llama-3.1-8b-instant)."
             exit 1
           fi
-          echo "[OpenRouter] Confirmed primary free model in live catalogue: $OPENROUTER_MODEL"
-          if printf '%s' "$openrouter_models" | jq -e --arg model "$OPENROUTER_FALLBACK_MODEL" '.data | any(.id == $model)' >/dev/null; then
-            echo "[OpenRouter] Confirmed fallback free model in live catalogue: $OPENROUTER_FALLBACK_MODEL"
-          else
-            echo "::warning::Fallback model $OPENROUTER_FALLBACK_MODEL is not currently listed; continuing with the verified primary only."
-            OPENROUTER_FALLBACK_MODEL=""
+          echo "[Groq] Selected Reelsaw editorial model: $GROQ_LANGUAGE_MODEL"
+          smoke="$(curl --silent --show-error --fail \
+            -H "Authorization: Bearer $GROQ_API_KEY" \
+            -H "Content-Type: application/json" \
+            https://api.groq.com/openai/v1/chat/completions \
+            -d "$(jq -n --arg model "$GROQ_LANGUAGE_MODEL" '{model:$model,messages:[{role:"user",content:"Reply with OK."}],max_tokens:8,temperature:0}')")"
+          if ! printf '%s' "$smoke" | jq -e '.choices[0].message.content | type == "string" and length > 0' >/dev/null; then
+            echo "::error::Groq editorial-model smoke test returned empty content."
+            printf '%s\n' "$smoke" | jq -c '.error // .'
+            exit 1
           fi
-          node --check "$RUNNER_TEMP/openrouter-proxy.js"
-          python - <<'PY'
-          import json, os, requests
-          endpoint=f"http://127.0.0.1:{os.environ['OPENROUTER_PROXY_PORT']}/api/v1/chat/completions"
-          payload={"model":os.environ["OPENROUTER_MODEL"],"messages":[{"role":"user","content":"Reply with the single word OK."}],"max_tokens":128,"temperature":0,"reasoning":{"max_tokens":64}}
-          # One short inference test only. The proxy handles primary timeout -> fallback.
-          # Keep the client timeout longer than the proxy's combined 65s + 90s budget.
-          response=requests.post(endpoint,headers={"Content-Type":"application/json"},json=payload,timeout=(20,180))
-          if not response.ok:
-              raise SystemExit(f"OpenRouter primary/fallback inference test failed: HTTP {response.status_code}: {response.text[:1000]}")
-          content=response.json().get("choices",[{}])[0].get("message",{}).get("content")
-          if not isinstance(content,str) or not content.strip():
-              raise SystemExit("OpenRouter primary/fallback inference test returned null or empty message content.")
-          selected=response.headers.get("x-openrouter-selected-model","unknown")
-          print(f"[OpenRouter] Inference smoke test passed using {selected}; response={content[:80]!r}.",flush=True)
-          PY
+          echo "[Groq] Editorial model smoke test passed."
+
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
           # layer transfer at a time. This avoids concurrent GHCR blob reads,
@@ -531,14 +379,10 @@ jobs:
             -e DATA_DIR=/data \
             -e SIGNUP_MODE=open \
             -e EMAIL_DRIVER=none \
-            -e OPENAI_COMPATIBLE_NAME=openrouter \
-            -e OPENAI_COMPATIBLE_BASE_URL="http://127.0.0.1:$OPENROUTER_PROXY_PORT/api/v1" \
-            -e OPENAI_COMPATIBLE_API_KEY="local-openrouter-proxy" \
-            -e OPENAI_COMPATIBLE_STRUCTURED_OUTPUTS=false \
             -e GROQ_API_KEY="$GROQ_API_KEY" \
-            -e AI_MODEL="openrouter:$OPENROUTER_MODEL" \
-            -e ANALYZE_JUDGE_MODEL="openrouter:$OPENROUTER_MODEL" \
-            -e PROVIDER_CONCURRENCY=openrouter=2 \
+            -e AI_MODEL="groq:$GROQ_LANGUAGE_MODEL" \
+            -e ANALYZE_JUDGE_MODEL="groq:$GROQ_LANGUAGE_MODEL" \
+            -e PROVIDER_CONCURRENCY=groq=2 \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=2 \
             -e ANALYZE_SCORE_SAMPLES=1 \
@@ -783,13 +627,20 @@ jobs:
               if proc.returncode != 0:
                   print(f"[Boundary/VAD] Audio silence scan unavailable for {media_path.name}; transcript heuristics will be used.",flush=True)
                   return []
-              starts=[float(x) for x in re.findall(r"silence_start:\s*([0-9.]+)",log)]
-              ends=[float(x) for x in re.findall(r"silence_end:\s*([0-9.]+)",log)]
-              intervals=[]
-              for i,start in enumerate(starts):
-                  end=ends[i] if i<len(ends) else None
-                  if end is not None and end>start:
-                      intervals.append((start,end))
+              # Pair FFmpeg events in chronological order. Separate start/end
+              # arrays mis-pair events when a file begins with silence.
+              events=[(m.start(),m.group(1),float(m.group(2))) for m in re.finditer(r"(silence_start|silence_end):\s*([0-9.]+)",log)]
+              intervals=[]; active_start=None
+              for _,event,timestamp in sorted(events):
+                  if event=="silence_start":
+                      if active_start is None:
+                          active_start=timestamp
+                  elif active_start is not None and timestamp>active_start:
+                      intervals.append((active_start,timestamp))
+                      active_start=None
+                  elif active_start is None and timestamp>0:
+                      # Leading silence may end before the first silence_start.
+                      intervals.append((0.0,timestamp))
               print(f"[Boundary/VAD] Found {len(intervals)} source-audio silence interval(s) in {media_path.name}.",flush=True)
               return intervals
 
@@ -810,7 +661,14 @@ jobs:
                   return None
               def sentence_end(value):
                   closing = chr(34) + chr(39) + "”’)]}"
-                  return str(value).strip().rstrip(closing).endswith((".", "!", "?", "…"))
+                  text=str(value).strip().rstrip(closing)
+                  token=text.lower()
+                  # ASR punctuation after titles/abbreviations is not a sentence end.
+                  if token in {"mr.","mrs.","ms.","dr.","prof.","sr.","jr.","e.g.","i.e.","etc.","vs.","st."}:
+                      return False
+                  if re.search(r"\\d\\.$",token):
+                      return False
+                  return text.endswith((".", "!", "?", "…"))
               def token(i):
                   return clean_token(words[i]["text"]) if 0<=i<len(words) else ""
               def gap_before(i):
@@ -870,7 +728,7 @@ jobs:
               # Ending: prefer an audio-verified silence after a complete word.
               # Punctuation is useful but never required. Ignore pauses after fillers
               # and dangling connectors; keep following speech through restarts.
-              upper=end_sec+18.0
+              upper=end_sec+12.0
               closing=None; ending_method="word-timestamp-fallback"
               audio_ends=[]
               for silence_start,silence_end in silences:
@@ -902,6 +760,10 @@ jobs:
                           # likely inserted by ASR; don't split a continuous phrase.
                           if pause<0.18 and next_token not in DISCOURSE_STARTS:
                               continue
+                          break
+                      if next_token in DISCOURSE_STARTS and pause>=0.28:
+                          closing=float(words[i]["end"])
+                          ending_method="discourse-transition-pause"
                           break
                       if pause>=0.52:
                           closing=float(words[i]["end"])
@@ -1160,4 +1022,4 @@ jobs:
         if: always()
         run: |
           docker logs reelsaw-app --tail 250 2>/dev/null || true
-          docker rm -f reelsaw-app openrouter-proxy 2>/dev/null || true
+          docker rm -f reelsaw-app 2>/dev/null || true
