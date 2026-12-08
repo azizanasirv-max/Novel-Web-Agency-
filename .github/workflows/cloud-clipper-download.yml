@@ -962,6 +962,7 @@ jobs:
                   changed=call("update_clip",{"id":str(clip_id),"startSec":refined["startSec"],"endSec":refined["endSec"]})
                   if changed.get("isError"):
                       raise RuntimeError(f"Could not refine source bounds for clip {clip_id}: {json.dumps(changed)[:1200]}")
+                  render_deadline=time.monotonic()+1800
                   while True:
                       refreshed=call("get_clip",{"id":str(clip_id)})
                       current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
@@ -970,6 +971,8 @@ jobs:
                           clip=current_clip; break
                       if clip_status in ("failed","error","cancelled"):
                           raise RuntimeError(f"Boundary-refinement render failed for {clip_id}: {json.dumps(current_clip)[:1500]}")
+                      if time.monotonic()>render_deadline:
+                          raise RuntimeError(f"Boundary-refinement render exceeded 30 minutes for {clip_id}; last status={clip_status or 'unknown'}.")
                       print(f"[Boundary] Clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
                       time.sleep(5)
                   print(f"[Boundary] Refined clip {clip_id}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
@@ -994,6 +997,7 @@ jobs:
                   changed=call("update_clip",{"id":str(clip_id),"layoutSections":framing_sections})
                   if changed.get("isError"):
                       raise RuntimeError(f"Could not apply no-blur framing to selected clip {clip_id}: {json.dumps(changed)[:1200]}")
+                  render_deadline=time.monotonic()+1800
                   while True:
                       refreshed=call("get_clip",{"id":str(clip_id)})
                       current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
@@ -1002,6 +1006,8 @@ jobs:
                           clip=current_clip; break
                       if clip_status in ("failed","error","cancelled"):
                           raise RuntimeError(f"Selected clip framing re-render failed for {clip_id}: {json.dumps(current_clip)[:1500]}")
+                      if time.monotonic()>render_deadline:
+                          raise RuntimeError(f"Selected clip framing re-render exceeded 30 minutes for {clip_id}; last status={clip_status or 'unknown'}.")
                       print(f"[Framing] Selected clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
                       time.sleep(5)
               else:
