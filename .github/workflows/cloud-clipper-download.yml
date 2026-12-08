@@ -332,7 +332,7 @@ jobs:
           echo "[Groq] Whisper Large v3 is available for transcription."
           # Discover candidates from this API key's live model catalogue.
           # Do not pin model IDs: probe every active text-capable candidate and
-          # select the first one that actually completes a chat request.
+          # select the first one that accepts Reelsaw's actual 16,384-token output request.
           GROQ_LANGUAGE_MODEL=""
           model_list="$RUNNER_TEMP/groq-model-candidates.txt"
           printf '%s' "$groq_models" | jq -r '
@@ -355,13 +355,13 @@ jobs:
               -H "Authorization: Bearer $GROQ_API_KEY" \
               -H "Content-Type: application/json" \
               https://api.groq.com/openai/v1/chat/completions \
-              -d "$(jq -n --arg model "$candidate" '{model:$model,messages:[{role:"user",content:"Reply with OK."}],max_completion_tokens:12}')")" || status="000"
+              -d "$(jq -n --arg model "$candidate" '{model:$model,messages:[{role:"user",content:"Reply with OK."}],max_tokens:16384}')")" || status="000"
             if [ "$status" = "200" ] && jq -e '.choices[0].message.content | type == "string" and length > 0' "$response_file" >/dev/null 2>&1; then
               GROQ_LANGUAGE_MODEL="$candidate"
               echo "[Groq] Live chat probe passed: $GROQ_LANGUAGE_MODEL"
               break
             fi
-            echo "[Groq] Skipping candidate $candidate (chat probe HTTP $status)."
+            echo "[Groq] Skipping candidate $candidate (does not accept Reelsaw-compatible 16,384-token chat request; HTTP $status)."
           done < "$model_list"
           if [ -z "$GROQ_LANGUAGE_MODEL" ]; then
             echo "::error::No model in the live Groq catalogue passed the chat-completion probe. Check model availability and API-key permissions."
