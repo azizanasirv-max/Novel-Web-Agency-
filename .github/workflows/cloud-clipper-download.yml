@@ -384,7 +384,7 @@ jobs:
             probe_index=$((probe_index + 1))
             response_file="$RUNNER_TEMP/groq-map-probe-$probe_index.json"
             request_file="$RUNNER_TEMP/groq-map-probe-$probe_index-request.json"
-            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" --argjson schema "$map_schema" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.4,max_tokens:768,response_format:{type:"json_schema",json_schema:{name:"reelsaw_clip_candidates",strict:true,schema:$schema}}}' > "$request_file"
+            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" --argjson schema "$map_schema" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.4,max_tokens:2048,reasoning_effort:"low",response_format:{type:"json_schema",json_schema:{name:"reelsaw_clip_candidates",strict:true,schema:$schema}}}' > "$request_file"
             probe_result="$(curl --silent --show-error --max-time 20 -o "$response_file" -w '%{http_code} %{time_total}' -H "Authorization: Bearer $GROQ_API_KEY" -H "Content-Type: application/json" https://api.groq.com/openai/v1/chat/completions --data-binary "@$request_file")" || probe_result="000 999"
             status="$(printf "%s" "$probe_result" | cut -d" " -f1)"
             latency="$(printf "%s" "$probe_result" | cut -d" " -f2)"
@@ -462,7 +462,7 @@ jobs:
           if(typeof originalFetch!=='function')throw new Error('Global fetch unavailable.');
           const WINDOW_MS=60_000;let tokenBudget=6_800,reservations=[],queue=Promise.resolve(),cooldownUntil=0;
           const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
-          function estimate(payload){const input=Math.ceil(JSON.stringify(payload.messages||payload.prompt||[]).length/3.7);const raw=Number(payload.max_tokens||payload.max_completion_tokens||1024);return Math.max(256,input+Math.min(1024,Number.isFinite(raw)&&raw>0?raw:1024)+128);}
+          function estimate(payload){const input=Math.ceil(JSON.stringify(payload.messages||payload.prompt||[]).length/3.7);const raw=Number(payload.max_tokens||payload.max_completion_tokens||1024);return Math.max(256,input+Math.min(2048,Number.isFinite(raw)&&raw>0?raw:2048)+128);}
           async function reserve(tokens){
             if(tokens>tokenBudget)throw new Error('Groq request estimate '+tokens+' exceeds safe TPM budget '+tokenBudget+'.');
             let release;const previous=queue;queue=new Promise(resolve=>{release=resolve;});await previous;let waited=0;
@@ -476,9 +476,10 @@ jobs:
             if(Buffer.isBuffer(body))body=body.toString('utf8');
             if(typeof body!=='string')return originalFetch.call(this,input,init);
             let payload;try{payload=JSON.parse(body);}catch{return originalFetch.call(this,input,init);}
-            if(Number(payload.max_tokens)>1024)payload.max_tokens=1024;
-            if(Number(payload.max_completion_tokens)>1024)payload.max_completion_tokens=1024;
-            if(payload.max_tokens==null&&payload.max_completion_tokens==null)payload.max_tokens=1024;
+            if(Number(payload.max_tokens)>2048)payload.max_tokens=2048;
+            if(/gpt-oss/i.test(String(payload.model||'')))payload.reasoning_effort='low';
+            if(Number(payload.max_completion_tokens)>2048)payload.max_completion_tokens=2048;
+            if(payload.max_tokens==null&&payload.max_completion_tokens==null)payload.max_tokens=2048;
             const schema=payload.response_format&&payload.response_format.json_schema&&payload.response_format.json_schema.schema;
             if(payload.response_format&&payload.response_format.type==='json_schema'&&schema){
               let count=0;const seen=new Set();
@@ -503,7 +504,7 @@ jobs:
           const assert=require('node:assert/strict'),path=process.argv[2],seen=[];
           global.fetch=async(input,init)=>{const body=init&&init.body!==undefined?init.body:await input.clone().text();seen.push(JSON.parse(body));return new Response('{"ok":true}',{status:200,headers:{'x-ratelimit-limit-tokens':'8000'}});};
           require(path);
-          (async()=>{const payload={model:'probe-model',messages:[{role:'user',content:'schema test'}],max_tokens:4096,response_format:{type:'json_schema',json_schema:{name:'nested_probe',strict:true,schema:{type:'object',properties:{outer:{type:'object',properties:{inner:{type:'string'}}}},required:[]}}}};const url='https://api.groq.com/openai/v1/chat/completions';await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});await fetch(new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}));assert.equal(seen.length,2);for(const sent of seen){assert.equal(sent.max_tokens,1024);assert.deepEqual(sent.response_format.json_schema.schema.required,['outer']);assert.deepEqual(sent.response_format.json_schema.schema.properties.outer.required,['inner']);assert.equal(sent.response_format.json_schema.schema.additionalProperties,false);}console.log('[Groq] Preload self-test passed: init.body, Request.body, nested schema and output cap.');})().catch(error=>{console.error(error);process.exitCode=1;});
+          (async()=>{const payload={model:'gpt-oss-probe',messages:[{role:'user',content:'schema test'}],max_tokens:4096,response_format:{type:'json_schema',json_schema:{name:'nested_probe',strict:true,schema:{type:'object',properties:{outer:{type:'object',properties:{inner:{type:'string'}}}},required:[]}}}};const url='https://api.groq.com/openai/v1/chat/completions';await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});await fetch(new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}));assert.equal(seen.length,2);for(const sent of seen){assert.equal(sent.max_tokens,2048);assert.deepEqual(sent.response_format.json_schema.schema.required,['outer']);assert.deepEqual(sent.response_format.json_schema.schema.properties.outer.required,['inner']);assert.equal(sent.response_format.json_schema.schema.additionalProperties,false);}console.log('[Groq] Preload self-test passed: init.body, Request.body, nested schema and output cap.');})().catch(error=>{console.error(error);process.exitCode=1;});
           NODE
           docker run --pull=never -d --name reelsaw-app --network host \
             -v "$RUNNER_TEMP/reelsaw-strict-schema.cjs:/app/strict-json-schema.cjs:ro" \
@@ -525,7 +526,7 @@ jobs:
             -e ANALYZE_CONCURRENCY=1 \
             -e STAGE_CONCURRENCY=1 \
             -e LLM_CALL_TIMEOUT_SECONDS=180 \
-            -e LLM_MAX_OUTPUT_TOKENS=1024 \
+            -e LLM_MAX_OUTPUT_TOKENS=2048 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
             -e ANALYZE_PAIRWISE_PASSES=1 \
@@ -534,7 +535,6 @@ jobs:
             -e ANALYZE_SCORE_MAD_K=1 \
             -e TRANSCRIBE_CONCURRENCY=4 \
             -e RENDER_CONCURRENCY=2 \
-            -e STAGE_CONCURRENCY=2 \
             -e REFINE_SCENES=true \
             -e ONNX_EXECUTION_PROVIDER=cpu \
             -v "$RUNNER_TEMP/reelsaw-data:/data" \
@@ -861,10 +861,13 @@ jobs:
               # Prefer the latest credible sentence/pause start, but don't start on
               # a filler when the next meaningful word immediately follows.
               opening=None; opening_method="conservative-lead-in"
-              strong_openings=[x for x in opening_candidates if x[2] in ("punctuated-sentence","audio-silence","transcript-start")]
+              sentence_openings=[x for x in opening_candidates if x[2]=="punctuated-sentence"]
+              audio_openings=[x for x in opening_candidates if x[2] in ("audio-silence","transcript-start")]
               pause_openings=[x for x in opening_candidates if x[2] in ("word-timing-pause","discourse-marker")]
-              if strong_openings:
-                  opening,_,opening_method=max(strong_openings,key=lambda x:x[0])
+              if sentence_openings:
+                  opening,_,opening_method=max(sentence_openings,key=lambda x:x[0])
+              elif audio_openings:
+                  opening,_,opening_method=max(audio_openings,key=lambda x:x[0])
               elif pause_openings:
                   opening,_,opening_method=max(pause_openings,key=lambda x:x[0])
               else:
