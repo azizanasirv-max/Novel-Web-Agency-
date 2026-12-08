@@ -29,6 +29,9 @@ jobs:
         run: |
           git clone --depth 1 https://github.com/mutonby/openshorts.git /tmp/openshorts
           cp tests/reframe_v2_isolation.py /tmp/openshorts/reframe_v2_isolation.py
+          # Upstream CPU lock pins a MediaPipe release no longer published for Python 3.11.
+          # Use the nearest published compatible patch release for this disposable test build.
+          sed -i 's/^mediapipe==0\.10\.14$/mediapipe==0.10.15/' /tmp/openshorts/requirements-cpu.lock
 
       - name: Build upstream CPU image
         working-directory: /tmp/openshorts
