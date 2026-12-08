@@ -756,17 +756,6 @@ jobs:
               if end is None: end=summary.get("endSec",summary.get("end"))
               if start is None or end is None: return None
               return float(start),float(end)
-          def read_bounds(summary):
-              b=summary.get("bounds") or {}
-              if isinstance(b,(list,tuple)) and len(b)>=2:
-                  return float(b[0]),float(b[1])
-              if not isinstance(b,dict): b={}
-              start=next((b[k] for k in ("startSec","start","startSeconds","from") if b.get(k) is not None),None)
-              end=next((b[k] for k in ("endSec","end","endSeconds","to") if b.get(k) is not None),None)
-              if start is None: start=summary.get("startSec",summary.get("start"))
-              if end is None: end=summary.get("endSec",summary.get("end"))
-              if start is None or end is None: return None
-              return float(start),float(end)
           def nearest_word_boundary(value,words,field,tolerance=0.40):
               candidates=[(abs(float(w[field])-value),float(w[field])) for w in words]
               if not candidates: return None
@@ -775,7 +764,7 @@ jobs:
           def openrouter_reason_boundaries(project_id,words,items):
               endpoint="http://127.0.0.1:" + os.environ["OPENROUTER_PROXY_PORT"] + "/api/v1/chat/completions"
               headers={"Content-Type":"application/json"}
-              model=os.environ["OPENROUTER_FALLBACK_MODEL"]
+              model=os.environ["OPENROUTER_MODEL"]
               results_by_id={}
               selected_models={}
               for item_index,item in enumerate(items):
