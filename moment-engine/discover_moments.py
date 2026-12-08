@@ -66,7 +66,7 @@ def add_replay_evidence(candidates: list[dict[str, Any]], heatmap: dict[str, Any
     return sorted(candidates, key=lambda x: x["combined_score"], reverse=True)
 
 
-def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int = 12, source_video: Path | None = None) -> dict[str, Any]:
+def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int = 12, source_video: Path | None = None, transcript_output: Path | None = None) -> dict[str, Any]:
     started = time.monotonic()
     heatmap = analyze_video(video_url)
     with tempfile.TemporaryDirectory(prefix="moment-engine-audio-") as temp:
@@ -82,6 +82,9 @@ def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int 
         transcript_path = Path(temp) / "transcript.json"
         transcript = transcribe_audio(audio_path, transcript_path, model_size="tiny", device="cpu", compute_type="int8")
         segments = transcript["segments"]
+        if transcript_output is not None:
+            transcript_output.parent.mkdir(parents=True, exist_ok=True)
+            transcript_output.write_text(json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8")
         if not segments:
             raise RuntimeError("Whisper returned no speech segments; semantic ranking cannot proceed")
         windows = make_windows(segments)
@@ -148,8 +151,9 @@ def main() -> int:
     parser.add_argument("--cache-dir", type=Path, default=Path(".cache/models"))
     parser.add_argument("--top-k", type=int, default=12)
     parser.add_argument("--source-video", type=Path, help="Use an already-downloaded source MP4 instead of SaveAPI")
+    parser.add_argument("--transcript-output", type=Path, help="Optional path to export timestamped Whisper transcript JSON")
     args = parser.parse_args()
-    result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k, args.source_video)
+    result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k, args.source_video, args.transcript_output)
     print(json.dumps({
         "video_id": result["video_id"],
         "duration_seconds": result["duration_seconds"],
