@@ -364,10 +364,11 @@ jobs:
             exit 1
           fi
           echo "[Groq] Whisper Large v3 is available for transcription."
-          # Discover candidates from this API key's live model catalogue.
-          # Do not pin model IDs: probe every active text-capable candidate and
-          # select the first one that accepts Reelsaw's actual 16,384-token output request.
+          # Discover current text models, then benchmark a small fast-model shortlist.
+          # Choose the lowest-latency model that accepts Reelsaw's 16,384-token request;
+          # do not pin a model ID or blindly select the first compatible catalogue entry.
           GROQ_LANGUAGE_MODEL=""
+          GROQ_BEST_LATENCY="999"
           model_list="$RUNNER_TEMP/groq-model-candidates.txt"
           printf '%s' "$groq_models" | jq -r '
             .data
@@ -375,33 +376,42 @@ jobs:
                 | .id
                 | select(type == "string")
                 | select(test("whisper|audio|speech|guard|safety|embed|orpheus"; "i") | not))
-            | unique[]
+            | unique
+            | sort_by(if test("instant|8b|20b|scout|fast|mini"; "i") then 0 else 1 end)
+            | .[:8][]
           ' > "$model_list"
           if [ ! -s "$model_list" ]; then
             echo "::error::Groq returned no active candidate models suitable for a text chat probe."
             exit 1
           fi
+          probe_index=0
           while IFS= read -r candidate; do
             [ -n "$candidate" ] || continue
-            response_file="$RUNNER_TEMP/groq-chat-probe.json"
-            status="$(curl --silent --show-error --max-time 25 \
-              -o "$response_file" -w '%{http_code}' \
+            probe_index=$((probe_index + 1))
+            response_file="$RUNNER_TEMP/groq-chat-probe-$probe_index.json"
+            probe_result="$(curl --silent --show-error --max-time 12 \
+              -o "$response_file" -w '%{http_code} %{time_total}' \
               -H "Authorization: Bearer $GROQ_API_KEY" \
               -H "Content-Type: application/json" \
               https://api.groq.com/openai/v1/chat/completions \
-              -d "$(jq -n --arg model "$candidate" '{model:$model,messages:[{role:"user",content:"Reply with OK."}],max_tokens:16384}')")" || status="000"
+              -d "$(jq -n --arg model "$candidate" '{model:$model,messages:[{role:"user",content:"Reply with OK."}],max_tokens:16384}')")" || probe_result="000 999"
+            status="${probe_result%% *}"
+            latency="${probe_result##* }"
             if [ "$status" = "200" ] && jq -e '.choices[0].message.content | type == "string" and length > 0' "$response_file" >/dev/null 2>&1; then
-              GROQ_LANGUAGE_MODEL="$candidate"
-              echo "[Groq] Live chat probe passed: $GROQ_LANGUAGE_MODEL"
-              break
+              echo "[Groq] Compatible model $candidate probe latency: ${latency}s"
+              if awk -v a="$latency" -v b="$GROQ_BEST_LATENCY" 'BEGIN { exit !(a < b) }'; then
+                GROQ_BEST_LATENCY="$latency"
+                GROQ_LANGUAGE_MODEL="$candidate"
+              fi
+            else
+              echo "[Groq] Skipping $candidate (probe failed or incompatible; HTTP $status)."
             fi
-            echo "[Groq] Skipping candidate $candidate (does not accept Reelsaw-compatible 16,384-token chat request; HTTP $status)."
           done < "$model_list"
           if [ -z "$GROQ_LANGUAGE_MODEL" ]; then
-            echo "::error::No model in the live Groq catalogue passed the chat-completion probe. Check model availability and API-key permissions."
+            echo "::error::No model in the live Groq catalogue passed the Reelsaw-compatible 16,384-token probe."
             exit 1
           fi
-          echo "[Groq] Selected Reelsaw editorial model dynamically: $GROQ_LANGUAGE_MODEL"
+          echo "[Groq] Selected fastest compatible editorial model: $GROQ_LANGUAGE_MODEL (${GROQ_BEST_LATENCY}s probe)."
 
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
@@ -466,9 +476,9 @@ jobs:
             -e GROQ_API_KEY="$GROQ_API_KEY" \
             -e AI_MODEL="groq:$GROQ_LANGUAGE_MODEL" \
             -e ANALYZE_JUDGE_MODEL="groq:$GROQ_LANGUAGE_MODEL" \
-            -e PROVIDER_CONCURRENCY=groq=2 \
+            -e PROVIDER_CONCURRENCY=groq=4 \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
-            -e ANALYZE_CONCURRENCY=2 \
+            -e ANALYZE_CONCURRENCY=4 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
             -e ANALYZE_PAIRWISE_PASSES=1 \
@@ -576,7 +586,7 @@ jobs:
           def wait_project(project):
               part=project["part"]; pid=project["project_id"]
               while True:
-                  state=call("wait_for_project",{"id":pid,"timeoutSeconds":120})
+                  state=call("wait_for_project",{"id":pid,"timeoutSeconds":30})
                   status=str(state.get("status","")).lower()
                   stage=state.get("stage") or "working"
                   progress=state.get("stageProgress")
