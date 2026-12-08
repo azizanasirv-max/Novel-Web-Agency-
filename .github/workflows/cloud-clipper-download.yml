@@ -364,54 +364,42 @@ jobs:
             exit 1
           fi
           echo "[Groq] Whisper Large v3 is available for transcription."
-          # Discover current text models, then benchmark a small fast-model shortlist.
-          # Choose the lowest-latency model that accepts Reelsaw's 16,384-token request;
-          # do not pin a model ID or blindly select the first compatible catalogue entry.
+          # Probe the actual Reelsaw structured clip-candidate schema, not a trivial "OK" response.
           GROQ_LANGUAGE_MODEL=""
           GROQ_BEST_LATENCY="999"
           model_list="$RUNNER_TEMP/groq-model-candidates.txt"
           printf '%s' "$groq_models" | jq -r '
             .data
-            | map(select((.active // true) == true)
-                | .id
-                | select(type == "string")
+            | map(select((.active // true) == true) | .id | select(type == "string")
                 | select(test("whisper|audio|speech|guard|safety|embed|orpheus"; "i") | not))
             | unique
-            | sort_by(if test("instant|8b|20b|scout|fast|mini"; "i") then 0 else 1 end)
-            | .[:8][]
+            | sort_by(if test("instant|8b|20b|scout|fast|mini|flash"; "i") then 0 else 1 end)
+            | .[:4][]
           ' > "$model_list"
-          if [ ! -s "$model_list" ]; then
-            echo "::error::Groq returned no active candidate models suitable for a text chat probe."
-            exit 1
-          fi
+          if [ ! -s "$model_list" ]; then echo "::error::Groq returned no active candidate models."; exit 1; fi
+          probe_prompt="Find strong standalone short-form moments in this timestamped transcript. Prefer complete thoughts, strong hooks and satisfying endings. Return JSON only as {clips:[{title,hook,startSec,endSec,score,reasoning,caption,hashtags}]}. Clip length 20-60 seconds. Transcript: [00:00-00:08] Most people think success comes from having more time, but that is not the real problem. [00:08-00:16] The real problem is spending attention on things that do not move the work forward. [00:16-00:24] I learned this building my first company and trying to do every task myself. [00:24-00:32] I was busy all day, but the business was not growing because I confused activity with progress. [00:32-00:40] One day a mentor asked a question that changed how I planned my week. [00:40-00:48] If you could only do three things this week, which three would make everything else easier? [00:48-00:56] That forced me to identify the small number of decisions that actually mattered. [00:56-01:04] I stopped measuring my day by messages answered and started measuring the results I created. [01:04-01:12] My team became faster when I gave them fewer priorities, not more instructions. [01:12-01:20] People do better work when they understand the outcome and have room to decide how to reach it. [01:20-01:28] If the same problem returns every week, it is probably a process problem rather than a people problem. [01:28-01:36] Write down the decision, explain why it matters, and make someone responsible for improving the process. [01:36-01:44] That is how you get consistent results without asking everyone to work longer hours."
+          map_schema="$(jq -cn '{type:"object",additionalProperties:false,properties:{clips:{type:"array",items:{type:"object",additionalProperties:false,properties:{title:{type:"string"},hook:{type:"string"},startSec:{type:"number"},endSec:{type:"number"},score:{type:"number"},reasoning:{type:"string"},caption:{type:"string"},hashtags:{type:"array",items:{type:"string"}}},required:["title","hook","startSec","endSec","score","reasoning","caption","hashtags"]}}},required:["clips"]}')"
           probe_index=0
           while IFS= read -r candidate; do
             [ -n "$candidate" ] || continue
             probe_index=$((probe_index + 1))
-            response_file="$RUNNER_TEMP/groq-chat-probe-$probe_index.json"
-            probe_result="$(curl --silent --show-error --max-time 12 \
-              -o "$response_file" -w '%{http_code} %{time_total}' \
-              -H "Authorization: Bearer $GROQ_API_KEY" \
-              -H "Content-Type: application/json" \
-              https://api.groq.com/openai/v1/chat/completions \
-              -d "$(jq -n --arg model "$candidate" '{model:$model,messages:[{role:"user",content:"Reply with OK."}],max_tokens:16384}')")" || probe_result="000 999"
-            status="${probe_result%% *}"
-            latency="${probe_result##* }"
-            if [ "$status" = "200" ] && jq -e '.choices[0].message.content | type == "string" and length > 0' "$response_file" >/dev/null 2>&1; then
-              echo "[Groq] Compatible model $candidate probe latency: ${latency}s"
-              if awk -v a="$latency" -v b="$GROQ_BEST_LATENCY" 'BEGIN { exit !(a < b) }'; then
-                GROQ_BEST_LATENCY="$latency"
-                GROQ_LANGUAGE_MODEL="$candidate"
-              fi
+            response_file="$RUNNER_TEMP/groq-map-probe-$probe_index.json"
+            request_file="$RUNNER_TEMP/groq-map-probe-$probe_index-request.json"
+            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" --argjson schema "$map_schema" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.4,max_tokens:4096,response_format:{type:"json_schema",json_schema:{name:"reelsaw_clip_candidates",strict:true,schema:$schema}}}' > "$request_file"
+            probe_result="$(curl --silent --show-error --max-time 20 -o "$response_file" -w '%{http_code} %{time_total}' -H "Authorization: Bearer $GROQ_API_KEY" -H "Content-Type: application/json" https://api.groq.com/openai/v1/chat/completions --data-binary "@$request_file")" || probe_result="000 999"
+            status="$(printf "%s" "$probe_result" | cut -d" " -f1)"
+            latency="$(printf "%s" "$probe_result" | cut -d" " -f2)"
+            if [ "$status" = "200" ] && jq -e '.choices[0].message.content | fromjson | (.clips | type == "array" and length > 0) and all(.clips[]; has("title") and has("hook") and has("startSec") and has("endSec") and has("score") and has("reasoning") and has("caption") and has("hashtags"))' "$response_file" >/dev/null 2>&1; then
+              echo "[Groq] Exact Reelsaw clip-candidate schema passed: $candidate ($latency seconds)."
+              if awk -v a="$latency" -v b="$GROQ_BEST_LATENCY" 'BEGIN { exit !(a < b) }'; then GROQ_BEST_LATENCY="$latency"; GROQ_LANGUAGE_MODEL="$candidate"; fi
             else
-              echo "[Groq] Skipping $candidate (probe failed or incompatible; HTTP $status)."
+              detail="$(jq -r '.error.message // .error // empty' "$response_file" 2>/dev/null | head -c 240)"
+              echo "[Groq] Rejecting $candidate: schema probe failed (HTTP $status, $latency seconds): $detail"
             fi
           done < "$model_list"
-          if [ -z "$GROQ_LANGUAGE_MODEL" ]; then
-            echo "::error::No model in the live Groq catalogue passed the Reelsaw-compatible 16,384-token probe."
-            exit 1
-          fi
-          echo "[Groq] Selected fastest compatible editorial model: $GROQ_LANGUAGE_MODEL (${GROQ_BEST_LATENCY}s probe)."
+          if [ -z "$GROQ_LANGUAGE_MODEL" ]; then echo "::error::No Groq model passed the Reelsaw structured clip-candidate test."; exit 1; fi
+          echo "[Groq] Selected fastest Reelsaw-compatible model: $GROQ_LANGUAGE_MODEL ($GROQ_BEST_LATENCY seconds)."
+          echo "[Reelsaw] Keeping evidence-backed settings: 4 map workers, one score sample, pairwise ranking off."
 
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
@@ -481,7 +469,6 @@ jobs:
             -e ANALYZE_CONCURRENCY=4 \
             -e ANALYZE_SCORE_SAMPLES=1 \
             -e ANALYZE_PAIRWISE=off \
-            -e ANALYZE_PAIRWISE_PASSES=1 \
             -e ANALYZE_SCORE_RULE=relative \
             -e ANALYZE_MIN_SCORE_FLOOR=25 \
             -e ANALYZE_SCORE_MAD_K=1 \
@@ -1051,5 +1038,16 @@ jobs:
       - name: Stop temporary Reelsaw container
         if: always()
         run: |
-          docker logs reelsaw-app --tail 250 2>/dev/null || true
+          mkdir -p "$RUNNER_TEMP"
+          docker logs reelsaw-app --tail 1000 > "$RUNNER_TEMP/reelsaw-server.log" 2>&1 || true
+          tail -n 250 "$RUNNER_TEMP/reelsaw-server.log" 2>/dev/null || true
           docker rm -f reelsaw-app 2>/dev/null || true
+
+      - name: Preserve Reelsaw server diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reelsaw-server-diagnostics
+          path: ${{ runner.temp }}/reelsaw-server.log
+          if-no-files-found: ignore
+          retention-days: 3
