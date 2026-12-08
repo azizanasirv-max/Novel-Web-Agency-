@@ -40,7 +40,14 @@ jobs:
           # Upstream lock combines incompatible NumPy constraints across optional packages.
           # This renderer-only test does not use JAX/Pandas language tooling; bypass the
           # full-app pip consistency gate and validate the imported renderer at runtime.
-          sed -i 's/ && pip check \\/ \&\& echo "Skipping full-app dependency audit for renderer isolation test" \\/' /tmp/openshorts/Dockerfile
+          python - <<'PY'
+          from pathlib import Path
+          p = Path('/tmp/openshorts/Dockerfile')
+          s = p.read_text()
+          s = s.replace(' && pip check \\\n && pip install --no-index --no-deps -q -r requirements.txt -r requirements-billing.txt',
+                        " && echo 'Skipping full-app dependency audit for renderer-only test' \\\n && pip install --no-index --no-deps -q -r requirements.txt -r requirements-billing.txt", 1)
+          p.write_text(s)
+          PY
 
       - name: Build upstream CPU image
         working-directory: /tmp/openshorts
