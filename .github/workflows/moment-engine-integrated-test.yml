@@ -109,8 +109,13 @@ jobs:
             --video-url "$VIDEO_URL" \
             --source-video downloads/source-video.mp4 \
             --output moment-discovery-result.json \
+            --transcript-output moment-transcript.json \
             --cache-dir .cache/models \
             --top-k 12
+          python moment-engine/boundary_refiner.py \
+            --discovery moment-discovery-result.json \
+            --transcript moment-transcript.json \
+            --output refined-moments.json
           python - <<'PY'
           import json
           from pathlib import Path
@@ -122,7 +127,12 @@ jobs:
           assert len(result["candidates"]) > 0
           assert all("replay_evidence" in item and "combined_score" in item for item in result["candidates"])
           assert result["duration_seconds"] and result["duration_seconds"] > 100
-          print("Integrated three-component discovery: PASS")
+          refined=json.loads(Path("refined-moments.json").read_text())
+          assert refined["candidate_count"] == len(result["candidates"])
+          assert all(item["start"] >= 0 and item["end"] > item["start"] for item in refined["refined_candidates"])
+          print("Integrated discovery + boundary refinement: PASS")
+          print("boundary_pass_count:",sum(x["validation"]["status"] == "pass" for x in refined["refined_candidates"]))
+          print("boundary_review_count:",sum(x["validation"]["status"] == "review" for x in refined["refined_candidates"]))
           print(json.dumps(result["inputs"],indent=2))
           print("duration_seconds:",result["duration_seconds"])
           print("candidate_count:",len(result["candidates"]))
@@ -138,6 +148,8 @@ jobs:
           name: integrated-youtube-moment-discovery
           path: |
             moment-discovery-result.json
+            moment-transcript.json
+            refined-moments.json
             source-metadata.json
           if-no-files-found: ignore
           retention-days: 5
