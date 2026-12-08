@@ -330,29 +330,44 @@ jobs:
             exit 1
           fi
           echo "[Groq] Whisper Large v3 is available for transcription."
+          # Discover candidates from this API key's live model catalogue.
+          # Do not pin model IDs: probe every active text-capable candidate and
+          # select the first one that actually completes a chat request.
           GROQ_LANGUAGE_MODEL=""
-          for candidate in llama-3.3-70b-versatile llama-3.1-8b-instant; do
-            if printf '%s' "$groq_models" | jq -e --arg model "$candidate" '.data | any(.id == $model)' >/dev/null; then
+          model_list="$RUNNER_TEMP/groq-model-candidates.txt"
+          printf '%s' "$groq_models" | jq -r '
+            .data
+            | map(select((.active // true) == true)
+                | .id
+                | select(type == "string")
+                | select(test("whisper|audio|speech|guard|safety|embed|orpheus"; "i") | not))
+            | unique[]
+          ' > "$model_list"
+          if [ ! -s "$model_list" ]; then
+            echo "::error::Groq returned no active candidate models suitable for a text chat probe."
+            exit 1
+          fi
+          while IFS= read -r candidate; do
+            [ -n "$candidate" ] || continue
+            response_file="$RUNNER_TEMP/groq-chat-probe.json"
+            status="$(curl --silent --show-error --max-time 25 \
+              -o "$response_file" -w '%{http_code}' \
+              -H "Authorization: Bearer $GROQ_API_KEY" \
+              -H "Content-Type: application/json" \
+              https://api.groq.com/openai/v1/chat/completions \
+              -d "$(jq -n --arg model "$candidate" '{model:$model,messages:[{role:"user",content:"Reply with OK."}],max_completion_tokens:12}')")" || status="000"
+            if [ "$status" = "200" ] && jq -e '.choices[0].message.content | type == "string" and length > 0' "$response_file" >/dev/null 2>&1; then
               GROQ_LANGUAGE_MODEL="$candidate"
+              echo "[Groq] Live chat probe passed: $GROQ_LANGUAGE_MODEL"
               break
             fi
-          done
+            echo "[Groq] Skipping candidate $candidate (chat probe HTTP $status)."
+          done < "$model_list"
           if [ -z "$GROQ_LANGUAGE_MODEL" ]; then
-            echo "::error::No supported Groq chat model found (checked llama-3.3-70b-versatile and llama-3.1-8b-instant)."
+            echo "::error::No model in the live Groq catalogue passed the chat-completion probe. Check model availability and API-key permissions."
             exit 1
           fi
-          echo "[Groq] Selected Reelsaw editorial model: $GROQ_LANGUAGE_MODEL"
-          smoke="$(curl --silent --show-error --fail \
-            -H "Authorization: Bearer $GROQ_API_KEY" \
-            -H "Content-Type: application/json" \
-            https://api.groq.com/openai/v1/chat/completions \
-            -d "$(jq -n --arg model "$GROQ_LANGUAGE_MODEL" '{model:$model,messages:[{role:"user",content:"Reply with OK."}],max_tokens:8,temperature:0}')")"
-          if ! printf '%s' "$smoke" | jq -e '.choices[0].message.content | type == "string" and length > 0' >/dev/null; then
-            echo "::error::Groq editorial-model smoke test returned empty content."
-            printf '%s\n' "$smoke" | jq -c '.error // .'
-            exit 1
-          fi
-          echo "[Groq] Editorial model smoke test passed."
+          echo "[Groq] Selected Reelsaw editorial model dynamically: $GROQ_LANGUAGE_MODEL"
 
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
