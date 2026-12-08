@@ -339,8 +339,8 @@ jobs:
           fi
           echo "[Groq] Whisper Large v3 is available for transcription."
 
-# OpenRouter inference uses the repository secret; the proxy injects it upstream.
-# Reelsaw sends placeholder provider auth to localhost; the proxy replaces it.
+          # OpenRouter inference uses the repository secret; the proxy injects it upstream.
+          # Reelsaw sends placeholder provider auth to localhost; the proxy replaces it.
 
           cat > "$RUNNER_TEMP/openrouter-proxy.js" <<'JS'
           const http = require("node:http");
