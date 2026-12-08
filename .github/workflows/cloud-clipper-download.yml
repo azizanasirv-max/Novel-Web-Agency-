@@ -373,37 +373,18 @@ jobs:
                 | select(test("whisper|audio|speech|guard|safety|embed|orpheus"; "i") | not))
             | unique
             | sort_by(if test("instant|8b|20b|scout|fast|mini|flash"; "i") then 0 else 1 end)
-            | .[:4][]
+            | .[:2][]
           ' > "$model_list"
           if [ ! -s "$model_list" ]; then echo "::error::Groq returned no active candidate models."; exit 1; fi
           probe_prompt="Find strong standalone short-form moments in this timestamped transcript. Prefer complete thoughts, strong hooks and satisfying endings. Return JSON only as {clips:[{title,hook,startSec,endSec,score,reasoning,caption,hashtags}]}. Clip length 20-60 seconds. Transcript: [00:00-00:08] Most people think success comes from having more time, but that is not the real problem. [00:08-00:16] The real problem is spending attention on things that do not move the work forward. [00:16-00:24] I learned this building my first company and trying to do every task myself. [00:24-00:32] I was busy all day, but the business was not growing because I confused activity with progress. [00:32-00:40] One day a mentor asked a question that changed how I planned my week. [00:40-00:48] If you could only do three things this week, which three would make everything else easier? [00:48-00:56] That forced me to identify the small number of decisions that actually mattered. [00:56-01:04] I stopped measuring my day by messages answered and started measuring the results I created. [01:04-01:12] My team became faster when I gave them fewer priorities, not more instructions. [01:12-01:20] People do better work when they understand the outcome and have room to decide how to reach it. [01:20-01:28] If the same problem returns every week, it is probably a process problem rather than a people problem. [01:28-01:36] Write down the decision, explain why it matters, and make someone responsible for improving the process. [01:36-01:44] That is how you get consistent results without asking everyone to work longer hours."
-          # Mirror Reelsaw 0.59.3's actual map Zod schema, including its descriptions and bounds.
-          # A toy schema probe previously accepted GPT-OSS while the production map request failed.
-          map_schema="$(jq -cn '{
-            type:"object",additionalProperties:false,
-            properties:{clips:{type:"array",items:{
-              type:"object",additionalProperties:false,
-              properties:{
-                title:{type:"string",description:"Short, punchy title for the clip (max 80 chars)"},
-                hook:{type:"string",description:"A 3-8 word on-screen hook line that makes someone stop scrolling"},
-                startSec:{type:"number",description:"Clip start time in seconds, aligned to the start of a sentence"},
-                endSec:{type:"number",description:"Clip end time in seconds, aligned to the end of a sentence"},
-                score:{type:"number",minimum:0,maximum:100,description:"Virality score 0-100"},
-                reasoning:{type:"string",description:"One or two sentences on why this moment works as a short"},
-                caption:{type:"string",maxLength:300,description:"Ready-to-post caption for TikTok/Reels/Shorts: 1-2 punchy sentences, no hashtags"},
-                hashtags:{type:"array",maxItems:8,items:{type:"string"},description:"Suggested hashtags without the # symbol"}
-              },
-              required:["title","hook","startSec","endSec","score","reasoning","caption","hashtags"]
-            }}},
-            required:["clips"]
-          }')"
+          # Probe the production output contract in JSON-object mode; the app validates locally with Zod.
           probe_index=0
           while IFS= read -r candidate; do
             [ -n "$candidate" ] || continue
             probe_index=$((probe_index + 1))
             response_file="$RUNNER_TEMP/groq-map-probe-$probe_index.json"
             request_file="$RUNNER_TEMP/groq-map-probe-$probe_index-request.json"
-            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" --argjson schema "$map_schema" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.4,max_tokens:2048,reasoning_effort:"low",response_format:{type:"json_schema",json_schema:{name:"reelsaw_clip_candidates",strict:true,schema:$schema}}}' > "$request_file"
+            jq -n --arg model "$candidate" --arg prompt "$probe_prompt" '{model:$model,messages:[{role:"user",content:$prompt}],temperature:0.2,max_tokens:1024,reasoning_effort:"low",response_format:{type:"json_object"}}' > "$request_file"
             probe_result="$(curl --silent --show-error --max-time 20 -o "$response_file" -w '%{http_code} %{time_total}' -H "Authorization: Bearer $GROQ_API_KEY" -H "Content-Type: application/json" https://api.groq.com/openai/v1/chat/completions --data-binary "@$request_file")" || probe_result="000 999"
             status="$(printf "%s" "$probe_result" | cut -d" " -f1)"
             latency="$(printf "%s" "$probe_result" | cut -d" " -f2)"
@@ -471,10 +452,9 @@ jobs:
           docker rm "$patch_container" >/dev/null
           image="$patched_image"
 
-          # Groq strict JSON-schema mode requires every object property to be listed
-          # in "required". Reelsaw's map schema is patched above, but its score schema
-          # also contains optional/defaulted "relevance" and "emphasis" fields. Normalize
-          # every object schema in outgoing Groq requests so no Reelsaw stage can regress.
+          # Groq constrained JSON Schema has produced non-retryable 400s with the
+          # full Reelsaw schema. Use JSON-object mode instead; AI SDK still validates
+          # the decoded object locally against Reelsaw's Zod schema.
           cat > "$RUNNER_TEMP/reelsaw-strict-schema.cjs" <<'NODE'
           'use strict';
           const originalFetch=globalThis.fetch;
@@ -499,12 +479,10 @@ jobs:
             if(/gpt-oss/i.test(String(payload.model||'')))payload.reasoning_effort='low';
             if(Number(payload.max_completion_tokens)>2048)payload.max_completion_tokens=2048;
             if(payload.max_tokens==null&&payload.max_completion_tokens==null)payload.max_tokens=2048;
-            const schema=payload.response_format&&payload.response_format.json_schema&&payload.response_format.json_schema.schema;
-            if(payload.response_format&&payload.response_format.type==='json_schema'&&schema){
-              let count=0;const seen=new Set();
-              function normalize(node){if(!node||typeof node!=='object'||seen.has(node))return;seen.add(node);if(node.type==='object'&&node.properties&&typeof node.properties==='object'&&!Array.isArray(node.properties)){node.required=Object.keys(node.properties);node.additionalProperties=false;count++;}for(const value of Object.values(node)){if(Array.isArray(value))value.forEach(normalize);else if(value&&typeof value==='object')normalize(value);}}
-              normalize(schema);if(!count)throw new Error('Groq strict-schema normalizer found no object schemas.');
+            if(payload.response_format&&payload.response_format.type==='json_schema'){
+              payload.response_format={type:'json_object'};
             }
+
             const tokens=estimate(payload),slot=await reserve(tokens);
             try{
               const serialized=JSON.stringify(payload);
@@ -523,7 +501,7 @@ jobs:
           const assert=require('node:assert/strict'),path=process.argv[2],seen=[];
           global.fetch=async(input,init)=>{const body=init&&init.body!==undefined?init.body:await input.clone().text();seen.push(JSON.parse(body));return new Response('{"ok":true}',{status:200,headers:{'x-ratelimit-limit-tokens':'8000'}});};
           require(path);
-          (async()=>{const payload={model:'gpt-oss-probe',messages:[{role:'user',content:'schema test'}],max_tokens:4096,response_format:{type:'json_schema',json_schema:{name:'nested_probe',strict:true,schema:{type:'object',properties:{outer:{type:'object',properties:{inner:{type:'string'}}}},required:[]}}}};const url='https://api.groq.com/openai/v1/chat/completions';await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});await fetch(new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}));assert.equal(seen.length,2);for(const sent of seen){assert.equal(sent.max_tokens,2048);assert.deepEqual(sent.response_format.json_schema.schema.required,['outer']);assert.deepEqual(sent.response_format.json_schema.schema.properties.outer.required,['inner']);assert.equal(sent.response_format.json_schema.schema.additionalProperties,false);}console.log('[Groq] Preload self-test passed: init.body, Request.body, nested schema and output cap.');})().catch(error=>{console.error(error);process.exitCode=1;});
+          (async()=>{const payload={model:'gpt-oss-probe',messages:[{role:'user',content:'schema test'}],max_tokens:4096,response_format:{type:'json_schema',json_schema:{name:'nested_probe',strict:true,schema:{type:'object',properties:{outer:{type:'object',properties:{inner:{type:'string'}}}},required:[]}}}};const url='https://api.groq.com/openai/v1/chat/completions';await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)});await fetch(new Request(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}));assert.equal(seen.length,2);for(const sent of seen){assert.equal(sent.max_tokens,2048);assert.deepEqual(sent.response_format,{type:'json_object'});assert.equal(sent.reasoning_effort,'low');}console.log('[Groq] Preload self-test passed: init.body, Request.body, JSON-object conversion and output cap.');})().catch(error=>{console.error(error);process.exitCode=1;});
           NODE
           docker run --pull=never -d --name reelsaw-app --network host \
             -v "$RUNNER_TEMP/reelsaw-strict-schema.cjs:/app/strict-json-schema.cjs:ro" \
