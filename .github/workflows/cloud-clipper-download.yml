@@ -448,11 +448,58 @@ jobs:
           console.log("[Reelsaw] Patched the caption field to be required for Groq strict JSON schema.");
           NODE
           docker cp "$RUNNER_TEMP/reelsaw-dist/." "$patch_container:/app/server/dist/"
-          patched_image="reelsaw-patched:0.59.3-caption-schema"
+          patched_image="reelsaw-patched:0.59.3-groq-strict-schema"
           docker commit "$patch_container" "$patched_image" >/dev/null
           docker rm "$patch_container" >/dev/null
           image="$patched_image"
+
+          # Groq strict JSON-schema mode requires every object property to be listed
+          # in "required". Reelsaw's map schema is patched above, but its score schema
+          # also contains optional/defaulted "relevance" and "emphasis" fields. Normalize
+          # every object schema in outgoing Groq requests so no Reelsaw stage can regress.
+          cat > "$RUNNER_TEMP/reelsaw-strict-schema.cjs" <<'NODE'
+          'use strict';
+          const originalFetch = globalThis.fetch;
+          if (typeof originalFetch !== 'function') throw new Error('Global fetch is unavailable; cannot enforce Groq strict-schema compatibility.');
+          globalThis.fetch = async function reelsawStrictSchemaFetch(input, init) {
+            const url = typeof input === 'string' ? input : (input && input.url) || '';
+            if (!url.includes('api.groq.com/openai/v1/chat/completions') || !init || typeof init.body !== 'string') {
+              return originalFetch.call(this, input, init);
+            }
+            let payload;
+            try { payload = JSON.parse(init.body); } catch { return originalFetch.call(this, input, init); }
+            const schema = payload && payload.response_format && payload.response_format.json_schema && payload.response_format.json_schema.schema;
+            if (payload.response_format && payload.response_format.type === 'json_schema' && schema) {
+              let objects = 0;
+              const seen = new Set();
+              function normalize(node) {
+                if (!node || typeof node !== 'object' || seen.has(node)) return;
+                seen.add(node);
+                if (node.type === 'object' && node.properties && typeof node.properties === 'object' && !Array.isArray(node.properties)) {
+                  node.required = Object.keys(node.properties);
+                  node.additionalProperties = false;
+                  objects++;
+                }
+                for (const value of Object.values(node)) {
+                  if (Array.isArray(value)) value.forEach(normalize);
+                  else if (value && typeof value === 'object') normalize(value);
+                }
+              }
+              normalize(schema);
+              if (objects === 0) throw new Error('Groq strict-schema normalizer found no object schemas; refusing an unnormalized request.');
+              init = { ...init, body: JSON.stringify(payload) };
+              if (process.env.REELSAW_SCHEMA_DIAGNOSTICS === '1') {
+                process.stderr.write('[Groq schema] normalized ' + objects + ' object schema(s) for ' + (payload.response_format.json_schema.name || 'unnamed') + '\\n');
+              }
+            }
+            return originalFetch.call(this, input, init);
+          };
+          NODE
+          node --check "$RUNNER_TEMP/reelsaw-strict-schema.cjs"
           docker run --pull=never -d --name reelsaw-app --network host \
+            -v "$RUNNER_TEMP/reelsaw-strict-schema.cjs:/app/strict-json-schema.cjs:ro" \
+            -e NODE_OPTIONS="--require=/app/strict-json-schema.cjs" \
+            -e REELSAW_SCHEMA_DIAGNOSTICS=1 \
             -e NODE_ENV=production \
             -e PORT=3000 \
             -e APP_URL=http://127.0.0.1:3000 \
