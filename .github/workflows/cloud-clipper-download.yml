@@ -28,8 +28,8 @@ permissions:
   packages: read
 
 concurrency:
-  # Serialize runs so the Kilo free-model quota is not consumed by overlapping jobs.
-  group: reelsaw-kilo-analysis-v1
+  # Serialize runs so the OpenRouter free-model quota is not consumed by overlapping jobs.
+  group: reelsaw-openrouter-analysis-v1
   cancel-in-progress: false
 
 jobs:
@@ -312,9 +312,10 @@ jobs:
 
       - name: Start Reelsaw application container
         env:
-          KILO_MODEL: nvidia/nemotron-3.5-super-vl:free
-          KILO_FALLBACK_MODEL: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
-          KILO_PROXY_PORT: "8765"
+          OPENROUTER_MODEL: nvidia/nemotron-3.5-super-vl:free
+          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3-ultra-550b-a55b:free
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          OPENROUTER_PROXY_PORT: "8765"
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -334,14 +335,16 @@ jobs:
           fi
           echo "[Groq] Whisper Large v3 is available for transcription."
 
-          # Kilo's free models do not require an API key. Reelsaw's OpenAI-compatible
+          # OpenRouter's free models do not require an API key. Reelsaw's OpenAI-compatible
           # SDK attaches a placeholder bearer header, so this localhost-only proxy
-          # deliberately strips Authorization before forwarding to Kilo.
-          cat > "$RUNNER_TEMP/kilo-proxy.js" <<'JS'
+          # deliberately strips Authorization before forwarding to OpenRouter.
+          cat > "$RUNNER_TEMP/openrouter-proxy.js" <<'JS'
           const http = require("node:http");
-          const port = Number(process.env.KILO_PROXY_PORT || 8765);
-          const primary = process.env.KILO_MODEL;
-          const fallback = process.env.KILO_FALLBACK_MODEL;
+          const port = Number(process.env.OPENROUTER_PROXY_PORT || 8765);
+          const primary = process.env.OPENROUTER_MODEL;
+          const fallback = process.env.OPENROUTER_FALLBACK_MODEL;
+          const apiKey = process.env.OPENROUTER_API_KEY;
+          if (!apiKey) throw new Error("OPENROUTER_API_KEY is missing");
           const retryable = new Set([408, 429, 500, 502, 503, 504, 529]);
           const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
           function retryDelay(response, attempt) {
@@ -365,8 +368,8 @@ jobs:
               const chunks = [];
               for await (const chunk of req) chunks.push(chunk);
               const raw = Buffer.concat(chunks).toString("utf8");
-              const upstreamUrl = "https://ai-gateway.kilo.ai" + req.url;
-              const headers = {"accept": req.headers.accept || "application/json"};
+              const upstreamUrl = "https://openrouter.ai" + req.url;
+              const headers = {"accept": req.headers.accept || "application/json", "authorization": "Bearer " + apiKey, "http-referer": "https://github.com/azizanasirv-max/Novel-Web-Agency-", "x-title": "Novel Web Agency Cloud Clipper"};
               if (req.headers["content-type"]) headers["content-type"] = req.headers["content-type"];
               if (req.method === "GET") {
                 const response = await fetch(upstreamUrl, {headers, signal: AbortSignal.timeout(30000)});
@@ -377,10 +380,10 @@ jobs:
               let payload;
               try { payload = JSON.parse(raw); }
               catch { res.writeHead(400, {"content-type":"application/json"}); return res.end(JSON.stringify({error:"Invalid JSON request"})); }
-              const requested = payload.model || primary;
+              const requested = String(payload.model || primary).replace(/^openrouter:/i, '');
               const models = [requested, fallback].filter((value, index, list) => value && list.indexOf(value) === index);
               let lastStatus = 502;
-              let lastBody = JSON.stringify({error:"Kilo request failed"});
+              let lastBody = JSON.stringify({error:"OpenRouter request failed"});
               for (let modelIndex = 0; modelIndex < models.length; modelIndex++) {
                 const model = models[modelIndex];
                 const maxAttempts = 2;
@@ -391,16 +394,29 @@ jobs:
                     const upstreamTimeout = modelIndex === 0 ? 65000 : 90000;
                     const response = await fetch(upstreamUrl, {
                       method: "POST",
-                      headers: {"content-type":"application/json", "accept":"application/json"},
-                      body: JSON.stringify({...payload, model}),
+                      headers: {"content-type":"application/json", "accept":"application/json", "authorization":"Bearer " + apiKey, "http-referer":"https://github.com/azizanasirv-max/Novel-Web-Agency-", "x-title":"Novel Web Agency Cloud Clipper"},
+                      body: JSON.stringify({...payload, model, reasoning: payload.reasoning || {max_tokens: 256}}),
                       signal: AbortSignal.timeout(upstreamTimeout)
                     });
                     const body = await response.text();
                     if (response.ok) {
-                      console.log("[Kilo proxy] model=" + model + " succeeded" + (modelIndex ? " (fallback)" : ""));
+                      let parsed;
+                      try { parsed = JSON.parse(body); } catch {}
+                      const content = parsed?.choices?.[0]?.message?.content;
+                      const hasText = (typeof content === "string" && content.trim().length > 0) ||
+                        (Array.isArray(content) && content.some(item => typeof item?.text === "string" && item.text.trim()));
+                      if (!hasText) {
+                        lastStatus = 502;
+                        lastBody = JSON.stringify({error:"OpenRouter returned HTTP success but null/empty assistant content", model});
+                        console.log("[OpenRouter proxy] " + model + " returned empty content; trying fallback if available.");
+                        if (modelIndex === 0 && models.length > 1) break;
+                        res.writeHead(502, {"content-type":"application/json"});
+                        return res.end(lastBody);
+                      }
+                      console.log("[OpenRouter proxy] model=" + model + " succeeded" + (modelIndex ? " (fallback)" : ""));
                       res.writeHead(response.status, {
                         "content-type": response.headers.get("content-type") || "application/json",
-                        "x-kilo-selected-model": model
+                        "x-openrouter-selected-model": model
                       });
                       return res.end(body);
                     }
@@ -408,24 +424,24 @@ jobs:
                     lastBody = body;
                     if (retryable.has(response.status) && attempt < maxAttempts) {
                       const delay = retryDelay(response, attempt);
-                      console.log("[Kilo proxy] " + model + " HTTP " + response.status + "; retry " + attempt + "/" + maxAttempts + " in " + Math.round(delay/1000) + "s");
+                      console.log("[OpenRouter proxy] " + model + " HTTP " + response.status + "; retry " + attempt + "/" + maxAttempts + " in " + Math.round(delay/1000) + "s");
                       await sleep(delay);
                       continue;
                     }
                     if (modelIndex === 0 && models.length > 1 && (retryable.has(response.status) || response.status === 400 || response.status === 404)) {
-                      console.log("[Kilo proxy] switching from " + model + " to fallback " + fallback + " after HTTP " + response.status);
+                      console.log("[OpenRouter proxy] switching from " + model + " to fallback " + fallback + " after HTTP " + response.status);
                       break;
                     }
                     res.writeHead(response.status, {"content-type":response.headers.get("content-type") || "application/json"});
                     return res.end(body);
                   } catch (error) {
                     lastStatus = 502;
-                    lastBody = JSON.stringify({error:"Kilo upstream network error", detail:String(error).slice(0,500)});
+                    lastBody = JSON.stringify({error:"OpenRouter upstream network error", detail:String(error).slice(0,500)});
                     // Network errors and upstream timeouts switch models immediately.
                     // Retrying a timed-out primary was the cause of the previous 90s smoke-test failure.
                     if (modelIndex === 0 && models.length > 1) {
                       lastStatus = 504;
-                      console.log("[Kilo proxy] " + model + " timed out or had a network error; switching immediately to fallback " + fallback);
+                      console.log("[OpenRouter proxy] " + model + " timed out or had a network error; switching immediately to fallback " + fallback);
                       break;
                     }
                     res.writeHead(lastStatus, {"content-type":"application/json"});
@@ -437,49 +453,50 @@ jobs:
               return res.end(lastBody);
             } catch (error) {
               if (!res.headersSent) res.writeHead(502, {"content-type":"application/json"});
-              res.end(JSON.stringify({error:"Kilo proxy internal error", detail:String(error).slice(0,500)}));
+              res.end(JSON.stringify({error:"OpenRouter proxy internal error", detail:String(error).slice(0,500)}));
             }
           });
           server.listen(port, "127.0.0.1", () => {
-            console.log("[Kilo proxy] listening on 127.0.0.1:" + port + "; primary=" + primary + "; fallback=" + fallback);
+            console.log("[OpenRouter proxy] listening on 127.0.0.1:" + port + "; primary=" + primary + "; fallback=" + fallback);
           });
           JS
-          docker run --pull=missing -d --name kilo-proxy --network host \
-            -e KILO_PROXY_PORT="$KILO_PROXY_PORT" \
-            -e KILO_MODEL="$KILO_MODEL" \
-            -e KILO_FALLBACK_MODEL="$KILO_FALLBACK_MODEL" \
-            -v "$RUNNER_TEMP/kilo-proxy.js:/proxy.js:ro" \
+          docker run --pull=missing -d --name openrouter-proxy --network host \
+            -e OPENROUTER_PROXY_PORT="$OPENROUTER_PROXY_PORT" \
+            -e OPENROUTER_MODEL="$OPENROUTER_MODEL" \
+            -e OPENROUTER_FALLBACK_MODEL="$OPENROUTER_FALLBACK_MODEL" \
+            -e OPENROUTER_API_KEY="$OPENROUTER_API_KEY" \
+            -v "$RUNNER_TEMP/openrouter-proxy.js:/proxy.js:ro" \
             node:22-alpine node /proxy.js >/dev/null
-          kilo_models=""
+          openrouter_models=""
           for i in $(seq 1 30); do
-            if kilo_models="$(curl --silent --show-error --fail "http://127.0.0.1:$KILO_PROXY_PORT/api/v1/models" 2>/dev/null)"; then
+            if openrouter_models="$(curl --silent --show-error --fail "http://127.0.0.1:$OPENROUTER_PROXY_PORT/api/v1/models" 2>/dev/null)"; then
               break
             fi
             sleep 2
           done
-          for model in "$KILO_MODEL" "$KILO_FALLBACK_MODEL"; do
-            if ! printf '%s' "$kilo_models" | jq -e --arg model "$model" '.data | any(.id == $model)' >/dev/null; then
-              echo "::error::Kilo free model $model is not listed in the live catalogue. No API key was used."
-              docker logs kilo-proxy --tail 80 || true
+          for model in "$OPENROUTER_MODEL" "$OPENROUTER_FALLBACK_MODEL"; do
+            if ! printf '%s' "$openrouter_models" | jq -e --arg model "$model" '.data | any(.id == $model)' >/dev/null; then
+              echo "::error::OpenRouter free model $model is not listed in the live catalogue. No API key was used."
+              docker logs openrouter-proxy --tail 80 || true
               exit 1
             fi
-            echo "[Kilo] Confirmed free model in live catalogue: $model"
+            echo "[OpenRouter] Confirmed free model in live catalogue: $model"
           done
-          node --check "$RUNNER_TEMP/kilo-proxy.js"
+          node --check "$RUNNER_TEMP/openrouter-proxy.js"
           python - <<'PY'
           import json, os, requests
-          endpoint=f"http://127.0.0.1:{os.environ['KILO_PROXY_PORT']}/api/v1/chat/completions"
-          payload={"model":os.environ["KILO_MODEL"],"messages":[{"role":"user","content":"Reply with the single word OK."}],"max_tokens":8,"temperature":0}
+          endpoint=f"http://127.0.0.1:{os.environ['OPENROUTER_PROXY_PORT']}/api/v1/chat/completions"
+          payload={"model":os.environ["OPENROUTER_MODEL"],"messages":[{"role":"user","content":"Reply with the single word OK."}],"max_tokens":128,"temperature":0,"reasoning":{"max_tokens":64}}
           # One short inference test only. The proxy handles primary timeout -> fallback.
           # Keep the client timeout longer than the proxy's combined 65s + 90s budget.
           response=requests.post(endpoint,headers={"Content-Type":"application/json"},json=payload,timeout=(20,180))
           if not response.ok:
-              raise SystemExit(f"Kilo primary/fallback inference test failed: HTTP {response.status_code}: {response.text[:1000]}")
+              raise SystemExit(f"OpenRouter primary/fallback inference test failed: HTTP {response.status_code}: {response.text[:1000]}")
           content=response.json().get("choices",[{}])[0].get("message",{}).get("content")
           if not content:
-              raise SystemExit("Kilo primary/fallback inference test returned no message content.")
-          selected=response.headers.get("x-kilo-selected-model","unknown")
-          print(f"[Kilo] Inference smoke test passed using {selected}; response={str(content)[:80]!r}.",flush=True)
+              raise SystemExit("OpenRouter primary/fallback inference test returned no message content.")
+          selected=response.headers.get("x-openrouter-selected-model","unknown")
+          print(f"[OpenRouter] Inference smoke test passed using {selected}; response={str(content)[:80]!r}.",flush=True)
           PY
           mkdir -p "$RUNNER_TEMP/reelsaw-data"
           # Copy the image into Docker's local image store with a single
@@ -506,12 +523,12 @@ jobs:
             -e DATA_DIR=/data \
             -e SIGNUP_MODE=open \
             -e EMAIL_DRIVER=none \
-            -e OPENAI_COMPATIBLE_NAME=kilo \
-            -e OPENAI_COMPATIBLE_BASE_URL="http://127.0.0.1:$KILO_PROXY_PORT/api/v1" \
+            -e OPENAI_COMPATIBLE_NAME=openrouter \
+            -e OPENAI_COMPATIBLE_BASE_URL="http://127.0.0.1:$OPENROUTER_PROXY_PORT/api/v1" \
             -e GROQ_API_KEY="$GROQ_API_KEY" \
-            -e AI_MODEL="kilo:$KILO_MODEL" \
-            -e ANALYZE_JUDGE_MODEL="kilo:$KILO_MODEL" \
-            -e PROVIDER_CONCURRENCY=kilo=2 \
+            -e AI_MODEL="openrouter:$OPENROUTER_MODEL" \
+            -e ANALYZE_JUDGE_MODEL="openrouter:$OPENROUTER_MODEL" \
+            -e PROVIDER_CONCURRENCY=openrouter=2 \
             -e TRANSCRIPTION_MODEL=groq:whisper-large-v3 \
             -e ANALYZE_CONCURRENCY=2 \
             -e ANALYZE_SCORE_SAMPLES=1 \
@@ -571,8 +588,9 @@ jobs:
         env:
           NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
           REELSAW_URL: http://127.0.0.1:3000
-          KILO_MODEL: nvidia/nemotron-3.5-super-vl:free
-          KILO_FALLBACK_MODEL: nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free
+          OPENROUTER_MODEL: nvidia/nemotron-3.5-super-vl:free
+          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3-ultra-550b-a55b:free
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -663,7 +681,7 @@ jobs:
                       )
                   candidates.append({"part":result["part"],"project_id":result["project_id"],"summary":summary,"score":score})
           if not candidates: raise RuntimeError("No completed, scored Reelsaw clips were returned.")
-          # Reelsaw owns candidate discovery and scoring. Kilo Nemotron 3.5 Super VL
+          # Reelsaw owns candidate discovery and scoring. OpenRouter Nemotron 3.5 Super VL
           # independently corrects only each candidate's opening/ending boundaries.
           # Groq Whisper word timings are reused from Reelsaw; no second transcription.
           import re, html
@@ -749,10 +767,10 @@ jobs:
               if not candidates: return None
               distance,matched=min(candidates,key=lambda x:x[0])
               return matched if distance<=tolerance else None
-          def kilo_reason_boundaries(project_id,words,items):
-              endpoint="http://127.0.0.1:8765/api/v1/chat/completions"
+          def openrouter_reason_boundaries(project_id,words,items):
+              endpoint="http://127.0.0.1:" + os.environ["OPENROUTER_PROXY_PORT"] + "/api/v1/chat/completions"
               headers={"Content-Type":"application/json"}
-              model=os.environ["KILO_MODEL"]
+              model=os.environ["OPENROUTER_MODEL"]
               results_by_id={}
               selected_models={}
               for item_index,item in enumerate(items):
@@ -769,7 +787,7 @@ jobs:
                   context_end=bounds[1]+20.0
                   context_words=[w for w in words if float(w["end"])>=context_start and float(w["start"])<=context_end]
                   if not context_words:
-                      print(f"[Kilo] No timed transcript context for candidate {clip_id}; rejecting boundary.",flush=True)
+                      print(f"[OpenRouter] No timed transcript context for candidate {clip_id}; rejecting boundary.",flush=True)
                       continue
                   transcript_excerpt="\n".join(
                       f"{w['start']:.2f}\t{w['end']:.2f}\t{w['text']}" for w in context_words
@@ -817,25 +835,25 @@ jobs:
                           break
                       except requests.RequestException as exc:
                           if attempt==2:
-                              raise RuntimeError(f"Kilo boundary request for candidate {clip_id} failed after {attempt} attempts: {type(exc).__name__}: {exc}") from exc
+                              raise RuntimeError(f"OpenRouter boundary request for candidate {clip_id} failed after {attempt} attempts: {type(exc).__name__}: {exc}") from exc
                           wait=8
-                          print(f"[Kilo] Local proxy/network error for candidate {clip_id}; retrying in {wait}s ({attempt}/2).",flush=True)
+                          print(f"[OpenRouter] Local proxy/network error for candidate {clip_id}; retrying in {wait}s ({attempt}/2).",flush=True)
                           time.sleep(wait)
                   if response is None or not response.ok:
-                      raise RuntimeError(f"Kilo primary/fallback reasoning failed for candidate {clip_id}: HTTP {response.status_code}: {response.text[:1200]}")
-                  selected_models[clip_id]=response.headers.get("x-kilo-selected-model",model)
+                      raise RuntimeError(f"OpenRouter primary/fallback reasoning failed for candidate {clip_id}: HTTP {response.status_code}: {response.text[:1200]}")
+                  selected_models[clip_id]=response.headers.get("x-openrouter-selected-model",model)
                   body=response.json()
                   content=body.get("choices",[{}])[0].get("message",{}).get("content")
-                  if not content: raise RuntimeError(f"Kilo boundary model returned empty content for candidate {clip_id}.")
+                  if not content: raise RuntimeError(f"OpenRouter boundary model returned empty content for candidate {clip_id}.")
                   try: parsed=json.loads(content)
                   except ValueError as exc:
-                      raise RuntimeError(f"Kilo boundary model returned invalid JSON for candidate {clip_id}: {content[:1000]}") from exc
+                      raise RuntimeError(f"OpenRouter boundary model returned invalid JSON for candidate {clip_id}: {content[:1000]}") from exc
                   for result in parsed.get("boundaries",[]):
                       if isinstance(result,dict) and str(result.get("candidate_id",""))==clip_id:
                           result["_model_used"]=selected_models.get(clip_id,model)
                           results_by_id[clip_id]=result
                   usage=body.get("usage") or {}
-                  print(f"[Kilo] Candidate {clip_id}: {len(context_words)} timed words, input_tokens={usage.get('prompt_tokens','?')} output_tokens={usage.get('completion_tokens','?')}.",flush=True)
+                  print(f"[OpenRouter] Candidate {clip_id}: {len(context_words)} timed words, input_tokens={usage.get('prompt_tokens','?')} output_tokens={usage.get('completion_tokens','?')}.",flush=True)
                   # Small spacing keeps sequential candidate requests comfortably
                   # below the account TPM ceiling without adding a long fixed wait.
                   if item_index+1<len(items):
@@ -860,7 +878,7 @@ jobs:
           for project_result in results:
               pid=project_result["project_id"]
               project_candidates=[x for x in candidates if x["project_id"]==pid]
-              model_results=kilo_reason_boundaries(pid,transcript_by_project[pid],project_candidates)
+              model_results=openrouter_reason_boundaries(pid,transcript_by_project[pid],project_candidates)
               words=transcript_by_project[pid]
               for item in project_candidates:
                   clip_id=str(item["summary"].get("id",""))
@@ -869,7 +887,7 @@ jobs:
                   if bounds is None:
                       reason="Reelsaw candidate omitted readable source bounds"
                   elif not answer:
-                      reason="Kilo did not return a boundary result for this candidate"
+                      reason="OpenRouter did not return a boundary result for this candidate"
                   else:
                       try:
                           confidence=float(answer.get("confidence",0))
@@ -878,20 +896,20 @@ jobs:
                       except (TypeError,ValueError,KeyError):
                           confidence=0; proposed_start=None; proposed_end=None
                       if confidence<0.75 or proposed_start is None or proposed_end is None:
-                          reason="Kilo could not identify complete thought boundaries with sufficient confidence"
+                          reason="OpenRouter could not identify complete thought boundaries with sufficient confidence"
                       elif proposed_start>bounds[0]+0.05 or proposed_end<bounds[1]-0.05:
-                          reason="Kilo boundary would remove part of Reelsaw's selected moment"
+                          reason="OpenRouter boundary would remove part of Reelsaw's selected moment"
                       elif bounds[0]-proposed_start>20.0 or proposed_end-bounds[1]>20.0:
-                          reason="Kilo boundary correction exceeds the 20s context limit"
+                          reason="OpenRouter boundary correction exceeds the 20s context limit"
                       else:
                           snapped_start=nearest_word_boundary(proposed_start,words,"start")
                           snapped_end=nearest_word_boundary(proposed_end,words,"end")
                           if snapped_start is None or snapped_end is None:
-                              reason="Kilo timestamps do not align with actual transcript word boundaries"
+                              reason="OpenRouter timestamps do not align with actual transcript word boundaries"
                           elif snapped_start>bounds[0]+0.05 or snapped_end<bounds[1]-0.05:
                               reason="Word-boundary snapping would remove part of Reelsaw's selected moment"
                           elif snapped_end-snapped_start<3.0 or snapped_end<=snapped_start:
-                              reason="Kilo returned invalid or too-short boundaries"
+                              reason="OpenRouter returned invalid or too-short boundaries"
                           else:
                               refined={
                                   "startSec":round(max(0.0,snapped_start-0.12),3),
@@ -900,8 +918,8 @@ jobs:
                                   "originalEndSec":round(bounds[1],3),
                                   "startDeltaSec":round(max(0.0,snapped_start-0.12)-bounds[0],3),
                                   "endDeltaSec":round(snapped_end+0.18-bounds[1],3),
-                                  "openingMethod":"kilo:" + str(answer.get("_model_used",model))",
-                                  "endingMethod":"kilo:" + str(answer.get("_model_used",model))",
+                                  "openingMethod":"openrouter:" + str(answer.get("_model_used",model))",
+                                  "endingMethod":"openrouter:" + str(answer.get("_model_used",model))",
                                   "confidence":round(confidence,3),
                                   "reason":str(answer.get("reason",""))[:240]
                               }
@@ -914,8 +932,8 @@ jobs:
           valid.sort(key=lambda item:(-item["score"],item["part"],str(item["summary"].get("id",""))))
           selected=valid[:requested]
           if len(selected)<requested:
-              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed Kilo complete-thought boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
-          print(f"[Ranking] {len(candidates)} Reelsaw-scored candidates; {len(valid)} passed Kilo boundary validation; selecting the top {len(selected)} by Reelsaw score.",flush=True)
+              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed OpenRouter complete-thought boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
+          print(f"[Ranking] {len(candidates)} Reelsaw-scored candidates; {len(valid)} passed OpenRouter boundary validation; selecting the top {len(selected)} by Reelsaw score.",flush=True)
           for rank,item in enumerate(selected,1):
               clip=item["summary"]; b=item["refined_bounds"]
               print(f"[Ranking] #{rank} Reelsaw score={item['score']:.2f} boundary_confidence={b['confidence']:.2f} part={item['part']} id={clip.get('id')} title={clip.get('title','')!r} bounds={b['startSec']:.2f}-{b['endSec']:.2f}s (start {b['startDeltaSec']:+.2f}s, end {b['endDeltaSec']:+.2f}s)",flush=True)
@@ -1035,4 +1053,4 @@ jobs:
         if: always()
         run: |
           docker logs reelsaw-app --tail 250 2>/dev/null || true
-          docker rm -f reelsaw-app kilo-proxy 2>/dev/null || true
+          docker rm -f reelsaw-app openrouter-proxy 2>/dev/null || true
