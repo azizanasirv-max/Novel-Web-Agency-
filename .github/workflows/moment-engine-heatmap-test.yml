@@ -56,6 +56,10 @@ jobs:
               raise SystemExit("Live YouTube page did not expose Most Replayed heatmap data.")
           if result["marker_count"] < 3:
               raise SystemExit("Heatmap was present but contained too few markers for peak analysis.")
+          if not result["duration_seconds"] or result["duration_seconds"] <= 0:
+              raise SystemExit("Live watch page did not provide a valid video duration.")
+          if any(marker["end_seconds"] > result["duration_seconds"] + 1 for marker in result["markers"]):
+              raise SystemExit("Heatmap marker extends beyond the reported video duration.")
           print("Live Most Replayed extraction: PASS")
           print(json.dumps(result["replay_peaks"], indent=2))
           PY
