@@ -56,12 +56,22 @@ def make_units(ws: list[dict[str,Any]]) -> list[dict[str,Any]]:
             for g in groups]
 
 def _unit_at(units: list[dict[str,Any]], timestamp: float, side: str) -> int | None:
-    if side=="start":
+    # At an exact sentence boundary, a start belongs to the following unit;
+    # an end belongs to the preceding unit. Avoid the previous unit stealing it.
+    if side == "start":
         for i,u in enumerate(units):
-            if u["start"]-0.05 <= timestamp <= u["end"]+0.05: return i
+            if u["start"] - 0.05 <= timestamp < u["end"] - 0.02:
+                return i
+        for i,u in enumerate(units):
+            if abs(timestamp-u["start"]) <= 0.08:
+                return i
     else:
         for i,u in enumerate(units):
-            if u["start"]-0.05 <= timestamp <= u["end"]+0.05: return i
+            if u["start"] + 0.02 < timestamp <= u["end"] + 0.05:
+                return i
+        for i,u in enumerate(units):
+            if abs(timestamp-u["end"]) <= 0.08:
+                return i
     return None
 
 def _opening_fragment(unit: dict[str,Any]) -> bool:
