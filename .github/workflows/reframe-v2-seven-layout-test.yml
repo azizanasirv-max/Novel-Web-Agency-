@@ -37,7 +37,9 @@ jobs:
             -e SCENE_ENGINE=pyscenedetect -e SPLIT_LAYOUT=1 -e SCREENCAST_LAYOUT=1 \
             -e SPEAKER_SIGNAL=1 -e SPEAKER_CUT=1 -e PUNCH_IN=0 \
             -e GPU_RENDER=0 -e GPU_DECODE=0 -e FFMPEG_ENCODER=x264 \
-            -v /tmp/reframe-seven:/test openshorts-reframe-standalone:cpu \
+            -v /tmp/reframe-seven:/test \
+            -v "$GITHUB_WORKSPACE/tests/reframe_v2_seven_layouts.py:/app/reframe_v2_seven_layouts.py:ro" \
+            openshorts-reframe-standalone:cpu \
             python /app/reframe_v2_seven_layouts.py /test/input.mp4 /test/output
       - name: Upload rendered MP4s and path evidence
         if: always()
