@@ -1,0 +1,52 @@
+name: Moment Engine — Most Replayed Extraction
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - "moment-engine/**"
+      - ".github/workflows/moment-engine-heatmap-test.yml"
+  workflow_dispatch:
+    inputs:
+      video_url:
+        description: "Optional public YouTube URL for a live extraction smoke test"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moment-engine-heatmap-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Run deterministic extraction tests
+        run: python -m unittest discover -s moment-engine/tests -v
+
+      - name: Live YouTube extraction smoke test
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.video_url != '' }}
+        run: |
+          python moment-engine/extract_heatmap.py --video-url "${{ inputs.video_url }}" --output heatmap-result.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("heatmap-result.json").read_text())
+          print("status:", result["status"])
+          print("method:", result["method"])
+          print("markers:", result["marker_count"])
+          print("replay peaks:", len(result["replay_peaks"]))
+          if result["status"] == "available":
+              print("Live Most Replayed extraction: PASS")
+          else:
+              print("Live extraction completed, but this video/page exposes no official heatmap.")
+          PY
