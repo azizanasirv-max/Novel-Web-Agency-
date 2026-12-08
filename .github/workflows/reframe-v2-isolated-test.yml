@@ -1,0 +1,72 @@
+name: OpenShorts Reframe V2 isolation test
+
+on:
+  push:
+    branches:
+      - reframe-v2-isolated-test
+    paths:
+      - .github/workflows/reframe-v2-isolated-test.yml
+      - tests/reframe_v2_isolation.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  cpu-isolation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout test harness
+        uses: actions/checkout@v4
+
+      - name: Install media tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Fetch upstream OpenShorts source
+        run: |
+          git clone --depth 1 https://github.com/mutonby/openshorts.git /tmp/openshorts
+          cp tests/reframe_v2_isolation.py /tmp/openshorts/reframe_v2_isolation.py
+
+      - name: Build upstream CPU image
+        working-directory: /tmp/openshorts
+        run: docker build --build-arg GPU=0 -t openshorts-reframe-cpu:test .
+
+      - name: Generate synthetic landscape test footage
+        run: |
+          mkdir -p /tmp/reframe-test
+          ffmpeg -hide_banner -loglevel error -y \
+            -f lavfi -i "testsrc2=size=1280x720:rate=24:duration=5" \
+            -f lavfi -i "sine=frequency=440:duration=5" \
+            -c:v libx264 -pix_fmt yuv420p -c:a aac \
+            /tmp/reframe-test/input.mp4
+          test -s /tmp/reframe-test/input.mp4
+
+      - name: Run renderer with no Gemini credentials
+        run: |
+          docker run --rm \
+            -e GOOGLE_API_KEY= \
+            -e GEMINI_API_KEY= \
+            -e SPLIT_LAYOUT=0 \
+            -e SCREENCAST_LAYOUT=0 \
+            -e PUNCH_IN=0 \
+            -e GPU_RENDER=0 \
+            -e GPU_DECODE=0 \
+            -v /tmp/reframe-test:/test \
+            openshorts-reframe-cpu:test \
+            python /app/reframe_v2_isolation.py /test/input.mp4 /test/output
+
+      - name: Validate rendered MP4 files
+        run: |
+          set -euo pipefail
+          for f in /tmp/reframe-test/output/*.mp4; do
+            test -s "$f"
+            ffprobe -v error -select_streams v:0 \
+              -show_entries stream=codec_name,width,height \
+              -of default=noprint_wrappers=1 "$f"
+          done
+          count="$(find /tmp/reframe-test/output -maxdepth 1 -name '*.mp4' | wc -l)"
+          test "$count" -ge 3
+          echo "PASS: $count independent MP4 render(s) completed without Gemini credentials."
