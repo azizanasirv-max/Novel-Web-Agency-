@@ -91,7 +91,7 @@ class HeatmapParsingTests(unittest.TestCase):
         </script>
         """
         markers, method = extract_heatmap_from_html(html)
-        self.assertEqual(method, "embedded_heatMarkerRenderer")
+        self.assertEqual(method, "legacy_heatMarkerRenderer")
         self.assertEqual(len(markers), 3)
         self.assertAlmostEqual(markers[1].intensity, 0.9)
         self.assertEqual(markers[1].start_ms, 2000)
