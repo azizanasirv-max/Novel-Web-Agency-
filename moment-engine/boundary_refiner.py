@@ -82,7 +82,7 @@ def _opening_needs_context(text: str, previous: dict[str, Any] | None) -> bool:
     first_token = stripped.split(maxsplit=1)[0] if stripped else ""
     # A lowercase opening often means the transcript was split at a pause,
     # rather than at a true sentence boundary.
-    return bool(first_token and first_token[:1].islower() and previous and not previous["terminal_punctuation"])
+    return bool(first_token and first_token[:1].islower() and (previous is None or not previous["terminal_punctuation"]))
 
 
 def refine_candidate(
