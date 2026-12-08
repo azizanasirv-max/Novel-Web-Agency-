@@ -1,0 +1,201 @@
+name: Kilo - Anonymous Free Model Smoke Test
+
+on:
+  push:
+    branches:
+      - clipping
+    paths:
+      - .github/workflows/kilo-no-key-smoke-test.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kilo-anonymous-smoke-test
+  cancel-in-progress: false
+
+jobs:
+  test-kilo-anonymous:
+    name: Test Kilo free model without API key
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Test public catalogue and real inference
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import base64, json, re, struct, time, zlib
+          import requests
+
+          BASE = "https://ai-gateway.kilo.ai/api/v1"
+          session = requests.Session()
+          # Deliberately do not set Authorization, KILO_API_KEY, or any other credential.
+          print("[Kilo] Anonymous mode: no Authorization header and no API-key environment variable.", flush=True)
+
+          try:
+              catalog_response = session.get(BASE + "/models", timeout=(12, 30))
+          except requests.RequestException as exc:
+              raise SystemExit(f"[Kilo] Public model catalogue network failure: {type(exc).__name__}: {exc}")
+          if not catalog_response.ok:
+              raise SystemExit(f"[Kilo] Public model catalogue returned HTTP {catalog_response.status_code}: {catalog_response.text[:700]}")
+          try:
+              catalog = catalog_response.json()
+              models = catalog.get("data") or []
+          except (ValueError, AttributeError):
+              raise SystemExit("[Kilo] Public model catalogue returned invalid JSON.")
+          if not isinstance(models, list) or not models:
+              raise SystemExit("[Kilo] Public model catalogue contained no models.")
+
+          def model_id(item):
+              return str(item.get("id") or "").strip()
+
+          def is_free(item):
+              mid = model_id(item).lower()
+              if mid.endswith(":free"):
+                  return True
+              pricing = item.get("pricing") or {}
+              values = [pricing.get("prompt"), pricing.get("completion")]
+              return bool(values) and all(v is not None and str(v) in ("0", "0.0", "0.000000", "0.0000000") for v in values)
+
+          def supports_image(item):
+              architecture = item.get("architecture") or {}
+              modalities = architecture.get("input_modalities") or item.get("input_modalities") or []
+              if isinstance(modalities, str):
+                  modalities = [modalities]
+              if any(str(x).lower() in ("image", "video") for x in modalities):
+                  return True
+              mid = model_id(item).lower()
+              name = str(item.get("name") or "").lower()
+              return any(token in mid or token in name for token in ("vision", "-vl", "omni", "gemma-4"))
+
+          free_models = [m for m in models if is_free(m) and model_id(m)]
+          vision_models = [m for m in free_models if supports_image(m)]
+          if not vision_models:
+              raise SystemExit(f"[Kilo] Catalogue is reachable ({len(models)} models; {len(free_models)} free), but it exposes no identifiable free vision model.")
+
+          preferred = [
+              "nvidia/nemotron-3.5-super-vl:free",
+              "google/gemma-4-26b-a4b-it:free",
+              "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+          ]
+          by_id = {model_id(m): m for m in vision_models}
+          ordered = [by_id[x] for x in preferred if x in by_id]
+          ordered += [m for m in vision_models if model_id(m) not in preferred]
+          candidates = ordered[:3]
+          print(f"[Kilo] Catalogue reachable: {len(models)} total models; {len(free_models)} free; {len(vision_models)} possible free vision models.", flush=True)
+          print("[Kilo] Inference candidates: " + ", ".join(model_id(m) for m in candidates), flush=True)
+
+          def png_chunk(kind, data):
+              body = kind + data
+              return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
+
+          width = height = 96
+          rows = []
+          for y in range(height):
+              row = bytearray([0])
+              for x in range(width):
+                  r, g, b = (245, 245, 245)
+                  if 12 <= x < 42 and 12 <= y < 42:
+                      r, g, b = (255, 210, 0)
+                  if (x-68)**2 + (y-48)**2 <= 18**2:
+                      r, g, b = (0, 90, 255)
+                  row.extend((r, g, b))
+              rows.append(bytes(row))
+          raw = b"".join(rows)
+          png = b"\x89PNG\r\n\x1a\n"
+          png += png_chunk(b"IHDR", struct.pack(">2I5B", width, height, 8, 2, 0, 0, 0))
+          png += png_chunk(b"IDAT", zlib.compress(raw))
+          png += png_chunk(b"IEND", b"")
+          image_url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
+
+          prompt = (
+              "This is a capability test. Inspect the attached image and identify the color and shape "
+              "of both objects. Then solve this clip-boundary question: a clip currently ends at 68 seconds, "
+              "but the speaker's complete final sentence ends at 73 seconds. State exactly how many seconds "
+              "to extend the end boundary and why. Be concise and explicit."
+          )
+
+          def extract_content(message):
+              value = message.get("content")
+              if isinstance(value, str):
+                  return value.strip()
+              if isinstance(value, list):
+                  parts = []
+                  for part in value:
+                      if isinstance(part, dict) and isinstance(part.get("text"), str):
+                          parts.append(part["text"])
+                      elif isinstance(part, str):
+                          parts.append(part)
+                  return " ".join(parts).strip()
+              return ""
+
+          passed = False
+          for item in candidates:
+              mid = model_id(item)
+              print(f"[Kilo] Sending one anonymous vision + reasoning request to {mid}...", flush=True)
+              payload = {
+                  "model": mid,
+                  "messages": [{
+                      "role": "user",
+                      "content": [
+                          {"type": "text", "text": prompt},
+                          {"type": "image_url", "image_url": {"url": image_url}},
+                      ],
+                  }],
+                  "temperature": 0,
+                  "max_tokens": 220,
+                  "stream": False,
+              }
+              started = time.time()
+              try:
+                  response = session.post(
+                      BASE + "/chat/completions",
+                      headers={"Content-Type": "application/json"},
+                      json=payload,
+                      timeout=(12, 75),
+                  )
+              except requests.RequestException as exc:
+                  print(f"[Kilo] {mid} network/timeout failure after {time.time()-started:.1f}s: {type(exc).__name__}: {exc}", flush=True)
+                  continue
+              elapsed = round(time.time() - started, 1)
+              if not response.ok:
+                  print(f"[Kilo] {mid} returned HTTP {response.status_code} after {elapsed}s: {response.text[:900]}", flush=True)
+                  continue
+              try:
+                  body = response.json()
+                  choices = body.get("choices") or []
+                  if not choices or not isinstance(choices[0], dict):
+                      raise ValueError("missing choices[0]")
+                  message = choices[0].get("message")
+                  if not isinstance(message, dict):
+                      raise ValueError("missing assistant message")
+                  answer = extract_content(message)
+              except (ValueError, TypeError, KeyError, IndexError) as exc:
+                  print(f"[Kilo] {mid} returned malformed completion after {elapsed}s: {exc}; body={response.text[:700]}", flush=True)
+                  continue
+              if not answer:
+                  print(f"[Kilo] {mid} returned empty/non-text content after {elapsed}s.", flush=True)
+                  continue
+
+              lower = answer.lower()
+              checks = {
+                  "yellow square": bool(re.search(r"yellow|gold", lower)) and "square" in lower,
+                  "blue circle": "blue" in lower and bool(re.search(r"circle|round", lower)),
+                  "5-second extension": bool(re.search(r"\b5\s*(?:seconds?|secs?|s)\b|\bfive\s+seconds?\b", lower)),
+                  "complete final sentence rationale": any(x in lower for x in ("complete", "entire", "finish", "sentence", "ending")),
+              }
+              usage = body.get("usage") or {}
+              print(f"[Kilo] Model={body.get('model') or mid}; elapsed={elapsed}s; usage={json.dumps(usage)}", flush=True)
+              print("[Kilo] Model answer: " + answer[:1200], flush=True)
+              print("[Kilo] Semantic checks: " + json.dumps(checks), flush=True)
+              if all(checks.values()):
+                  print(f"[Kilo] VERIFIED PASS: {mid} saw the image and returned a correct, usable boundary answer without an API key.", flush=True)
+                  passed = True
+                  break
+              print(f"[Kilo] {mid} returned text, but it did not pass every capability check. Trying next catalogue candidate.", flush=True)
+
+          if not passed:
+              raise SystemExit("[Kilo] No anonymous free vision model passed both image understanding and clip-boundary reasoning.")
+          print("[Result] Kilo anonymous inference is verified. Production workflow was not changed.", flush=True)
+          PY
