@@ -42,7 +42,7 @@ jobs:
     name: SaveAPI download -> Reelsaw pipeline -> MP4 artifact
     runs-on: ubuntu-latest
     # Allow legitimate provider pacing, but never let a stalled Reelsaw project occupy a runner indefinitely.
-    timeout-minutes: 90
+    timeout-minutes: 180
     services:
       postgres:
         image: postgres:17-alpine
@@ -574,18 +574,107 @@ jobs:
               except ValueError: return {"text":txt}
           requested=int(float(os.environ.get("NUM_CLIPS","5")))
           candidate_target=min(10,requested+3)
-          count=len(uploads)
-          print(f"[Reelsaw] Creating {count} source-part projects; requesting up to {candidate_target} candidates to allow boundary-based replacements for {requested} final clips.",flush=True)
+          source_request=json.loads(Path("clip-request.json").read_text())
+          source_url=source_request.get("video_url")
+          heatmap=[]
+          if source_url:
+              try:
+                  # A small priced range makes Reelsaw's source probe return YouTube's
+                  # Most replayed heatmap without downloading the video again.
+                  probe=call("check_source",{"sourceUrl":source_url,"ranges":[{"startSec":0,"endSec":10,"mode":"find","label":"heatmap-probe"}]})
+                  heatmap=probe.get("mostReplayed") or []
+                  print(f"[Discovery] YouTube Most replayed returned {len(heatmap)} peaks; using the hottest five.",flush=True)
+              except Exception as exc:
+                  print(f"[Discovery] Most replayed lookup unavailable ({type(exc).__name__}: {exc}); audio-event discovery remains enabled.",flush=True)
+
+          import array, math, statistics
+          def audio_event_ranges(part, limit=2):
+              # CPU-only signal: locate unusually energetic audio windows. This is
+              # a supporting signal, not a claim that loudness alone means virality.
+              command=["ffmpeg","-hide_banner","-loglevel","error","-i",part["path"],"-vn","-ac","1","-ar","4000","-f","s16le","pipe:1"]
+              try:
+                  decoded=subprocess.run(command,capture_output=True,timeout=600,check=True).stdout
+              except (subprocess.SubprocessError,OSError) as exc:
+                  print(f"[Discovery/Audio] Could not scan {Path(part['path']).name}: {type(exc).__name__}; skipping audio peaks.",flush=True)
+                  return []
+              samples=array.array("h")
+              samples.frombytes(decoded[:len(decoded)//2*2])
+              width=8000  # 2 seconds at 4 kHz
+              levels=[]
+              for offset in range(0,len(samples)-width+1,width):
+                  block=samples[offset:offset+width]
+                  rms=math.sqrt(sum(v*v for v in block)/width)
+                  levels.append((rms,offset/4000.0))
+              if len(levels)<8:
+                  return []
+              ordered=sorted(x[0] for x in levels)
+              baseline=statistics.median(ordered)
+              p80=ordered[int(0.80*(len(ordered)-1))]
+              threshold=max(baseline*1.35,p80)
+              peaks=[]
+              for level,at in sorted(levels,reverse=True):
+                  if level<threshold or level<=0:
+                      continue
+                  if any(abs(at-old)<35 for old in peaks):
+                      continue
+                  peaks.append(at)
+                  if len(peaks)>=limit:
+                      break
+              duration=float(part["duration_seconds"])
+              return [
+                  {"startSec":round(max(0.0,at-35.0),3),
+                   "endSec":round(min(duration,at+35.0),3),
+                   "mode":"find","label":f"Audio-energy event {i+1}"}
+                  for i,at in enumerate(peaks)
+                  if min(duration,at+35.0)-max(0.0,at-35.0)>=10.0
+              ]
+
+          planned_parts=[]
+          for part in uploads:
+              part_index=int(part.get("index",len(planned_parts)+1))
+              offset=float(part.get("source_start_seconds",0.0))
+              duration=float(part["duration_seconds"])
+              source_end=offset+duration
+              focus_ranges=[]
+              # Assign each heatmap peak to the part containing its centre so
+              # overlapping split parts never create duplicate replay candidates.
+              for rank,peak in enumerate(heatmap[:5],1):
+                  peak_start=float(peak.get("startSec",0))
+                  peak_end=float(peak.get("endSec",0))
+                  centre=(peak_start+peak_end)/2
+                  if not (offset<=centre<source_end):
+                      continue
+                  start=max(offset,peak_start-30.0)
+                  end=min(source_end,peak_end+30.0)
+                  if end-start>=10.0:
+                      focus_ranges.append({"startSec":round(start-offset,3),"endSec":round(end-offset,3),
+                          "mode":"find","label":f"Most replayed peak #{rank} (heat {peak.get('heat','n/a')})"})
+              focus_ranges.extend(audio_event_ranges(part))
+              # If the same event appears in both signals, Reelsaw's range planner
+              # merges it; find wins, preserving transcript-based moment selection.
+              if focus_ranges:
+                  planned_parts.append((part,focus_ranges))
+              print(f"[Discovery] part={part_index}: {sum(1 for x in focus_ranges if x['label'].startswith('Most replayed'))} replay ranges + {sum(1 for x in focus_ranges if x['label'].startswith('Audio-energy'))} audio ranges.",flush=True)
+
+          if not planned_parts:
+              print("[Discovery] No usable replay/audio peaks found; safely falling back to full-source Reelsaw discovery.",flush=True)
+              planned_parts=[(part,[]) for part in uploads]
+          count=len(planned_parts)
+          print(f"[Reelsaw] Creating {count} focused source-part projects; requesting up to {candidate_target} candidates per part for {requested} final clips.",flush=True)
           selection_instructions = (
-              "EDITORIAL V5: select only publishable standalone Shorts. Inspect the ENTIRE 3-minute window from beginning through middle to end; do not stop after the first good moment. Find distinct standout moments: compelling hook, surprising claim, conflict, emotion, humor, story, practical insight or useful advice. Include enough setup to understand why the moment matters. NEVER begin halfway through the opening sentence: preserve the complete opening thought and its hook. NEVER end before the complete answer, reveal, punchline or payoff; preserve the final sentence and natural completion. Prefer 20–60s, allowing slightly longer when needed to finish the thought; shorter only when fully self-contained. Reject greetings, ads, sponsor reads, housekeeping, self-promotion, dead air, generic repetition, missing context and unfinished thoughts. Keep timestamps faithful to transcript; never invent speech or context. Return distinct moments only. Quality over quota; do not pad weak windows."
+              "EDITORIAL V6: select only publishable standalone Shorts from the provided focus range. Inspect the ENTIRE range from beginning through middle to end; do not stop after the first good moment. Rank distinct standout moments by hook strength, surprising claim, conflict, emotion, humor, story, practical insight, audience relevance and payoff. Use enough setup to understand why the moment matters. NEVER begin halfway through the opening sentence: preserve the complete opening thought and its hook. NEVER end before the complete answer, reveal, punchline or payoff; preserve the final sentence and natural completion. Prefer 20–60s, allowing longer when needed to finish the thought; shorter only when fully self-contained. Reject greetings, ads, sponsor reads, housekeeping, self-promotion, dead air, generic repetition, missing context and unfinished thoughts. Keep timestamps faithful to transcript; never invent speech or context. Return distinct moments only. Quality over quota; do not pad weak windows."
           )
           projects=[]
-          for index,part in enumerate(uploads,1):
-              created=call("create_project",{"uploadId":part["upload_id"],"title":f"Source video part {index:02d}/{count:02d}","settings":{"shape":"9:16","reframe":"auto","maxClips":candidate_target,"coldOpen":"off","instructions":selection_instructions}})
+          for index,(part,focus_ranges) in enumerate(planned_parts,1):
+              args={"uploadId":part["upload_id"],"title":f"Source video part {part['index']:02d}/{len(uploads):02d}",
+                  "settings":{"shape":"9:16","reframe":"auto","maxClips":candidate_target,"coldOpen":"off","instructions":selection_instructions}}
+              if focus_ranges:
+                  args["ranges"]=focus_ranges
+              created=call("create_project",args)
               project_id=created.get("id") or (created.get("project") or {}).get("id")
-              if not project_id: raise RuntimeError(f"create_project returned no id for part {index}: {json.dumps(created)[:1200]}")
-              projects.append({"part":index,"project_id":str(project_id)})
-              print(f"[Reelsaw] Created project {project_id} for part {index}/{count}; Reelsaw candidate cap={candidate_target}; workflow will rank the top {requested} after boundary validation.",flush=True)
+              if not project_id: raise RuntimeError(f"create_project returned no id for part {part['index']}: {json.dumps(created)[:1200]}")
+              projects.append({"part":int(part["index"]),"project_id":str(project_id)})
+              print(f"[Reelsaw] Created focused project {project_id} for source part {part['index']}/{len(uploads)} with {len(focus_ranges)} ranges; native auto-reframe retained; candidate cap={candidate_target}.",flush=True)
           # Poll native Reelsaw stages. A long stage is allowed, but unchanged
           # stage/progress for 8 minutes is treated as a genuine stall (not a hard
           # total-runtime cap); the job-level timeout is only the outer safety net.
@@ -794,7 +883,7 @@ jobs:
 
               # Opening candidates: acoustic silence ends are strongest; transcript
               # word gaps and discourse markers are fallbacks when punctuation is absent.
-              lower=max(0.0,start_sec-18.0)
+              lower=max(0.0,start_sec-30.0)
               opening_candidates=[]
               for silence_start,silence_end in silences:
                   if lower<=silence_end<=start_sec+0.15:
@@ -843,7 +932,7 @@ jobs:
               # Ending: prefer an audio-verified silence after a complete word.
               # Punctuation is useful but never required. Ignore pauses after fillers
               # and dangling connectors; keep following speech through restarts.
-              upper=end_sec+12.0
+              upper=end_sec+18.0
               closing=None; ending_method="word-timestamp-fallback"
               audio_ends=[]
               for silence_start,silence_end in silences:
@@ -891,7 +980,7 @@ jobs:
                       # If there is no clear pause, include a few more words rather
                       # than cutting at the first timestamp after the old endpoint.
                       nearby=[i for i,w in enumerate(words)
-                              if end_sec-0.12<=float(w["end"])<=end_sec+6.0 and complete_ending(i)]
+                              if end_sec-0.12<=float(w["end"])<=end_sec+12.0 and complete_ending(i)]
                       if nearby:
                           idx=nearby[-1]
                           closing=float(words[idx]["end"])
@@ -911,7 +1000,7 @@ jobs:
 
               refined_start=max(0.0,min(start_sec,opening)-0.12)
               refined_end=max(end_sec,closing)+0.20
-              if refined_end<=refined_start or refined_end-refined_start<3.0 or refined_end-refined_start>75.0:
+              if refined_end<=refined_start or refined_end-refined_start<3.0 or refined_end-refined_start>90.0:
                   return None
               start_delta=start_sec-refined_start
               end_delta=refined_end-end_sec
