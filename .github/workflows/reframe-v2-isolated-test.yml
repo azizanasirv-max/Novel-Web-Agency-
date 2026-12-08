@@ -31,7 +31,12 @@ jobs:
           cp tests/reframe_v2_isolation.py /tmp/openshorts/reframe_v2_isolation.py
           # Upstream CPU lock pins a MediaPipe release no longer published for Python 3.11.
           # Use the nearest published compatible patch release for this disposable test build.
-          sed -i 's/^mediapipe==0\.10\.14$/mediapipe==0.10.15/' /tmp/openshorts/requirements-cpu.lock
+          sed -i \
+            -e 's/^mediapipe==0\.10\.14$/mediapipe==0.10.15/' \
+            -e 's/^numpy==2\.4\.6$/numpy==1.26.4/' \
+            -e 's/^opencv-contrib-python==5\.0\.0\.93$/opencv-contrib-python==4.11.0.86/' \
+            -e 's/^opencv-python==5\.0\.0\.93$/opencv-python==4.11.0.86/' \
+            /tmp/openshorts/requirements-cpu.lock
 
       - name: Build upstream CPU image
         working-directory: /tmp/openshorts
