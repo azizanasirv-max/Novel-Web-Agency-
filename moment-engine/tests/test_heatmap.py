@@ -5,6 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from extract_heatmap import (  # noqa: E402
     HeatMarker,
+    HeatmapError,
     extract_video_id,
     extract_heatmap_from_html,
     find_replay_peaks,
@@ -22,7 +23,7 @@ class VideoIdTests(unittest.TestCase):
         self.assertEqual(extract_video_id("https://www.youtube.com/shorts/dQw4w9WgXcQ"), "dQw4w9WgXcQ")
 
     def test_rejects_unrelated_host(self):
-        with self.assertRaises(ValueError):
+        with self.assertRaises(HeatmapError):
             extract_video_id("https://example.com/watch?v=dQw4w9WgXcQ")
 
 
