@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import base64, json, os, struct, time, zlib
+          import base64, json, os, re, struct, time, zlib
           import requests
 
           key = os.environ.get("OPENROUTER_API_KEY", "").strip()
@@ -54,8 +54,7 @@ jobs:
           }
           session = requests.Session()
 
-          # Generate a tiny synthetic PNG locally: a blue circle and a yellow square.
-          # This verifies actual image understanding without downloading external media.
+          # Synthetic image: yellow square at upper-left and blue circle at right.
           def png_chunk(kind, data):
               body = kind + data
               return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xffffffff)
@@ -79,13 +78,22 @@ jobs:
           image += png_chunk(b"IEND", b"")
           image_url = "data:image/png;base64," + base64.b64encode(image).decode("ascii")
 
-          def call(model, messages, label):
-              payload = {
-                  "model": model,
-                  "messages": messages,
-                  "temperature": 0,
-                  "max_tokens": 180,
-              }
+          def extract_text(message):
+              content = message.get("content")
+              if isinstance(content, str):
+                  return content.strip()
+              if isinstance(content, list):
+                  pieces = []
+                  for item in content:
+                      if isinstance(item, dict) and isinstance(item.get("text"), str):
+                          pieces.append(item["text"])
+                      elif isinstance(item, str):
+                          pieces.append(item)
+                  return " ".join(pieces).strip()
+              return ""
+
+          def call(model, messages, label, validator):
+              payload = {"model": model, "messages": messages, "temperature": 0, "max_tokens": 180}
               started = time.time()
               try:
                   response = session.post(endpoint, headers=headers, json=payload, timeout=(12, 55))
@@ -94,33 +102,61 @@ jobs:
                   return False
               elapsed = round(time.time() - started, 1)
               if not response.ok:
-                  print(f"[{label}] HTTP {response.status_code} after {elapsed}s: {response.text[:700]}", flush=True)
+                  print(f"[{label}] HTTP {response.status_code} after {elapsed}s: {response.text[:900]}", flush=True)
                   return False
               try:
                   body = response.json()
-                  answer = body["choices"][0]["message"]["content"]
-              except (ValueError, KeyError, IndexError, TypeError) as exc:
-                  print(f"[{label}] INVALID RESPONSE after {elapsed}s: {exc}; body={response.text[:500]}", flush=True)
+                  choices = body.get("choices") or []
+                  if not choices or not isinstance(choices[0], dict):
+                      raise ValueError("missing choices[0]")
+                  message = choices[0].get("message")
+                  if not isinstance(message, dict):
+                      raise ValueError("missing assistant message object")
+                  answer = extract_text(message)
+              except (ValueError, TypeError, KeyError, IndexError) as exc:
+                  print(f"[{label}] INVALID RESPONSE after {elapsed}s: {exc}; body={response.text[:1000]}", flush=True)
                   return False
-              if isinstance(answer, list):
-                  answer = " ".join(str(x.get("text", x)) if isinstance(x, dict) else str(x) for x in answer)
-              if not str(answer).strip():
-                  print(f"[{label}] EMPTY MODEL RESPONSE after {elapsed}s.", flush=True)
+
+              # Reject null, empty, whitespace-only, and non-text response content.
+              if not answer:
+                  print(f"[{label}] INVALID: assistant content is null/empty/non-text after {elapsed}s.", flush=True)
+                  print(f"[{label}] Message fields: {json.dumps(message, ensure_ascii=False)[:1400]}", flush=True)
                   return False
+
+              valid, reason = validator(answer)
               usage = body.get("usage") or {}
-              print(f"[{label}] PASS | model={model} | elapsed={elapsed}s | prompt_tokens={usage.get('prompt_tokens','?')} | completion_tokens={usage.get('completion_tokens','?')}", flush=True)
-              print(f"[{label}] Response: {str(answer)[:450]}", flush=True)
+              print(f"[{label}] Model={model} | elapsed={elapsed}s | prompt_tokens={usage.get('prompt_tokens','?')} | completion_tokens={usage.get('completion_tokens','?')}", flush=True)
+              print(f"[{label}] Response: {answer[:700]}", flush=True)
+              if not valid:
+                  print(f"[{label}] INVALID ANSWER: {reason}", flush=True)
+                  return False
+              print(f"[{label}] VERIFIED PASS: {reason}", flush=True)
               return True
+
+          def vision_check(answer):
+              text = answer.lower()
+              yellow = bool(re.search(r"yellow|gold", text))
+              blue = bool(re.search(r"blue", text))
+              square = bool(re.search(r"square", text))
+              circle = bool(re.search(r"circle|round", text))
+              ok = yellow and blue and square and circle
+              return ok, "identified both the yellow square and blue circle" if ok else "must identify a yellow square and a blue circle"
+
+          def reasoning_check(answer):
+              text = answer.lower()
+              five_seconds = bool(re.search(r"\b5\s*(?:seconds?|secs?|s)\b|\bfive\s+seconds?\b", text))
+              boundary_reason = any(word in text for word in ("sentence", "complete", "finish", "ends", "ending", "boundary"))
+              ok = five_seconds and boundary_reason
+              return ok, "correctly specified a 5-second extension to include the complete final sentence" if ok else "must state 5 seconds and explain that the complete final sentence must be included"
 
           vision_prompt = [{
               "role": "user",
               "content": [
-                  {"type": "text", "text": "Inspect this test image. State the two shapes and their colors. Be exact; do not guess."},
+                  {"type": "text", "text": "Inspect this image and identify both colored shapes. State each shape and its color."},
                   {"type": "image_url", "image_url": {"url": image_url}},
               ],
           }]
 
-          # Try the strongest currently listed free vision/reasoning model first.
           vision_models = [
               "nvidia/nemotron-3.5-super-vl:free",
               "google/gemma-4-26b-a4b-it:free",
@@ -128,21 +164,20 @@ jobs:
           vision_ok = False
           for model in vision_models:
               print(f"[Vision] Testing {model}...", flush=True)
-              if call(model, vision_prompt, "Vision"):
+              if call(model, vision_prompt, "Vision", vision_check):
                   vision_ok = True
                   break
           if not vision_ok:
-              raise SystemExit("No tested OpenRouter free vision model completed a real image-understanding request.")
+              raise SystemExit("No tested free vision model returned verified image understanding.")
 
-          # Independently test a dedicated text-reasoning model.
           reasoning_model = "nvidia/nemotron-3-ultra-550b-a55b:free"
           reasoning_prompt = [{
               "role": "user",
-              "content": "Reason carefully and answer in one sentence: A clip begins at 42s and ends at 68s. The speaker's complete final sentence ends at 73s. What minimum ending-boundary extension is needed, and why?",
+              "content": "A clip begins at 42 seconds. The speaker's complete final sentence ends at 73 seconds, but the current clip ends at 68 seconds. By how many seconds must the ending boundary be extended, and why? Answer clearly.",
           }]
           print(f"[Reasoning] Testing {reasoning_model}...", flush=True)
-          if not call(reasoning_model, reasoning_prompt, "Reasoning"):
-              raise SystemExit("OpenRouter vision passed, but the dedicated reasoning-model test failed.")
+          if not call(reasoning_model, reasoning_prompt, "Reasoning", reasoning_check):
+              raise SystemExit("Vision passed, but the reasoning model did not return a verified correct answer.")
 
-          print("[Result] OpenRouter vision and reasoning smoke tests both passed.")
+          print("[Result] Both OpenRouter models returned non-empty, semantically verified answers.")
           PY
