@@ -69,8 +69,11 @@ for layout, forced, content_ranges in cases:
     active_speaker.verdicts_for_scene=lambda *_a,**_k:[0,0,0,1,1,1,0,0,0,1,1,1]
     active_speaker.is_conversation=lambda verdicts:True
     active_speaker.hold=lambda verdicts:verdicts
-    # The mocked split detector intentionally returns a two-speaker scene for
-    # explicit SPLIT/ALTERNATE test cases, bypassing its production eligibility gate.
+    # SPLIT is a production upgrade that runs after force_strategy. Return
+    # split geometry only for the two cases intended to exercise that path;
+    # otherwise it silently replaces GENERAL/WIDE/TRACK/INSET/SCREENCAST.
+    split_layout.detect_split_scenes=lambda *_a,**_k: ({0:face_pair}
+        if layout in ("SPLIT","ALTERNATE") else {})
     if layout=="INSET":
         screencast_layout.detect_screencast_scenes=lambda *_a,**_k:{0:("INSET",None)}
     elif layout=="SCREENCAST":
