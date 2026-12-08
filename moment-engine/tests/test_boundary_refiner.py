@@ -65,5 +65,5 @@ class BoundaryRefinerTests(unittest.TestCase):
         self.assertTrue(result["refined_candidates"][1]["validation"]["overlaps_higher_ranked_clip"])
 
 
-if __tests__name__ == "__main__":
+if __name__ == "__main__":
     unittest.main()
