@@ -104,7 +104,8 @@ def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int 
     result = {
         "schema_version": "1.0",
         "video_id": heatmap["video_id"],
-        "source_url": video_url,\n        "source_video_bytes": source_path.stat().st_size,
+        "source_url": video_url,
+        "source_video_bytes": source_path.stat().st_size,
         "duration_seconds": duration,
         "inputs": {
             "youtube_most_replayed": {
