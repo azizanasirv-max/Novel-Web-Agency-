@@ -682,10 +682,10 @@ jobs:
                       )
                   candidates.append({"part":result["part"],"project_id":result["project_id"],"summary":summary,"score":score})
           if not candidates: raise RuntimeError("No completed, scored Reelsaw clips were returned.")
-          # Reelsaw owns candidate discovery and scoring. a deterministic transcript-only boundary pass
+          # Reelsaw owns candidate discovery and scoring. Audio + transcript boundary refinement
           # corrects only each candidate's opening/ending boundaries.
           # Groq Whisper word timings are reused from Reelsaw; no second transcription.
-          import re, html
+          import re, html, subprocess
           def parse_time(value):
               parts=value.replace(",",".").split(":")
               if len(parts)==3: return int(parts[0])*3600+int(parts[1])*60+float(parts[2])
@@ -757,73 +757,192 @@ jobs:
               if not candidates: return None
               distance,matched=min(candidates,key=lambda x:x[0])
               return matched if distance<=tolerance else None
-          def deterministic_boundaries(bounds, words):
+          def detect_audio_silences(media_path):
               """
-              Transcript-only boundary correction. Reelsaw chooses the moment;
-              this function only expands to nearby sentence/pause boundaries.
+              Detect real low-energy gaps directly from the source part.
+              Uses FFmpeg only; no extra Python package or model/API.
               """
-              start_sec, end_sec = bounds
-              if not words:
+              command=[
+                  "ffmpeg","-hide_banner","-nostats","-i",str(media_path),
+                  "-vn","-af","silencedetect=noise=-32dB:d=0.28",
+                  "-f","null","-"
+              ]
+              proc=subprocess.run(command,capture_output=True,text=True,timeout=240)
+              log=(proc.stderr or "")+"\n"+(proc.stdout or "")
+              if proc.returncode != 0:
+                  print(f"[Boundary/VAD] Audio silence scan unavailable for {media_path.name}; transcript heuristics will be used.",flush=True)
+                  return []
+              starts=[float(x) for x in re.findall(r"silence_start:\s*([0-9.]+)",log)]
+              ends=[float(x) for x in re.findall(r"silence_end:\s*([0-9.]+)",log)]
+              intervals=[]
+              for i,start in enumerate(starts):
+                  end=ends[i] if i<len(ends) else None
+                  if end is not None and end>start:
+                      intervals.append((start,end))
+              print(f"[Boundary/VAD] Found {len(intervals)} source-audio silence interval(s) in {media_path.name}.",flush=True)
+              return intervals
+
+          FILLERS={"uh","um","erm","er","hmm","mm"}
+          CONNECTORS={"and","but","or","so","because","although","though","while","when","if","that","which","who","whose","where","to","of","for","with","from","as","than","then"}
+          DISCOURSE_STARTS={"well","so","now","okay","ok","actually","basically","honestly","look","listen","anyway","anyways","first","second","finally"}
+          def clean_token(value):
+              return re.sub(r"^[^\\w']+|[^\\w']+$","",str(value).lower())
+
+          def deterministic_boundaries(bounds, words, silences=None):
+              """
+              Robust transcript + acoustic boundary correction.
+              Reelsaw retains ownership of clip selection and ranking.
+              """
+              start_sec,end_sec=bounds
+              silences=silences or []
+              if not words or end_sec<=start_sec:
                   return None
-              def is_sentence_end(text):
-                  return bool(re.search(r'[.!?…][”’"\')\]]*$', str(text).strip()))
-              def is_clause_end(text):
-                  return bool(re.search(r'[,;:][”’"\')\]]*$', str(text).strip()))
-              # Opening: locate the latest sentence/clear-pause start before the
-              # candidate. Never move the start forward and cap context at 12s.
-              lower = max(0.0, start_sec - 12.0)
-              eligible = [i for i,w in enumerate(words)
-                          if lower <= float(w["start"]) <= start_sec + 0.05]
-              opening = None
-              for i in eligible:
-                  if i == 0:
-                      opening = float(words[i]["start"])
+              def sentence_end(value):
+                  return bool(re.search(r'[.!?…][”’"\\')\\]]*$',str(value).strip()))
+              def token(i):
+                  return clean_token(words[i]["text"]) if 0<=i<len(words) else ""
+              def gap_before(i):
+                  return max(0.0,float(words[i]["start"])-float(words[i-1]["end"])) if i>0 else 0.0
+              def gap_after(i):
+                  return max(0.0,float(words[i+1]["start"])-float(words[i]["end"])) if i+1<len(words) else 0.0
+              def complete_ending(i):
+                  current=token(i)
+                  if not current or current in FILLERS or current in CONNECTORS:
+                      return False
+                  # Avoid stopping on articles, auxiliaries or dangling prepositions.
+                  if current in {"a","an","the","this","these","those","my","your","our","their","his","her","its","is","are","was","were","be","been","being","am","have","has","had","do","does","did","can","could","would","should","will","might","must","not","very","really","just"}:
+                      return False
+                  return True
+
+              # Opening candidates: acoustic silence ends are strongest; transcript
+              # word gaps and discourse markers are fallbacks when punctuation is absent.
+              lower=max(0.0,start_sec-14.0)
+              opening_candidates=[]
+              for silence_start,silence_end in silences:
+                  if lower<=silence_end<=start_sec+0.15:
+                      following=next((w for w in words if float(w["start"])>=silence_end-0.05),None)
+                      if following and float(following["start"])-silence_end<=1.25:
+                          opening_candidates.append((silence_end,3,"audio-silence"))
+              for i,w in enumerate(words):
+                  t=float(w["start"])
+                  if not lower<=t<=start_sec+0.05:
                       continue
-                  prev = words[i-1]
-                  gap = float(words[i]["start"]) - float(prev["end"])
-                  if is_sentence_end(prev["text"]) or gap >= 0.65:
-                      opening = float(words[i]["start"])
-              if opening is None:
-                  # No reliable sentence marker: include a modest lead-in rather
-                  # than guessing an entire preceding sentence.
-                  prior = [w for w in words if start_sec-2.5 <= float(w["start"]) <= start_sec]
-                  opening = float(prior[0]["start"]) if prior else min(start_sec, float(words[0]["start"]))
-              # Ending: stop at the first completed sentence or clear pause after
-              # the original end, with a 15s maximum extension.
-              upper = end_sec + 15.0
-              after = [i for i,w in enumerate(words)
-                       if end_sec - 0.10 <= float(w["end"]) <= upper]
-              closing = None
-              method_end = "word-timestamp-fallback"
-              for i in after:
-                  w = words[i]
-                  if is_sentence_end(w["text"]):
-                      closing = float(w["end"])
-                      method_end = "sentence-punctuation"
-                      break
-                  if i + 1 < len(words):
-                      gap = float(words[i+1]["start"]) - float(w["end"])
-                      if gap >= 0.65:
-                          closing = float(w["end"])
-                          method_end = "speech-pause"
+                  if i==0:
+                      opening_candidates.append((t,1,"transcript-start"))
+                      continue
+                  gap=gap_before(i)
+                  prev=words[i-1]["text"]
+                  current=token(i)
+                  if sentence_end(prev):
+                      opening_candidates.append((t,3,"punctuated-sentence"))
+                  elif gap>=0.42:
+                      opening_candidates.append((t,2,"word-timing-pause"))
+                  elif current in DISCOURSE_STARTS and gap>=0.18:
+                      opening_candidates.append((t,1,"discourse-marker"))
+              # Prefer the latest credible sentence/pause start, but don't start on
+              # a filler when the next meaningful word immediately follows.
+              opening=None; opening_method="conservative-lead-in"
+              if opening_candidates:
+                  opening,_,opening_method=max(opening_candidates,key=lambda x:(x[0],x[1]))
+              else:
+                  prior=[w for w in words if start_sec-3.0<=float(w["start"])<=start_sec]
+                  opening=float(prior[0]["start"]) if prior else min(start_sec,float(words[0]["start"]))
+              opening_index=next((i for i,w in enumerate(words) if float(w["start"])>=opening-0.02),None)
+              if opening_index is not None and token(opening_index) in FILLERS:
+                  later=next((i for i in range(opening_index+1,min(len(words),opening_index+4))
+                              if token(i) not in FILLERS),None)
+                  if later is not None and float(words[later]["start"])-float(words[opening_index]["start"])<1.2:
+                      # Keep the filler in the clip; it is part of the natural delivery.
+                      opening_method+="+disfluency-preserved"
+
+              # Ending: prefer an audio-verified silence after a complete word.
+              # Punctuation is useful but never required. Ignore pauses after fillers
+              # and dangling connectors; keep following speech through restarts.
+              upper=end_sec+18.0
+              closing=None; ending_method="word-timestamp-fallback"
+              audio_ends=[]
+              for silence_start,silence_end in silences:
+                  if end_sec-0.12<=silence_start<=upper:
+                      prior_index=max((i for i,w in enumerate(words)
+                                       if float(w["end"])<=silence_start+0.08),default=-1)
+                      if prior_index>=0 and silence_start-float(words[prior_index]["end"])<=1.0 and complete_ending(prior_index):
+                          audio_ends.append((silence_start,prior_index))
+              if audio_ends:
+                  silence_start,prior_index=min(audio_ends,key=lambda x:x[0])
+                  closing=float(words[prior_index]["end"])
+                  ending_method="audio-verified-speech-end"
+              else:
+                  # Scan forward from the original end. Punctuation may be missing;
+                  # use phrase completeness plus word timing and restart cues.
+                  after=[i for i,w in enumerate(words)
+                         if end_sec-0.18<=float(w["end"])<=upper]
+                  for i in after:
+                      if not complete_ending(i):
+                          continue
+                      punct=sentence_end(words[i]["text"])
+                      pause=gap_after(i)
+                      next_token=token(i+1)
+                      # A long gap is persuasive only after a complete lexical unit.
+                      if punct:
+                          closing=float(words[i]["end"])
+                          ending_method="transcript-punctuation"
+                          # If speech resumes almost immediately, punctuation was
+                          # likely inserted by ASR; don't split a continuous phrase.
+                          if pause<0.18 and next_token not in DISCOURSE_STARTS:
+                              continue
                           break
-              if closing is None:
-                  nearby = [w for w in words if end_sec-0.10 <= float(w["end"]) <= end_sec+1.5]
-                  closing = float(nearby[-1]["end"]) if nearby else end_sec
-              # Keep the Reelsaw-selected content intact. Small margins protect
-              # consonants and natural speech tails after the transcript boundary.
-              refined_start = max(0.0, min(start_sec, opening) - 0.12)
-              refined_end = max(end_sec, closing) + 0.18
-              if refined_end <= refined_start or refined_end-refined_start < 3.0:
+                      if pause>=0.52:
+                          closing=float(words[i]["end"])
+                          ending_method="pause-after-complete-phrase"
+                          break
+                      # Repeated starts / self-corrections: do not end at "I, I",
+                      # "the, the", or a filler; continue to the restarted phrase.
+                      if token(i) in FILLERS:
+                          continue
+                  if closing is None:
+                      # If there is no clear pause, include a few more words rather
+                      # than cutting at the first timestamp after the old endpoint.
+                      nearby=[i for i,w in enumerate(words)
+                              if end_sec-0.12<=float(w["end"])<=end_sec+2.5 and complete_ending(i)]
+                      if nearby:
+                          idx=nearby[-1]
+                          closing=float(words[idx]["end"])
+                          ending_method="extended-word-timestamp"
+                      else:
+                          closing=end_sec
+
+              # If the selected end still lands on a dangling connector, advance to
+              # the next complete word / clause within the safety window.
+              last_idx=max((i for i,w in enumerate(words) if float(w["end"])<=closing+0.03),default=-1)
+              if last_idx>=0 and not complete_ending(last_idx):
+                  next_complete=next((i for i in range(last_idx+1,len(words))
+                                      if float(words[i]["end"])<=upper and complete_ending(i)),None)
+                  if next_complete is not None:
+                      closing=float(words[next_complete]["end"])
+                      ending_method+="+completed-following-phrase"
+
+              refined_start=max(0.0,min(start_sec,opening)-0.12)
+              refined_end=max(end_sec,closing)+0.20
+              if refined_end<=refined_start or refined_end-refined_start<3.0:
                   return None
+              start_delta=start_sec-refined_start
+              end_delta=refined_end-end_sec
+              confidence=0.88 if ending_method=="audio-verified-speech-end" else (0.78 if "pause" in ending_method or "punctuation" in ending_method else 0.68)
               return {
-                  "startSec": round(refined_start, 3),
-                  "endSec": round(refined_end, 3),
-                  "openingMethod": "transcript-sentence-or-pause",
-                  "endingMethod": method_end,
-                  "confidence": 0.80 if method_end != "word-timestamp-fallback" else 0.65,
-                  "reason": "Deterministic word-timestamp, punctuation and speech-gap boundary expansion"
+                  "startSec":round(refined_start,3),
+                  "endSec":round(refined_end,3),
+                  "openingMethod":opening_method,
+                  "endingMethod":ending_method,
+                  "confidence":round(confidence,2),
+                  "reason":"Combined source-audio silence detection, word timings, punctuation, disfluency and incomplete-phrase safeguards"
               }
+
+          # Run one lightweight FFmpeg silence scan per source part; reuse it for
+          # every candidate from that part instead of rescanning per clip.
+          source_parts=json.loads(Path("output/reelsaw-parts.json").read_text())
+          audio_silences_by_part={}
+          for part in source_parts:
+              audio_silences_by_part[int(part["index"])]=detect_audio_silences(Path(part["path"]))
           transcript_by_project={}
           project_parts={x["project_id"]:x["part"] for x in results}
           for result in results:
@@ -844,13 +963,15 @@ jobs:
               pid=project_result["project_id"]
               project_candidates=[x for x in candidates if x["project_id"]==pid]
               words=transcript_by_project[pid]
+              part_number=int(project_result["part"])
+              audio_silences=audio_silences_by_part.get(part_number,[])
               for item in project_candidates:
                   clip_id=str(item["summary"].get("id",""))
                   bounds=read_bounds(item["summary"])
                   if bounds is None:
                       reason="Reelsaw candidate omitted readable source bounds"
                   else:
-                      refined=deterministic_boundaries(bounds,words)
+                      refined=deterministic_boundaries(bounds,words,audio_silences)
                       if refined is None:
                           reason="Could not derive safe boundaries from the available word timestamps"
                       else:
