@@ -909,71 +909,7 @@ jobs:
                   print(f"[Boundary] Refined clip {clip_id}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
               else:
                   print(f"[Boundary] Clip {clip_id} already aligns with complete sentence boundaries.",flush=True)
-              # Reelsaw's YuNet/LR-ASD detector owns visual framing. The text LLM
-              # never supplies crops or layout decisions. Remove blur only where a
-              # centre crop is safe; preserve insets, text-heavy spans and manual choices.
-              detected=clip.get("layoutSegments") or []
-              framing=clip.get("framing") or {}
-              own_framing=framing.get("own") if isinstance(framing,dict) else {}
-              existing_sections=(own_framing or {}).get("layoutSections") or clip.get("layoutSections") or []
-              if not isinstance(existing_sections,list):
-                  existing_sections=[]
-              framing_sections=[dict(x) for x in existing_sections if isinstance(x,dict)]
-              occupied=[(float(x.get("start",0)),float(x.get("end",0))) for x in framing_sections
-                        if x.get("start") is not None and x.get("end") is not None]
-              safe_fit_sections=[]
-              preserved_fit=0
-              for segment in detected:
-                  if str(segment.get("layout","")).lower()!="fit":
-                      continue
-                  start_sec=segment.get("start"); end_sec=segment.get("end")
-                  if start_sec is None or end_sec is None or float(end_sec)<=float(start_sec):
-                      continue
-                  reason=str(segment.get("reason","")).lower()
-                  if segment.get("manual") or segment.get("inset") or "text" in reason or "slide" in reason:
-                      preserved_fit+=1
-                      continue
-                  start_value=float(start_sec); end_value=float(end_sec)
-                  if any(start_value < occupied_end and end_value > occupied_start for occupied_start,occupied_end in occupied):
-                      preserved_fit+=1
-                      continue
-                  safe_fit_sections.append({"start":start_value,"end":end_value,"mode":"center"})
-              # Merge touching centre-crop ranges to reduce section count.
-              merged_fit=[]
-              for section in sorted(safe_fit_sections,key=lambda x:x["start"]):
-                  if merged_fit and section["start"]<=merged_fit[-1]["end"]+0.12:
-                      merged_fit[-1]["end"]=max(merged_fit[-1]["end"],section["end"])
-                  else:
-                      merged_fit.append(dict(section))
-              capacity=max(0,50-len(framing_sections))
-              if len(merged_fit)>capacity:
-                  merged_fit=sorted(merged_fit,key=lambda x:x["end"]-x["start"],reverse=True)[:capacity]
-                  print(f"[Framing] Selected #{rank}: section limit reached; applying the {capacity} longest safe no-blur crops.",flush=True)
-              framing_sections.extend(merged_fit)
-              replaced_fit=len(merged_fit)
-              if replaced_fit:
-                  print(f"[Framing] Selected #{rank}: replacing {replaced_fit} safe blurred section(s) with centre crops; preserved {preserved_fit} inset/text/manual section(s).",flush=True)
-                  changed=call("update_clip",{"id":str(clip_id),"layoutSections":framing_sections})
-                  if changed.get("isError"):
-                      raise RuntimeError(f"Could not apply no-blur framing to selected clip {clip_id}: {json.dumps(changed)[:1200]}")
-                  render_deadline=time.monotonic()+1800
-                  while True:
-                      refreshed=call("get_clip",{"id":str(clip_id)})
-                      current_clip=refreshed.get("clip") if isinstance(refreshed.get("clip"),dict) else refreshed
-                      clip_status=str(current_clip.get("status","")).lower()
-                      if clip_status in ("done","complete","completed"):
-                          clip=current_clip; break
-                      if clip_status in ("failed","error","cancelled"):
-                          raise RuntimeError(f"Selected clip framing re-render failed for {clip_id}: {json.dumps(current_clip)[:1500]}")
-                      if time.monotonic()>render_deadline:
-                          raise RuntimeError(f"Selected clip framing re-render exceeded 30 minutes for {clip_id}; last status={clip_status or 'unknown'}.")
-                      print(f"[Framing] Selected clip {clip_id} re-render status={clip_status or 'working'}; waiting.",flush=True)
-                      time.sleep(5)
-              else:
-                  if preserved_fit:
-                      print(f"[Framing] Selected #{rank}: preserved {preserved_fit} inset/text/manual fit section(s); native automatic framing retained elsewhere.",flush=True)
-                  else:
-                      print(f"[Framing] Selected #{rank}: no safe blurred whole-frame sections; native automatic framing retained.",flush=True)
+              # Preserve Reelsaw's native visual reframing unchanged.
               links=clip.get("links") or {}
               video_url=clip.get("videoUrl") or clip.get("downloadUrl") or clip.get("video_url") or links.get("video") or links.get("clip")
               if not video_url: raise RuntimeError(f"get_clip for selected clip {clip_id} returned no video link: {json.dumps(full)[:1800]}")
