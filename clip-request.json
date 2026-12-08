@@ -2,6 +2,6 @@
   "video_url": "https://www.youtube.com/watch?v=1M5JCzaHF3o",
   "confirm_rights": true,
   "num_clips": 5,
-  "dispatch_revision": "groq-probe-contract-fix-2026-12-08-85291f6",
+  "dispatch_revision": "groq-json-prompt-word-fix-2026-12-08-8f6632c",
   "source_artifact_run_id": "48011130338"
 }
