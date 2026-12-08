@@ -2,6 +2,6 @@
   "video_url": "https://www.youtube.com/watch?v=1M5JCzaHF3o",
   "confirm_rights": true,
   "num_clips": 5,
-  "dispatch_revision": "groq-all-schema-normalization-2026-12-08",
+  "dispatch_revision": "groq-tpm-pacing-stall-watchdog-2026-12-08",
   "source_artifact_run_id": "48011130338"
 }
