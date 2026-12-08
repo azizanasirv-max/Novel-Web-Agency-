@@ -689,7 +689,9 @@ def render(input_video, final_output_video, aspect_ratio, content_ranges=None,
     passthrough = source_already_fits(orig_w, orig_h, aspect_ratio)
     if force_strategy:
         strategies = [force_strategy] * len(scenes)
-        content_ranges = []  # no screencast/inset upgrades over an explicit choice
+        # Keep injected/local screen ranges for explicit screen-layout tests and callers.
+        if force_strategy not in ('SCREENCAST', 'INSET'):
+            content_ranges = []
         print(f"   🎯 Framing override: every scene -> {force_strategy}")
     elif passthrough:
         strategies = ['TRACK'] * len(scenes)
