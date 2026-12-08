@@ -1,0 +1,70 @@
+name: Moment Engine — Fast Local Whisper
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - "moment-engine/transcribe.py"
+      - "moment-engine/requirements-transcription.txt"
+      - "moment-engine/tests/test_transcribe.py"
+      - ".github/workflows/moment-engine-transcription-test.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: moment-engine-transcription-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  whisper-tiny-cpu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: moment-engine/requirements-transcription.txt
+      - name: Install faster-whisper CPU dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r moment-engine/requirements-transcription.txt
+      - name: Run transcription unit tests
+        run: python -m unittest discover -s moment-engine/tests -v
+      - name: Download tiny model and run CPU inference
+        run: |
+          python - <<'PY'
+          import wave
+          with wave.open("silence.wav", "wb") as out:
+              out.setnchannels(1)
+              out.setsampwidth(2)
+              out.setframerate(16000)
+              out.writeframes(b"\\x00\\x00" * 16000 * 2)
+          PY
+          python moment-engine/transcribe.py --audio silence.wav --output whisper-smoke.json --model tiny
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("whisper-smoke.json").read_text())
+          assert result["model"] == "faster-whisper/tiny"
+          assert result["device"] == "cpu"
+          assert result["compute_type"] == "int8"
+          assert result["duration_seconds"] is not None
+          assert result["elapsed_seconds"] > 0
+          print("Whisper tiny CPU model load + inference: PASS")
+          print("duration_seconds:", result["duration_seconds"])
+          print("elapsed_seconds:", result["elapsed_seconds"])
+          print("speech_segments:", result["segment_count"])
+          PY
+      - name: Upload Whisper smoke-test result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: whisper-tiny-cpu-smoke-test
+          path: whisper-smoke.json
+          if-no-files-found: ignore
+          retention-days: 3
