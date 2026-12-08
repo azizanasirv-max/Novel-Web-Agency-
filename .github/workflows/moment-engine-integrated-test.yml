@@ -47,10 +47,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r moment-engine/requirements-pipeline.txt
 
-      - name: Run all Moment Engine unit tests
-        run: python -m unittest discover -s moment-engine/tests -v
-
-      - name: Try primary source download through SaveAPI
+      - name: Run all Moment Engine unit tests\n        run: python -m unittest discover -s moment-engine/tests -v\n\n      - name: Try primary source download through SaveAPI
         id: saveapi
         continue-on-error: true
         env:
