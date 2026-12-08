@@ -1,0 +1,69 @@
+name: Experimental — Non-AI Boundary Reasoning Comparison
+
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - "moment-engine/non_ai_boundary_reasoner.py"
+      - "moment-engine/tests/test_non_ai_boundary_reasoner.py"
+      - ".github/workflows/non-ai-boundary-reasoner-test.yml"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: non-ai-boundary-experiment
+  cancel-in-progress: true
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download previous integrated-run baseline
+        uses: actions/download-artifact@v4
+        with:
+          name: integrated-youtube-moment-discovery
+          path: baseline
+          run-id: 48186188991
+          github-token: ${{ github.token }}
+      - name: Verify baseline files
+        run: |
+          set -euo pipefail
+          test -s baseline/moment-discovery-result.json
+          test -s baseline/moment-transcript.json
+          test -s baseline/refined-moments.json
+      - name: Run isolated non-AI reasoner tests
+        run: |
+          python -m unittest moment-engine/tests/test_non_ai_boundary_reasoner.py -v
+      - name: Generate experimental boundaries and compare against baseline
+        run: |
+          python moment-engine/non_ai_boundary_reasoner.py \
+            --discovery baseline/moment-discovery-result.json \
+            --transcript baseline/moment-transcript.json \
+            --baseline baseline/refined-moments.json \
+            --output experimental/non-ai-boundary-results.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("experimental/non-ai-boundary-results.json")
+          data=json.loads(p.read_text())
+          assert data["candidate_count"] == data["baseline_candidate_count"]
+          assert data["candidate_count"] > 0
+          assert len(data["comparison"]) == data["candidate_count"]
+          assert all(x["start"] >= 0 and x["end"] > x["start"] for x in data["candidates"])
+          print("Experimental comparison generated:", data["candidate_count"], "candidates")
+          print("Baseline pass/review:", sum(x["baseline_status"]=="pass" for x in data["comparison"]), "/", sum(x["baseline_status"]=="review" for x in data["comparison"]))
+          print("Experimental pass/review:", data["pass_count"], "/", data["review_count"])
+          PY
+      - name: Upload side-by-side comparison
+        uses: actions/upload-artifact@v4
+        with:
+          name: non-ai-boundary-experiment
+          path: experimental/non-ai-boundary-results.json
+          retention-days: 14
