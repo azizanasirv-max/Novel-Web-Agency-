@@ -70,7 +70,15 @@ def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int 
     started = time.monotonic()
     heatmap = analyze_video(video_url)
     with tempfile.TemporaryDirectory(prefix="moment-engine-audio-") as temp:
-        source_path = resolve_source_video(video_url, source_video, Path(temp))\n        audio_path = Path(temp) / "source-audio.wav"\n        subprocess.run([\n            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",\n            "-i", str(source_path), "-vn", "-ac", "1", "-ar", "16000",\n            "-c:a", "pcm_s16le", str(audio_path),\n        ], check=True, timeout=900)\n        if not audio_path.is_file() or audio_path.stat().st_size <= 44:\n            raise RuntimeError("FFmpeg produced no usable 16 kHz mono audio for Whisper.")
+        source_path = resolve_source_video(video_url, source_video, Path(temp))
+        audio_path = Path(temp) / "source-audio.wav"
+        subprocess.run([
+            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+            "-i", str(source_path), "-vn", "-ac", "1", "-ar", "16000",
+            "-c:a", "pcm_s16le", str(audio_path),
+        ], check=True, timeout=900)
+        if not audio_path.is_file() or audio_path.stat().st_size <= 44:
+            raise RuntimeError("FFmpeg produced no usable 16 kHz mono audio for Whisper.")
         transcript_path = Path(temp) / "transcript.json"
         transcript = transcribe_audio(audio_path, transcript_path, model_size="tiny", device="cpu", compute_type="int8")
         segments = transcript["segments"]
