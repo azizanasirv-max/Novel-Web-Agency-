@@ -6,6 +6,7 @@ on:
       - clipping
     paths:
       - .github/workflows/kilo-no-key-smoke-test.yml
+      - .github/kilo-smoke-trigger.txt
   workflow_dispatch:
 
 permissions:
