@@ -28,8 +28,8 @@ permissions:
   packages: read
 
 concurrency:
-  # Serialize runs so the OpenRouter free-model quota is not consumed by overlapping jobs.
-  group: reelsaw-openrouter-analysis-v1
+  # Serialize runs to avoid overlapping Reelsaw analysis jobs.
+  group: reelsaw-analysis-v1
   cancel-in-progress: false
 
 jobs:
@@ -592,10 +592,6 @@ jobs:
         env:
           NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
           REELSAW_URL: http://127.0.0.1:3000
-          OPENROUTER_MODEL: nvidia/nemotron-3-ultra-550b-a35b:free
-          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3-ultra-550b-a35b:free
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
-          OPENROUTER_PROXY_PORT: "8765"
         run: |
           set -euo pipefail
           python - <<'PY'
@@ -658,7 +654,7 @@ jobs:
               ready=[c for c in clips if str(c.get("status","")).lower() in ("done","complete","completed")]
               if not ready: raise RuntimeError(f"Project {pid} completed without rendered clips: {json.dumps(project_state)[:2500]}")
               return {"part":part,"project_id":pid,"clips":ready}
-          # Process split parts one at a time to keep free-model request bursts controlled.
+          # Process split parts one at a time to keep Reelsaw processing predictable.
           results=[]
           for project in projects:
               results.append(wait_project(project))
@@ -686,8 +682,8 @@ jobs:
                       )
                   candidates.append({"part":result["part"],"project_id":result["project_id"],"summary":summary,"score":score})
           if not candidates: raise RuntimeError("No completed, scored Reelsaw clips were returned.")
-          # Reelsaw owns candidate discovery and scoring. OpenRouter Nemotron 3.5 Super VL
-          # independently corrects only each candidate's opening/ending boundaries.
+          # Reelsaw owns candidate discovery and scoring. a deterministic transcript-only boundary pass
+          # corrects only each candidate's opening/ending boundaries.
           # Groq Whisper word timings are reused from Reelsaw; no second transcription.
           import re, html
           def parse_time(value):
@@ -761,104 +757,73 @@ jobs:
               if not candidates: return None
               distance,matched=min(candidates,key=lambda x:x[0])
               return matched if distance<=tolerance else None
-          def openrouter_reason_boundaries(project_id,words,items):
-              endpoint="http://127.0.0.1:" + os.environ["OPENROUTER_PROXY_PORT"] + "/api/v1/chat/completions"
-              headers={"Content-Type":"application/json"}
-              model=os.environ["OPENROUTER_MODEL"]
-              results_by_id={}
-              selected_models={}
-              for item_index,item in enumerate(items):
-                  bounds=read_bounds(item["summary"])
-                  if not bounds:
+          def deterministic_boundaries(bounds, words):
+              """
+              Transcript-only boundary correction. Reelsaw chooses the moment;
+              this function only expands to nearby sentence/pause boundaries.
+              """
+              start_sec, end_sec = bounds
+              if not words:
+                  return None
+              def is_sentence_end(text):
+                  return bool(re.search(r'[.!?…][”’"\')\]]*$', str(text).strip()))
+              def is_clause_end(text):
+                  return bool(re.search(r'[,;:][”’"\')\]]*$', str(text).strip()))
+              # Opening: locate the latest sentence/clear-pause start before the
+              # candidate. Never move the start forward and cap context at 12s.
+              lower = max(0.0, start_sec - 12.0)
+              eligible = [i for i,w in enumerate(words)
+                          if lower <= float(w["start"]) <= start_sec + 0.05]
+              opening = None
+              for i in eligible:
+                  if i == 0:
+                      opening = float(words[i]["start"])
                       continue
-                  clip_id=str(item["summary"].get("id",""))
-                  if not clip_id:
-                      continue
-                  # Only send the transcript surrounding this candidate. The model is
-                  # permitted to extend at most 20s on either side, so the full source
-                  # transcript adds tokens without adding useful boundary evidence.
-                  context_start=max(0.0,bounds[0]-20.0)
-                  context_end=bounds[1]+20.0
-                  context_words=[w for w in words if float(w["end"])>=context_start and float(w["start"])<=context_end]
-                  if not context_words:
-                      print(f"[OpenRouter] No timed transcript context for candidate {clip_id}; rejecting boundary.",flush=True)
-                      continue
-                  transcript_excerpt="\n".join(
-                      f"{w['start']:.2f}\t{w['end']:.2f}\t{w['text']}" for w in context_words
-                  )
-                  candidate_payload={
-                      "candidate_id":clip_id,
-                      "reelsaw_score":item["score"],
-                      "title":str(item["summary"].get("title",""))[:180],
-                      "original_start_sec":round(bounds[0],3),
-                      "original_end_sec":round(bounds[1],3),
-                      "allowed_context_start_sec":round(context_start,3),
-                      "allowed_context_end_sec":round(context_end,3)
-                  }
-                  prompt=(
-                      "You are a professional short-form video editor. Correct only the spoken-thought "
-                      "boundaries of this one Reelsaw-selected candidate. Reelsaw owns moment selection "
-                      "and scoring: do not choose another moment, rerank, or change candidate identity.\n\n"
-                      "OPENING: move backward to the actual beginning of the sentence/thought, including "
-                      "necessary question/setup words; never start halfway through a clause. ENDING: move "
-                      "forward until the speaker completes the thought, answer, reveal, punchline, or necessary "
-                      "exchange. Do not stop at an arbitrary pause. Avoid unrelated discussion and preserve "
-                      "the entire selected moment.\n\n"
-                      "All timestamps are source-part seconds. Return startSec exactly matching a transcript "
-                      "word start and endSec exactly matching a transcript word end. Corrections must remain "
-                      "within 20 seconds before/after the original candidate bounds. If uncertain, return "
-                      "confidence below 0.75 and null timestamps. Never invent words or timestamps.\n\n"
-                      "Return ONLY JSON: "
-                      '{"boundaries":[{"candidate_id":"...","startSec":12.34,'
-                      '"endSec":45.67,"confidence":0.0,"reason":"brief explanation"}]}.\n\n'
-                      "CANDIDATE:\n"+json.dumps(candidate_payload,ensure_ascii=False,separators=(",",":"))+
-                      "\n\nTIMED WORDS FOR THIS CANDIDATE ONLY (start\tend\tword):\n"+transcript_excerpt
-                  )
-                  payload={
-                      "model":model,
-                      "messages":[{"role":"user","content":prompt}],
-                      "temperature":0.1,
-                      "max_tokens":1200,
-                      "response_format":{"type":"json_object"}
-                  }
-                  response=None
-                  for attempt in range(1,3):
-                      try:
-                          response=requests.post(endpoint,headers=headers,json=payload,timeout=(20,360))
+                  prev = words[i-1]
+                  gap = float(words[i]["start"]) - float(prev["end"])
+                  if is_sentence_end(prev["text"]) or gap >= 0.65:
+                      opening = float(words[i]["start"])
+              if opening is None:
+                  # No reliable sentence marker: include a modest lead-in rather
+                  # than guessing an entire preceding sentence.
+                  prior = [w for w in words if start_sec-2.5 <= float(w["start"]) <= start_sec]
+                  opening = float(prior[0]["start"]) if prior else min(start_sec, float(words[0]["start"]))
+              # Ending: stop at the first completed sentence or clear pause after
+              # the original end, with a 15s maximum extension.
+              upper = end_sec + 15.0
+              after = [i for i,w in enumerate(words)
+                       if end_sec - 0.10 <= float(w["end"]) <= upper]
+              closing = None
+              method_end = "word-timestamp-fallback"
+              for i in after:
+                  w = words[i]
+                  if is_sentence_end(w["text"]):
+                      closing = float(w["end"])
+                      method_end = "sentence-punctuation"
+                      break
+                  if i + 1 < len(words):
+                      gap = float(words[i+1]["start"]) - float(w["end"])
+                      if gap >= 0.65:
+                          closing = float(w["end"])
+                          method_end = "speech-pause"
                           break
-                      except requests.RequestException as exc:
-                          if attempt==2:
-                              raise RuntimeError(f"OpenRouter boundary request for candidate {clip_id} failed after {attempt} attempts: {type(exc).__name__}: {exc}") from exc
-                          wait=8
-                          print(f"[OpenRouter] Local proxy/network error for candidate {clip_id}; retrying in {wait}s ({attempt}/2).",flush=True)
-                          time.sleep(wait)
-                  if response is None or not response.ok:
-                      raise RuntimeError(f"OpenRouter primary/fallback reasoning failed for candidate {clip_id}: HTTP {response.status_code}: {response.text[:1200]}")
-                  selected_models[clip_id]=response.headers.get("x-openrouter-selected-model",model)
-                  body=response.json()
-                  message=body.get("choices",[{}])[0].get("message",{})
-                  content=message.get("content")
-                  if isinstance(content,list):
-                      content="".join(part.get("text","") for part in content if isinstance(part,dict))
-                  if not isinstance(content,str) or not content.strip():
-                      raise RuntimeError(f"OpenRouter boundary model returned empty/non-text content for candidate {clip_id}.")
-                  try:
-                      parsed=json.loads(content)
-                  except ValueError as exc:
-                      raise RuntimeError(f"OpenRouter boundary model returned invalid JSON for candidate {clip_id}: {content[:1000]}") from exc
-                  if not isinstance(parsed,dict) or not isinstance(parsed.get("boundaries"),list):
-                      raise RuntimeError(f"OpenRouter boundary response for candidate {clip_id} omitted the boundaries array.")
-                  for result in parsed.get("boundaries",[]):
-                      if isinstance(result,dict) and str(result.get("candidate_id",""))==clip_id:
-                          result["_model_used"]=selected_models.get(clip_id,model)
-                          results_by_id[clip_id]=result
-                  usage=body.get("usage") or {}
-                  print(f"[OpenRouter] Candidate {clip_id}: {len(context_words)} timed words, input_tokens={usage.get('prompt_tokens','?')} output_tokens={usage.get('completion_tokens','?')}.",flush=True)
-                  # Small spacing keeps sequential candidate requests comfortably
-                  # below the account TPM ceiling without adding a long fixed wait.
-                  if item_index+1<len(items):
-                      time.sleep(2)
-              return results_by_id
+              if closing is None:
+                  nearby = [w for w in words if end_sec-0.10 <= float(w["end"]) <= end_sec+1.5]
+                  closing = float(nearby[-1]["end"]) if nearby else end_sec
+              # Keep the Reelsaw-selected content intact. Small margins protect
+              # consonants and natural speech tails after the transcript boundary.
+              refined_start = max(0.0, min(start_sec, opening) - 0.12)
+              refined_end = max(end_sec, closing) + 0.18
+              if refined_end <= refined_start or refined_end-refined_start < 3.0:
+                  return None
+              return {
+                  "startSec": round(refined_start, 3),
+                  "endSec": round(refined_end, 3),
+                  "openingMethod": "transcript-sentence-or-pause",
+                  "endingMethod": method_end,
+                  "confidence": 0.80 if method_end != "word-timestamp-fallback" else 0.65,
+                  "reason": "Deterministic word-timestamp, punctuation and speech-gap boundary expansion"
+              }
           transcript_by_project={}
           project_parts={x["project_id"]:x["part"] for x in results}
           for result in results:
@@ -878,61 +843,33 @@ jobs:
           for project_result in results:
               pid=project_result["project_id"]
               project_candidates=[x for x in candidates if x["project_id"]==pid]
-              model_results=openrouter_reason_boundaries(pid,transcript_by_project[pid],project_candidates)
               words=transcript_by_project[pid]
               for item in project_candidates:
                   clip_id=str(item["summary"].get("id",""))
                   bounds=read_bounds(item["summary"])
-                  answer=model_results.get(clip_id)
                   if bounds is None:
                       reason="Reelsaw candidate omitted readable source bounds"
-                  elif not answer:
-                      reason="OpenRouter did not return a boundary result for this candidate"
                   else:
-                      try:
-                          confidence=float(answer.get("confidence",0))
-                          proposed_start=float(answer["startSec"])
-                          proposed_end=float(answer["endSec"])
-                      except (TypeError,ValueError,KeyError):
-                          confidence=0; proposed_start=None; proposed_end=None
-                      if confidence<0.75 or proposed_start is None or proposed_end is None:
-                          reason="OpenRouter could not identify complete thought boundaries with sufficient confidence"
-                      elif proposed_start>bounds[0]+0.05 or proposed_end<bounds[1]-0.05:
-                          reason="OpenRouter boundary would remove part of Reelsaw's selected moment"
-                      elif bounds[0]-proposed_start>20.0 or proposed_end-bounds[1]>20.0:
-                          reason="OpenRouter boundary correction exceeds the 20s context limit"
+                      refined=deterministic_boundaries(bounds,words)
+                      if refined is None:
+                          reason="Could not derive safe boundaries from the available word timestamps"
                       else:
-                          snapped_start=nearest_word_boundary(proposed_start,words,"start")
-                          snapped_end=nearest_word_boundary(proposed_end,words,"end")
-                          if snapped_start is None or snapped_end is None:
-                              reason="OpenRouter timestamps do not align with actual transcript word boundaries"
-                          elif snapped_start>bounds[0]+0.05 or snapped_end<bounds[1]-0.05:
-                              reason="Word-boundary snapping would remove part of Reelsaw's selected moment"
-                          elif snapped_end-snapped_start<3.0 or snapped_end<=snapped_start:
-                              reason="OpenRouter returned invalid or too-short boundaries"
-                          else:
-                              refined={
-                                  "startSec":round(max(0.0,snapped_start-0.12),3),
-                                  "endSec":round(snapped_end+0.18,3),
-                                  "originalStartSec":round(bounds[0],3),
-                                  "originalEndSec":round(bounds[1],3),
-                                  "startDeltaSec":round(max(0.0,snapped_start-0.12)-bounds[0],3),
-                                  "endDeltaSec":round(snapped_end+0.18-bounds[1],3),
-                                  "openingMethod":"openrouter:" + str(answer.get("_model_used") or "unknown"),
-                                  "endingMethod":"openrouter:" + str(answer.get("_model_used") or "unknown"),
-                                  "confidence":round(confidence,3),
-                                  "reason":str(answer.get("reason",""))[:240]
-                              }
-                              item["refined_bounds"]=refined
-                              valid.append(item)
-                              print(f"[Boundary] Accepted candidate id={clip_id} score={item['score']:.2f} confidence={confidence:.2f}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
-                              continue
+                          refined.update({
+                              "originalStartSec":round(bounds[0],3),
+                              "originalEndSec":round(bounds[1],3),
+                              "startDeltaSec":round(refined["startSec"]-bounds[0],3),
+                              "endDeltaSec":round(refined["endSec"]-bounds[1],3)
+                          })
+                          item["refined_bounds"]=refined
+                          valid.append(item)
+                          print(f"[Boundary] Accepted candidate id={clip_id} score={item['score']:.2f} method={refined['openingMethod']}/{refined['endingMethod']}: {refined['startSec']:.2f}-{refined['endSec']:.2f}s.",flush=True)
+                          continue
                   item["boundary_rejection"]=reason
                   print(f"[Boundary] Rejecting candidate id={clip_id} score={item['score']:.2f}: {reason}",flush=True)
           valid.sort(key=lambda item:(-item["score"],item["part"],str(item["summary"].get("id",""))))
           selected=valid[:requested]
           if len(selected)<requested:
-              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed OpenRouter complete-thought boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
+              raise RuntimeError(f"Only {len(selected)} of {requested} requested clips passed deterministic transcript boundary validation ({len(candidates)} Reelsaw candidates analyzed); refusing to publish incomplete clips.")
           print(f"[Ranking] {len(candidates)} Reelsaw-scored candidates; {len(valid)} passed OpenRouter boundary validation; selecting the top {len(selected)} by Reelsaw score.",flush=True)
           for rank,item in enumerate(selected,1):
               clip=item["summary"]; b=item["refined_bounds"]
