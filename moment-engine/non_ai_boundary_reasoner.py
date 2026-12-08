@@ -147,10 +147,18 @@ def refine_one(c: dict[str,Any], units: list[dict[str,Any]], duration: float,
             last+=1
             end_reasons=[]
     new_s=units[first]["start"]; new_e=units[last]["end"]
+    # A long punctuation-free utterance can swallow later speech into one unit.
+    # Do not let that force a large silent extension; preserve the candidate edge
+    # and require review when the nearest structural boundary is too far away.
+    end_extension_reason = None
+    if new_e - e > max_extension_each_side:
+        new_e = e
+        end_extension_reason = "ending_context_exceeds_extension_budget"
     duration_new=new_e-new_s
     included=units[first:last+1]
     txt=" ".join(x["text"] for x in included)
     all_issues=start_reasons+end_reasons
+    if end_extension_reason: all_issues.append(end_extension_reason)
     if duration_new>max_duration: all_issues.append("above_maximum_duration")
     if duration_new<s and s-new_s>max_extension_each_side: all_issues.append("start_extension_over_budget")
     if new_e-e>max_extension_each_side: all_issues.append("end_extension_over_budget")
