@@ -36,6 +36,8 @@ def wrap(obj, name, key):
         return original(*a,**kw)
     setattr(obj,name,call)
 wrap(reframe_v2,"general_filtergraph","GENERAL")
+wrap(screencast_layout,"content_band","WIDE")
+wrap(reframe_v2,"dedupe_sendcmd_lines","TRACK")
 wrap(split_layout,"split_filtergraph","SPLIT")
 wrap(camera_inset,"inset_filtergraph","INSET")
 wrap(screencast_layout,"screencast_filtergraph","SCREENCAST")
@@ -100,11 +102,7 @@ for layout, forced, content_ranges in cases:
     print(f"[Seven-layout] output-valid {layout}: {target.stat().st_size:,} bytes, {duration:.2f}s",flush=True)
 
 # Each layout must have reached its unique rendering path, not merely produced a file.
-for layout in ("GENERAL","SPLIT","ALTERNATE","INSET","SCREENCAST"):
+for layout in ("GENERAL","WIDE","TRACK","SPLIT","ALTERNATE","INSET","SCREENCAST"):
     if hits[layout]<1: raise RuntimeError(f"{layout}: expected render path was NOT invoked; hits={hits}")
-# WIDE is the full-width branch which intentionally uses the GENERAL backdrop builder;
-# TRACK uses per-frame crop/sendcmd and is distinguished by its forced-strategy log.
-if hits["GENERAL"]<1: raise RuntimeError("GENERAL filtergraph not invoked")
-if hits["WIDE"]!=0: raise RuntimeError("Internal WIDE instrumentation error")
 print("[Seven-layout] PATH ASSERTIONS PASS "+json.dumps(hits,sort_keys=True),flush=True)
 print("PASS: seven requested strategies rendered on CPU with cloud-AI credentials absent; detector fixtures were deterministic.",flush=True)
