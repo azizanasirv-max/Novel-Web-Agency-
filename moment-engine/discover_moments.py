@@ -23,6 +23,7 @@ def download_audio(video_url: str, output_dir: Path) -> Path:
     command = [
         sys.executable, "-m", "yt_dlp",
         "--no-playlist", "--no-warnings", "--no-progress",
+        "--extractor-args", "youtube:player_client=web_safari",
         "-f", "bestaudio/best", "-o", template, video_url,
     ]
     subprocess.run(command, check=True, timeout=900)
