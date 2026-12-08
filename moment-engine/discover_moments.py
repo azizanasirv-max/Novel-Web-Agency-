@@ -66,7 +66,7 @@ def add_replay_evidence(candidates: list[dict[str, Any]], heatmap: dict[str, Any
     return sorted(candidates, key=lambda x: x["combined_score"], reverse=True)
 
 
-def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int = 12, source_video: Path | None = None, transcript_output: Path | None = None) -> dict[str, Any]:
+def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int = 12, source_video: Path | None = None, transcript_output: Path | None = None, whisper_model: str = "large-v3-turbo") -> dict[str, Any]:
     started = time.monotonic()
     heatmap = analyze_video(video_url)
     with tempfile.TemporaryDirectory(prefix="moment-engine-audio-") as temp:
@@ -80,7 +80,7 @@ def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int 
         if not audio_path.is_file() or audio_path.stat().st_size <= 44:
             raise RuntimeError("FFmpeg produced no usable 16 kHz mono audio for Whisper.")
         transcript_path = Path(temp) / "transcript.json"
-        transcript = transcribe_audio(audio_path, transcript_path, model_size="tiny", device="cpu", compute_type="int8")
+        transcript = transcribe_audio(audio_path, transcript_path, model_size=whisper_model, device="cpu", compute_type="int8", cpu_threads=4, beam_size=5, vad_filter=True)
         segments = transcript["segments"]
         if transcript_output is not None:
             transcript_output.parent.mkdir(parents=True, exist_ok=True)
@@ -136,7 +136,7 @@ def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int 
             "Replay contributes at most a small 8% additive boost; semantic quality remains primary.",
             "If replay data is unavailable, semantic candidates are still ranked.",
             "This stage ranks broad transcript windows; final clip openings/endings need a later boundary-refinement stage.",
-            "Whisper tiny is optimized for speed and can misrecognize speech; inspect transcript quality before trusting semantic ranking.",
+            "Whisper model selection is configurable; large-v3-turbo is the default for stronger recognition, with confidence diagnostics retained for boundary review.",
         ],
     }
     output_path.parent.mkdir(parents=True, exist_ok=True)
@@ -152,8 +152,9 @@ def main() -> int:
     parser.add_argument("--top-k", type=int, default=12)
     parser.add_argument("--source-video", type=Path, help="Use an already-downloaded source MP4 instead of SaveAPI")
     parser.add_argument("--transcript-output", type=Path, help="Optional path to export timestamped Whisper transcript JSON")
+    parser.add_argument("--whisper-model", default="large-v3-turbo", choices=["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"], help="Whisper model used for transcription")
     args = parser.parse_args()
-    result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k, args.source_video, args.transcript_output)
+    result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k, args.source_video, args.transcript_output, args.whisper_model)
     print(json.dumps({
         "video_id": result["video_id"],
         "duration_seconds": result["duration_seconds"],
