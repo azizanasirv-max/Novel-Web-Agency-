@@ -87,6 +87,95 @@ def _decode_json_object_at(text: str, start: int) -> tuple[dict[str, Any] | None
     return (value if isinstance(value, dict) else None), end
 
 
+
+def _extract_balanced_json(text: str, anchor: str) -> dict[str, Any] | None:
+    """Extract an embedded JSON object without truncating on braces in strings."""
+    position = text.find(anchor)
+    if position < 0:
+        return None
+    start = text.find("{", position + len(anchor))
+    if start < 0:
+        return None
+    depth = 0
+    in_string = False
+    escaped = False
+    for index in range(start, len(text)):
+        char = text[index]
+        if escaped:
+            escaped = False
+            continue
+        if char == "\\\\":
+            escaped = True
+            continue
+        if char == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                try:
+                    value = json.loads(text[start:index + 1])
+                    return value if isinstance(value, dict) else None
+                except json.JSONDecodeError:
+                    return None
+    return None
+
+
+def _walk_json(node: Any):
+    if isinstance(node, dict):
+        yield node
+        for value in node.values():
+            yield from _walk_json(value)
+    elif isinstance(node, list):
+        for value in node:
+            yield from _walk_json(value)
+
+
+def _current_heat_markers(html: str) -> list[HeatMarker]:
+    """Read the current macroMarkersListEntity representation from ytInitialData."""
+    data = _extract_balanced_json(html, "ytInitialData")
+    if not data:
+        return []
+    for node in _walk_json(data):
+        entity = node.get("macroMarkersListEntity")
+        if not isinstance(entity, dict):
+            continue
+        marker_list = entity.get("markersList")
+        if not isinstance(marker_list, dict) or marker_list.get("markerType") != "MARKER_TYPE_HEATMAP":
+            continue
+        result = []
+        for raw in marker_list.get("markers", []) or []:
+            try:
+                start = int(raw.get("startMillis"))
+                duration = int(raw.get("durationMillis"))
+                intensity = float(raw.get("intensityScoreNormalized"))
+            except (AttributeError, TypeError, ValueError, OverflowError):
+                continue
+            if start < 0 or duration <= 0 or not (0.0 <= intensity <= 1.0):
+                continue
+            result.append(HeatMarker(start, duration, intensity))
+        if result:
+            return _dedupe_markers(result)
+    return []
+
+
+def _video_duration_seconds(html: str) -> float | None:
+    """Read duration from ytInitialPlayerResponse when present."""
+    data = _extract_balanced_json(html, "ytInitialPlayerResponse")
+    if data:
+        try:
+            value = float(data.get("videoDetails", {}).get("lengthSeconds"))
+            if value > 0:
+                return value
+        except (TypeError, ValueError, AttributeError):
+            pass
+    return None
+
+
 def _embedded_heat_markers(html: str) -> list[HeatMarker]:
     markers: list[HeatMarker] = []
     key_re = re.compile(r'"heatMarkerRenderer"\s*:\s*')
@@ -195,10 +284,16 @@ def extract_heatmap_from_html(
     html: str, video_duration_seconds: float | None = None
 ) -> tuple[list[HeatMarker], str | None]:
     """Return markers and the extraction method; no markers means unavailable."""
+    markers = _current_heat_markers(html)
+    if markers:
+        return markers, "ytInitialData_macroMarkersListEntity"
     markers = _embedded_heat_markers(html)
     if markers:
-        return markers, "embedded_heatMarkerRenderer"
-    markers = _svg_heat_markers(html, video_duration_seconds)
+        return markers, "legacy_heatMarkerRenderer"
+    duration = video_duration_seconds or _video_duration_seconds(html)
+    markers = _svg_heat_markers(html, duration)
+    if markers and duration:
+        return markers, "player_svg_heatmap"
     if markers:
         return markers, "player_svg_heatmap"
     return [], None
@@ -281,7 +376,8 @@ def fetch_watch_page(video_id: str, timeout_seconds: int = 25) -> str:
 def analyze_video(video_url: str) -> dict[str, Any]:
     video_id = extract_video_id(video_url)
     html = fetch_watch_page(video_id)
-    markers, method = extract_heatmap_from_html(html)
+    duration = _video_duration_seconds(html)
+    markers, method = extract_heatmap_from_html(html, duration)
     peaks = find_replay_peaks(markers)
     status = "available" if markers else "unavailable"
     return {
@@ -290,6 +386,7 @@ def analyze_video(video_url: str) -> dict[str, Any]:
         "source": "youtube_most_replayed",
         "status": status,
         "method": method,
+        "duration_seconds": duration,
         "marker_count": len(markers),
         "markers": [asdict(marker) | {
             "start_seconds": round(marker.start_seconds, 3),
