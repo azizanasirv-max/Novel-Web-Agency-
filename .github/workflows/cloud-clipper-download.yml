@@ -312,8 +312,8 @@ jobs:
 
       - name: Start Reelsaw application container
         env:
-          OPENROUTER_MODEL: nvidia/nemotron-3.5-super-vl:free
-          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3-ultra-550b-a55b:free
+          OPENROUTER_MODEL: nvidia/nemotron-3-ultra-550b-a35b:free
+          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3-ultra-550b-a35b:free
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_PROXY_PORT: "8765"
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY || secrets.GROK_API_KEY }}
@@ -339,7 +339,7 @@ jobs:
           fi
           echo "[Groq] Whisper Large v3 is available for transcription."
 
-          # OpenRouter inference uses the repository secret; the proxy injects it upstream.
+          # Text-only OpenRouter reasoning; Reelsaw keeps its native reframing and no external vision model is required.
           # Reelsaw sends placeholder provider auth to localhost; the proxy replaces it.
 
           cat > "$RUNNER_TEMP/openrouter-proxy.js" <<'JS'
@@ -592,8 +592,8 @@ jobs:
         env:
           NUM_CLIPS: ${{ steps.request.outputs.num_clips }}
           REELSAW_URL: http://127.0.0.1:3000
-          OPENROUTER_MODEL: nvidia/nemotron-3.5-super-vl:free
-          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3-ultra-550b-a55b:free
+          OPENROUTER_MODEL: nvidia/nemotron-3-ultra-550b-a35b:free
+          OPENROUTER_FALLBACK_MODEL: nvidia/nemotron-3-ultra-550b-a35b:free
           OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
           OPENROUTER_PROXY_PORT: "8765"
         run: |
