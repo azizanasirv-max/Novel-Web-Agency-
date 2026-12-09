@@ -1,0 +1,99 @@
+name: Experimental — Hybrid Moment Boundary & Quality Engine
+
+on:
+  workflow_dispatch:
+    inputs:
+      baseline_run_id:
+        description: Existing integrated discovery artifact run ID
+        required: true
+        type: string
+        default: "48186188991"
+      source_cache_run_id:
+        description: Existing cached source-video artifact run ID
+        required: true
+        type: string
+        default: "48106155319"
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - "moment-engine/hybrid_moment_engine.py"
+      - "moment-engine/tests/test_hybrid_moment_engine.py"
+      - ".github/workflows/hybrid-moment-engine-test.yml"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: hybrid-moment-engine-experiment
+  cancel-in-progress: true
+
+jobs:
+  hybrid-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Download existing discovery and transcript (no re-transcription)
+        uses: actions/download-artifact@v4
+        with:
+          name: integrated-youtube-moment-discovery
+          path: baseline
+          run-id: ${{ inputs.baseline_run_id || '48186188991' }}
+          github-token: ${{ github.token }}
+      - name: Download existing cached MP4 (no YouTube download)
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: downloads
+          run-id: ${{ inputs.source_cache_run_id || '48106155319' }}
+          github-token: ${{ github.token }}
+      - name: Validate reusable inputs
+        run: |
+          set -euo pipefail
+          test -s baseline/moment-discovery-result.json
+          test -s baseline/moment-transcript.json
+          test -s downloads/source-video.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 downloads/source-video.mp4
+      - name: Run isolated hybrid-engine unit tests
+        run: python -m unittest moment-engine/tests/test_hybrid_moment_engine.py -v
+      - name: Repair boundaries, corroborate with audio silence, and rank top five
+        run: |
+          set -euo pipefail
+          python moment-engine/hybrid_moment_engine.py \
+            --discovery baseline/moment-discovery-result.json \
+            --transcript baseline/moment-transcript.json \
+            --audio downloads/source-video.mp4 \
+            --top-k 5 \
+            --output hybrid-moment-results.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path("hybrid-moment-results.json").read_text())
+          assert d["candidate_count"] > 0
+          assert 0 <= d["selected_count"] <= 5
+          assert d["selected_count"] == len(d["selected_clips"])
+          assert all(x["validation"]["status"] == "pass" for x in d["selected_clips"])
+          assert all(0 <= x["start"] < x["end"] <= d["duration_seconds"] + .5 for x in d["selected_clips"])
+          print("Hybrid engine validation: PASS")
+          print("candidates:", d["candidate_count"])
+          print("selected:", d["selected_count"])
+          print("audio evidence:", json.dumps(d["audio_signal"]))
+          for i,x in enumerate(d["selected_clips"],1):
+              print(f"#{i} {x['start']:.2f}-{x['end']:.2f}s score={x['rank_score']:.3f} opening={x['opening_class']} ending={x['ending_class']}")
+          PY
+      - name: Upload standalone hybrid-engine result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hybrid-moment-engine-results
+          path: hybrid-moment-results.json
+          if-no-files-found: ignore
+          retention-days: 14
