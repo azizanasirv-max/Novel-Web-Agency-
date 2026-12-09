@@ -14,7 +14,7 @@ API_URL = "https://api.groq.com/openai/v1/chat/completions"
 MODEL = "openai/gpt-oss-120b"
 MAX_CONTEXT_TOKENS = 131072
 MAX_COMPLETION_TOKENS = 65536
-REQUEST_COMPLETION_CAP = 600
+REQUEST_COMPLETION_CAP = 2000
 SAFE_INPUT_ESTIMATE = 7000
 
 SYSTEM = """You are a precise spoken-language clip-boundary editor.
@@ -97,7 +97,7 @@ def request_groq(api_key:str, user_payload:dict[str,Any], timeout:int=90):
       ],
       "temperature":0.1,
       "max_completion_tokens":REQUEST_COMPLETION_CAP,
-      "reasoning_effort":"medium",
+      "reasoning_effort":"low",
       "response_format":{"type":"json_object"}
     }
     data=json.dumps(body).encode()
@@ -134,7 +134,7 @@ def main():
     p.add_argument("--output",type=Path,required=True)
     p.add_argument("--max-input-estimate",type=int,default=SAFE_INPUT_ESTIMATE)
     args=p.parse_args()
-    key=os.environ.get("GROQ_API_KEY") or os.environ.get("GROK")
+    key=os.environ.get("GROQ_API_KEY") or os.environ.get("GROK") or os.environ.get("GROQ")
     if not key: raise SystemExit("Missing GitHub secret GROK (mapped to GROQ_API_KEY).")
     discovery=json.loads(args.discovery.read_text())
     transcript=json.loads(args.transcript.read_text())
