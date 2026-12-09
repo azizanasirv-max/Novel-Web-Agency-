@@ -64,23 +64,36 @@ def estimate_tokens(value: str) -> int:
 
 def build_prompt(candidate: dict[str, Any], words: list[dict[str, Any]],
                  baseline: dict[str, Any], max_input: int):
-    start, end = float(candidate["start"]), float(candidate["end"])
-    opening = [w for w in words if w["end"] >= start-EDGE_CONTEXT_SECONDS and w["start"] <= start+EDGE_CONTEXT_SECONDS]
-    ending = [w for w in words if w["end"] >= end-EDGE_CONTEXT_SECONDS and w["start"] <= end+EDGE_CONTEXT_SECONDS]
+    # Assess the prior refiner's output, not the raw discovery proposal.
+    try:
+        current_start = float(baseline.get("start", candidate["start"]))
+        current_end = float(baseline.get("end", candidate["end"]))
+    except (TypeError, ValueError):
+        current_start, current_end = float(candidate["start"]), float(candidate["end"])
+    discovery_start, discovery_end = float(candidate["start"]), float(candidate["end"])
+    opening = [w for w in words if w["end"] >= current_start-EDGE_CONTEXT_SECONDS and w["start"] <= current_start+EDGE_CONTEXT_SECONDS]
+    ending = [w for w in words if w["end"] >= current_end-EDGE_CONTEXT_SECONDS and w["start"] <= current_end+EDGE_CONTEXT_SECONDS]
     def render(items):
-        return "\n".join(f'{w["start"]:.2f}\\t{w["end"]:.2f}\\t{w["text"]}' for w in items)
-    excerpt = "OPENING EDGE\n" + render(opening) + "\n\nENDING EDGE\n" + render(ending)
+        return "\\n".join(f'{w["start"]:.2f}\\t{w["end"]:.2f}\\t{w["text"]}' for w in items)
+    excerpt = "OPENING EDGE\\n" + render(opening) + "\\n\\nENDING EDGE\\n" + render(ending)
     payload = {
-        "candidate_start": start, "candidate_end": end,
-        "transcript_excerpt": excerpt,
-        "previous_refiner_window": {"start": baseline.get("start"), "end": baseline.get("end")},
+        "discovery_candidate_window": {"start": discovery_start, "end": discovery_end},
+        "current_clip_window_to_assess": {"start": current_start, "end": current_end},
         "previous_refiner_status": baseline.get("validation", {}).get("status"),
         "previous_refiner_reasons": baseline.get("validation", {}).get("reasons", []),
-        "instruction": "Assess opening and ending independently. A natural complete opening is fine. Make only minimal same-thought boundary changes using supplied word timestamps. Return valid JSON exactly matching the required schema."
+        "transcript_excerpt": excerpt,
+        "instruction": (
+            "Assess current_clip_window_to_assess, not discovery_candidate_window. "
+            "KEEP only if both edges are complete. For an incomplete opening, move "
+            "start earlier to include the same thought. For an incomplete ending, "
+            "move end later to finish the same thought. If uncertain or outside "
+            "available context/safety limits, REVIEW and preserve the current window. "
+            "Return valid JSON matching the required schema."
+        )
     }
     if estimate_tokens(json.dumps(payload, ensure_ascii=False)) + 900 > max_input:
         raise RuntimeError("Transcript edge excerpt exceeds safe input estimate.")
-    return payload, opening + ending
+    return payload, opening, ending
 
 def extract_json(content: str) -> dict[str, Any]:
     if not isinstance(content, str) or not content.strip():
@@ -202,7 +215,7 @@ def main():
         "provider": "NVIDIA NIM", "model": MODEL, "api_url": API_URL,
         "per_request_completion_cap": REQUEST_COMPLETION_CAP,
         "response_acceptance": "finish_reason must be stop; all required JSON fields and enums must validate",
-        "processing": "sequential one-candidate requests; transcript edge excerpts only",
+        "processing": "sequential one-candidate requests; previous-refiner window assessed with separate edge excerpts",
         "video_id": discovery.get("video_id"), "candidate_count": len(candidates),
         "completed_count": 0, "invalid_response_count": 0, "candidates": [],
         "token_usage": {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
@@ -211,7 +224,7 @@ def main():
     for index, candidate in enumerate(candidates, 1):
         key_id = (round(float(candidate["start"]), 2), round(float(candidate["end"]), 2))
         baseline = baseline_by_key.get(key_id, {})
-        payload, used_words = build_prompt(candidate, words, baseline, args.max_input_estimate)
+        payload, opening_words, ending_words = build_prompt(candidate, words, baseline, args.max_input_estimate)
         estimate = estimate_tokens(json.dumps(payload, ensure_ascii=False))
         print(f"[NVIDIA {MODEL}] Candidate {index}/{len(candidates)} input_estimate={estimate}; sending.", flush=True)
         try:
@@ -219,18 +232,32 @@ def main():
             decision = str(answer["decision"]).lower()
             proposed_start, proposed_end = float(answer["start"]), float(answer["end"])
             reasons = []
-            original_start, original_end = float(candidate["start"]), float(candidate["end"])
+            # Apply model decisions to the previous refiner's window.
+            original_start = float(baseline.get("start", candidate["start"]))
+            original_end = float(baseline.get("end", candidate["end"]))
+            opening_class = str(answer["opening"]).lower()
+            ending_class = str(answer["ending"]).lower()
             if decision == "adjust":
-                snapped_start = nearest_word_boundary(proposed_start, used_words, "start")
-                snapped_end = nearest_word_boundary(proposed_end, used_words, "end")
+                snapped_start = nearest_word_boundary(proposed_start, opening_words, "start")
+                snapped_end = nearest_word_boundary(proposed_end, ending_words, "end")
                 if snapped_start is None or snapped_end is None:
-                    decision = "review"; reasons.append("model_boundary_not_near_word_timestamp")
+                    decision = "review"; reasons.append("model_boundary_not_near_correct_edge_word_timestamp")
                 else:
                     proposed_start, proposed_end = snapped_start, snapped_end
                     if proposed_start < original_start-12.0 or proposed_end > original_end+12.0:
                         decision = "review"; reasons.append("proposed_extension_exceeds_12_second_safety_limit")
                     if proposed_end <= proposed_start or proposed_end-proposed_start > 90.0:
                         decision = "review"; reasons.append("proposed_duration_invalid_or_over_90_seconds")
+                    if opening_class in {"mid_sentence", "fragment"} and proposed_start >= original_start-0.05:
+                        decision = "review"; reasons.append("incomplete_opening_not_extended_earlier")
+                    if ending_class in {"mid_sentence", "fragment"} and proposed_end <= original_end+0.05:
+                        decision = "review"; reasons.append("incomplete_ending_not_extended_later")
+                    if abs(proposed_start-original_start) <= 0.05 and abs(proposed_end-original_end) <= 0.05:
+                        decision = "review"; reasons.append("adjust_decision_did_not_change_any_boundary")
+            elif decision == "keep":
+                if opening_class in {"mid_sentence", "fragment"} or ending_class in {"mid_sentence", "fragment"}:
+                    decision = "review"
+                    reasons.append("keep_decision_conflicts_with_incomplete_edge_classification")
             if decision != "adjust":
                 proposed_start, proposed_end = original_start, original_end
             usage = diagnostics.get("usage") or {}
@@ -243,7 +270,7 @@ def main():
                              "start": baseline.get("start"), "end": baseline.get("end")},
                 "model_result": {
                     "decision": decision, "start": round(proposed_start, 3), "end": round(proposed_end, 3),
-                    "opening": str(answer["opening"]).lower(), "ending": str(answer["ending"]).lower(),
+                    "opening": opening_class, "ending": ending_class,
                     "reason": str(answer["reason"])[:700], "validation_reasons": reasons,
                     "api_diagnostics": diagnostics
                 },
