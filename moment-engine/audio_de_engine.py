@@ -84,16 +84,16 @@ def call_nvidia(audio_path, transcript, key, top_k=5, timeout=1800):
         raise ValueError("NVIDIA_API_KEY is missing")
     words = valid_words(transcript)
     duration = float(transcript.get("duration_seconds") or words[-1]["end"])
-    if duration <= 0 or duration > 3600:
-        raise ValueError(f"Audio duration must be <=3600 seconds; got {duration:.2f}")
+    if duration <= 0:
+        raise ValueError(f"Audio duration must be positive; got {duration:.2f}")
     mime = {".mp3":"audio/mpeg", ".wav":"audio/wav", ".flac":"audio/flac"}.get(audio_path.suffix.lower())
     if not mime:
         raise ValueError("Audio must be MP3, WAV, or FLAC")
     audio = base64.b64encode(audio_path.read_bytes()).decode("ascii")
     payload = {"model":MODEL,"messages":[{"role":"user","content":[
         {"type":"text","text":make_prompt(words,duration,top_k)},
-        {"type":"audio_url","audio_url":{"url":f"data:{mime};base64,{audio}"}}
-    ]}],"max_tokens":16384,"thinking_token_budget":9216,"chat_template_kwargs":{"enable_thinking":True,"reasoning_budget":8192},"temperature":0.2,"top_p":0.9,"stream":False}
+        {"type":"input_audio","input_audio":{"data":audio,"format":audio_path.suffix.lower().lstrip(".")}}
+    ]}],"max_tokens":20480,"thinking_token_budget":17408,"chat_template_kwargs":{"enable_thinking":True,"reasoning_budget":16384},"temperature":0.6,"top_p":0.95,"stream":False}
     req = urllib.request.Request(ENDPOINT,data=json.dumps(payload).encode(),
         headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"})
     try:
