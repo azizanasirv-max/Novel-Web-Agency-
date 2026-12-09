@@ -91,17 +91,33 @@ def find_quote(words, quote, near_seconds=None):
             pass
     return matches[0]
 
+def response_text(content):
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "\n".join(parts)
+    return ""
+
 def parse_json(text):
     raw = (text or "").strip()
-    if raw.startswith("\`\`\`"):
-        raw = re.sub(r"^\`\`\`(?:json)?\s*|\s*\`\`\`$", "", raw, flags=re.I)
+    if raw.startswith("```"):
+        raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw, flags=re.I)
     try:
         obj = json.loads(raw)
     except json.JSONDecodeError:
         m = re.search(r"\{.*\}", raw, flags=re.S)
         if not m:
             raise ValueError("Model response contained no JSON object")
-        obj = json.loads(m.group(0))
+        try:
+            obj = json.loads(m.group(0))
+        except json.JSONDecodeError as exc:
+            raise ValueError("Model response contained malformed JSON") from exc
     if not isinstance(obj, dict) or not isinstance(obj.get("moments"), list):
         raise ValueError("Model JSON must contain a moments array")
     return obj
@@ -129,9 +145,7 @@ Return only JSON: {{"moments":[{{"rank":1,"title":"...","proposed_start_seconds"
 CHUNK-RELATIVE TIMESTAMPED TRANSCRIPT:
 {transcript}"""
 
-def call_nvidia(audio_path, words, duration, key, top_k=8, timeout=1800):
-    if not key:
-        raise ValueError("NVIDIA_API_KEY is missing")
+def _nvidia_attempt(audio_path, words, duration, key, top_k, timeout, thinking):
     mime = {".mp3":"audio/mpeg", ".wav":"audio/wav", ".flac":"audio/flac"}.get(audio_path.suffix.lower())
     if not mime:
         raise ValueError("Audio must be MP3, WAV, or FLAC")
@@ -139,11 +153,12 @@ def call_nvidia(audio_path, words, duration, key, top_k=8, timeout=1800):
     payload = {"model":MODEL,"messages":[{"role":"user","content":[
         {"type":"text","text":make_prompt(words,duration,top_k)},
         {"type":"audio_url","audio_url":{"url":f"data:{mime};base64,{audio}"}}
-    ]}],"max_tokens":20480,"reasoning_budget":16384,
-       "chat_template_kwargs":{"enable_thinking":True,"reasoning_budget":16384},
+    ]}],"max_tokens":16384 if thinking else 8192,
+       "reasoning_budget":12288 if thinking else -1,
+       "chat_template_kwargs":{"enable_thinking":thinking},
        "temperature":0.6,"top_p":0.95,"stream":False}
     req = urllib.request.Request(ENDPOINT,data=json.dumps(payload).encode(),
-        headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"})
+        headers={"Authorization":f"Bearer {key}","Content-Type":"application/json","Accept":"application/json"})
     try:
         with urllib.request.urlopen(req,timeout=timeout) as response:
             result=json.loads(response.read().decode())
@@ -151,13 +166,47 @@ def call_nvidia(audio_path, words, duration, key, top_k=8, timeout=1800):
         raise RuntimeError(f"NVIDIA NIM HTTP {exc.code}: {exc.read().decode(errors='replace')[:1200]}") from exc
     except (urllib.error.URLError,TimeoutError) as exc:
         raise RuntimeError(f"NVIDIA NIM request failed: {exc}") from exc
+    choices=result.get("choices") or []
+    if not choices or not isinstance(choices[0],dict):
+        raise ValueError("NVIDIA response contained no completion choice")
+    choice=choices[0]
+    message=choice.get("message") or {}
+    content=response_text(message.get("content"))
+    finish=choice.get("finish_reason","unknown")
+    usage=result.get("usage",{})
+    if not content.strip():
+        raise ValueError(
+            f"NVIDIA returned empty assistant content (finish_reason={finish}, "
+            f"completion_tokens={usage.get('completion_tokens','unknown')}, "
+            f"message_fields={','.join(sorted(message.keys())) or 'none'})"
+        )
     try:
-        content=result["choices"][0]["message"]["content"]
-    except (KeyError,IndexError,TypeError) as exc:
-        raise RuntimeError("NVIDIA response missing message content") from exc
-    obj=parse_json(content)
-    obj["model"]=result.get("model",MODEL); obj["usage"]=result.get("usage",{})
+        obj=parse_json(content)
+    except ValueError as exc:
+        raise ValueError(
+            f"NVIDIA returned non-JSON assistant content (finish_reason={finish}, "
+            f"completion_tokens={usage.get('completion_tokens','unknown')}): {exc}"
+        ) from exc
+    obj["model"]=result.get("model",MODEL)
+    obj["usage"]=usage
+    obj["finish_reason"]=finish
     return obj
+
+def call_nvidia(audio_path, words, duration, key, top_k=8, timeout=1800):
+    if not key:
+        raise ValueError("NVIDIA_API_KEY is missing")
+    errors = []
+    for thinking, label in ((True, "reasoning"), (False, "direct JSON fallback")):
+        try:
+            result = _nvidia_attempt(audio_path, words, duration, key, top_k, timeout, thinking)
+            if not thinking:
+                print("[AUDIO DE] Reasoning response was empty/invalid; direct JSON fallback succeeded.", flush=True)
+            return result
+        except ValueError as exc:
+            errors.append(f"{label}: {exc}")
+            if thinking:
+                print(f"[AUDIO DE] Warning: {errors[-1]}; retrying the same chunk with reasoning disabled.", flush=True)
+    raise RuntimeError("NVIDIA failed to return usable JSON after fallback. " + " | ".join(errors))
 
 def extract_chunk(full_audio, destination, start, duration):
     command = ["ffmpeg","-hide_banner","-nostdin","-loglevel","error","-y",
