@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Candidate-by-candidate GPT-OSS 120B boundary reasoning through Groq.
 
+The workflow supplies the repository secret as GROQ_API_KEY.
+
 Only sends a small timestamped transcript excerpt around each candidate. Requests
 are strictly sequential. No audio/video is uploaded and no full-transcript prompt
 is constructed.
