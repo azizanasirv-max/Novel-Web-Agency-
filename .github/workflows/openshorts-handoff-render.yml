@@ -89,6 +89,19 @@ jobs:
           python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
           python -m unittest discover -s moment-engine/tests -p 'test_hybrid_moment_engine.py' -v
           python -m unittest discover -s moment-engine/tests -p 'test_nvidia_editorial_reasoner.py' -v
+          PYTHONPATH=moment-engine python - <<'PY'
+          from nvidia_editorial_reasoner import _candidate_text
+          words = [
+              {"start": 9.5, "end": 9.9, "text": "context-before"},
+              {"start": 10.0, "end": 11.0, "text": "inside-start."},
+              {"start": 19.0, "end": 20.0, "text": "inside-end."},
+              {"start": 20.1, "end": 20.5, "text": "context-after"},
+          ]
+          text, inside, context = _candidate_text({"start": 10.0, "end": 20.0}, words)
+          assert text == "inside-start. inside-end.", text
+          assert len(inside) == 2 and len(context) == 4
+          print("PASS: NVIDIA sees only in-window transcript for editorial scoring; outside words remain labeled boundary context.")
+          PY
 
       - name: Reassess up to 12 candidates with NVIDIA (reuse discovery, transcript and repaired boundaries)
         env:
