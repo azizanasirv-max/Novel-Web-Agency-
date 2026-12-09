@@ -106,7 +106,7 @@ def _request(api_key: str, payload: dict[str, Any], timeout: int = 150) -> tuple
     return result, {"model":data.get("model"),"response_id":data.get("id"),"usage":data.get("usage",{}),"finish_reason":choice.get("finish_reason")}
 
 def evaluate(discovery: dict[str, Any], transcript: dict[str, Any], api_key: str,
-             max_candidates: int = MAX_CANDIDATES) -> dict[str, Any]:
+             max_candidates: int = MAX_CANDIDATES, baseline: dict[str, Any] | None = None) -> dict[str, Any]:
     if not api_key:
         raise ValueError("NVIDIA_API_KEY is missing")
     words = _words(transcript)
@@ -114,22 +114,31 @@ def evaluate(discovery: dict[str, Any], transcript: dict[str, Any], api_key: str
         raise ValueError("Transcript contains no valid word-level timestamps")
     candidates = sorted(discovery.get("candidates",[]),
                         key=lambda c: float(c.get("combined_score",c.get("score",0)) or 0), reverse=True)[:max_candidates]
+    baseline_by_key = {}
+    for item in (baseline or {}).get("ranked_candidates", []):
+        original = item.get("candidate", {})
+        try:
+            baseline_by_key[(round(float(original["start"]), 2), round(float(original["end"]), 2))] = item
+        except (KeyError, TypeError, ValueError):
+            continue
     if not candidates:
         raise ValueError("Discovery contains no candidates")
     output = {"schema_version":"1.0","provider":"NVIDIA NIM","model":MODEL,
               "candidate_limit":max_candidates,"requested_count":len(candidates),
               "success_count":0,"error_count":0,"results":[],"token_usage":{"prompt_tokens":0,"completion_tokens":0,"total_tokens":0}}
     for index,candidate in enumerate(candidates,1):
-        s,e=float(candidate["start"]),float(candidate["end"])
-        text, excerpt = _candidate_text(candidate,words)
+        repaired = baseline_by_key.get((round(float(candidate["start"]), 2), round(float(candidate["end"]), 2)), {})
+        s,e=float(repaired.get("start",candidate["start"])),float(repaired.get("end",candidate["end"]))
+        current_window = dict(candidate, start=s, end=e)
+        text, excerpt = _candidate_text(current_window,words)
         if not text:
             output["error_count"] += 1
             output["results"].append({"candidate":candidate,"status":"error","error":"no_transcript_excerpt"})
             continue
-        payload = {"candidate_window":{"start":s,"end":e,"duration":round(e-s,3)},
+        payload = {"discovery_candidate_window":{"start":float(candidate["start"]),"end":float(candidate["end"])},\n                   "candidate_window_to_assess":{"start":s,"end":e,"duration":round(e-s,3)},
                    "candidate_transcript":text,
                    "timestamped_context":[{"start":round(w["start"],2),"end":round(w["end"],2),"text":w["text"]} for w in excerpt],
-                   "instruction":"Score this candidate editorially and check whether its two edges are complete. Keep the proposed window unless a real boundary defect is present."}
+                   "instruction":"Score the candidate_window_to_assess (already repaired by the deterministic transcript engine), not the raw discovery window. Check both edges and only adjust if a genuine defect remains."}
         try:
             answer,diag = _request(api_key,payload)
             decision = answer["decision"]
