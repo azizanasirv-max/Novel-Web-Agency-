@@ -1,5 +1,5 @@
-name: AUDIO DE Engine - NVIDIA Audio Moment Discovery
-# Isolated experiment: split cached source audio into overlapping sub-10-minute requests.
+name: AUDIO DE Engine - NVIDIA Long-Context Transcript Discovery
+# Isolated experiment: analyze the complete timestamped Whisper transcript in one long-context request.
 on:
   push:
     branches:
@@ -38,10 +38,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install FFmpeg
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ffmpeg
       - name: Download existing Whisper transcript
         uses: actions/download-artifact@v4
         with:
@@ -56,35 +52,22 @@ jobs:
           path: downloads
           run-id: ${{ inputs.source_cache_run_id || '48106155319' }}
           github-token: ${{ github.token }}
-      - name: Validate source and transcript
+      - name: Validate cached source and transcript
         run: |
           set -euo pipefail
           test -s baseline/moment-transcript.json
           test -s downloads/source-video.mp4
-          DURATION="$(ffprobe -v error -show_entries format=duration -of csv=p=0 downloads/source-video.mp4)"
-          python - "$DURATION" <<'PY'
-          import sys
-          duration = float(sys.argv[1])
-          if not 0 < duration <= 3600:
-              raise SystemExit(f"Source must be <=3600 seconds; found {duration:.2f}s")
-          print(f"Source duration: {duration:.2f}s")
-          PY
+          ls -lh baseline/moment-transcript.json downloads/source-video.mp4
       - name: Run isolated AUDIO DE tests
         run: python -m unittest discover -s moment-engine/tests -p 'test_audio_de_engine.py' -v
-      - name: Extract mono 16kHz MP3 from cached source
-        run: |
-          set -euo pipefail
-          ffmpeg -hide_banner -nostdin -y -i downloads/source-video.mp4 -vn -ac 1 -ar 16000 -b:a 48k -map_metadata -1 audio-de-input.mp3
-          test -s audio-de-input.mp3
-          ls -lh audio-de-input.mp3
-      - name: Analyze overlapping audio chunks with NVIDIA Nemotron Omni
+      - name: Analyze complete Whisper transcript with Nemotron 3 Ultra
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           PYTHONPATH: moment-engine
         run: |
           set -euo pipefail
-          python moment-engine/audio_de_engine.py --audio audio-de-input.mp3 --transcript baseline/moment-transcript.json --source-video downloads/source-video.mp4 --top-k 5 --chunk-seconds 480 --overlap-seconds 30 --chunk-dir audio-de-chunks --output audio-de-results.json --handoff openshorts-handoff.json
-      - name: Upload split audio and AUDIO DE outputs
+          python moment-engine/audio_de_engine.py --transcript baseline/moment-transcript.json --source-video downloads/source-video.mp4 --top-k 5 --output audio-de-results.json --handoff openshorts-handoff.json
+      - name: Upload AUDIO DE outputs
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -92,6 +75,5 @@ jobs:
           path: |
             audio-de-results.json
             openshorts-handoff.json
-            audio-de-chunks/*.mp3
           if-no-files-found: ignore
           retention-days: 7
