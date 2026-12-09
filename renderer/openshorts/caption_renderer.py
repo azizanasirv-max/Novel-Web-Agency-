@@ -97,7 +97,7 @@ def build_ass(words: list[dict], *, title: str = "", caption_style: str = "karao
         f"PlayResY: {height}", "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Caption,DejaVu Sans,58,&H0000FFFF,&H00FFFFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,4,1,{caption_alignment},72,72,{300 if caption_position == hook_position else 150},1",
+        f"Style: Caption,DejaVu Sans,58,&H00FFFFFF,&H0000FFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,4,1,{caption_alignment},72,72,{300 if caption_position == hook_position else 150},1",
         f"Style: Hook,DejaVu Sans,62,&H00FFFFFF,&H0000FFFF,&H00101010,&H90000000,-1,0,0,0,100,100,0,0,3,2,1,{hook_alignment},70,70,100,1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
