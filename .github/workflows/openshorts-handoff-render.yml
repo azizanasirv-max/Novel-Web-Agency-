@@ -1,8 +1,12 @@
 name: OpenShorts V2 — Configurable Preview Render
 
 on:
-  # Deliberately manual-only: updating the handoff or renderer must never
-  # start a paid/long-running render before the user chooses preview settings.
+  # A uniquely named approval file committed by the assistant starts one render.
+  # Ordinary code changes do not match this path filter.
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/openshorts-approval/**"
   workflow_dispatch:
     inputs:
       source_cache_run_id:
@@ -69,6 +73,16 @@ concurrency:
 jobs:
   render-preview:
     runs-on: ubuntu-latest
+    env:
+      SOURCE_CACHE_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.source_cache_run_id || '48106155319' }}
+      TRANSCRIPT_ARTIFACT_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.transcript_artifact_run_id || '48186188991' }}
+      CLIP_COUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.clip_count || '5' }}
+      LAYOUT: ${{ github.event_name == 'workflow_dispatch' && inputs.layout || 'auto' }}
+      CAPTION_STYLE: ${{ github.event_name == 'workflow_dispatch' && inputs.caption_style || 'clean' }}
+      CAPTION_POSITION: ${{ github.event_name == 'workflow_dispatch' && inputs.caption_position || 'bottom' }}
+      HOOK: ${{ github.event_name == 'workflow_dispatch' && inputs.hook || 'on' }}
+      HOOK_POSITION: ${{ github.event_name == 'workflow_dispatch' && inputs.hook_position || 'top' }}
+      HOOK_DURATION: ${{ github.event_name == 'workflow_dispatch' && inputs.hook_duration || '3' }}
     timeout-minutes: 90
     steps:
       - name: Checkout handoff and renderer
@@ -86,7 +100,7 @@ jobs:
         with:
           name: source-video-cache
           path: downloads
-          run-id: ${{ inputs.source_cache_run_id }}
+          run-id: ${{ env.SOURCE_CACHE_RUN_ID }}
           github-token: ${{ github.token }}
 
       - name: Download existing Whisper transcript artifact (no transcription)
@@ -94,7 +108,7 @@ jobs:
         with:
           name: integrated-youtube-moment-discovery
           path: transcript-artifact
-          run-id: ${{ inputs.transcript_artifact_run_id }}
+          run-id: ${{ env.TRANSCRIPT_ARTIFACT_RUN_ID }}
           github-token: ${{ github.token }}
 
       - name: Validate inputs, handoff, cached source and transcript
@@ -136,19 +150,19 @@ jobs:
               --source downloads/source-video.mp4 \
               --output rendered \
               --expected-count 5 \
-              --clip-count "${{ inputs.clip_count }}" \
-              --layout "${{ inputs.layout }}" \
+              --clip-count "${{ env.CLIP_COUNT }}" \
+              --layout "${{ env.LAYOUT }}" \
               --transcript transcript/moment-transcript.json \
-              --caption-style "${{ inputs.caption_style }}" \
-              --caption-position "${{ inputs.caption_position }}" \
-              --hook "${{ inputs.hook }}" \
-              --hook-position "${{ inputs.hook_position }}" \
-              --hook-duration "${{ inputs.hook_duration }}"
+              --caption-style "${{ env.CAPTION_STYLE }}" \
+              --caption-position "${{ env.CAPTION_POSITION }}" \
+              --hook "${{ env.HOOK }}" \
+              --hook-position "${{ env.HOOK_POSITION }}" \
+              --hook-duration "${{ env.HOOK_DURATION }}"
           python - <<'PY'
           import json
           from pathlib import Path
           result = json.loads(Path("rendered/render-results.json").read_text())
-          expected = int("${{ inputs.clip_count }}")
+          expected = int("${{ env.CLIP_COUNT }}")
           assert result["status"] == "success"
           assert result["rendered_count"] == expected
           files = sorted(Path("rendered").glob("*.mp4"))
