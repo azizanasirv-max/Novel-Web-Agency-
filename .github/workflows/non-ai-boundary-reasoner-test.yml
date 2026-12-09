@@ -1,4 +1,5 @@
 name: Experimental — Non-AI Boundary Reasoning Comparison
+# Re-run comparison after fixing transcript-text construction order.
 
 on:
   push:
