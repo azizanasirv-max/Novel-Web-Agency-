@@ -46,11 +46,11 @@ class NvidiaEditorialTests(unittest.TestCase):
             "subscores": {"hook_strength": 9}, "opening": "complete",
             "ending": "complete", "reason": "Strong complete thought"
         }]}
-        manifest = combine_nvidia_and_build_manifest(engine, assessment, "source.mp4", 5)
+        transcript = {"words": [\n            {"start": 10.0, "end": 12.0, "text": "This"},\n            {"start": 12.0, "end": 14.0, "text": "is"},\n            {"start": 14.0, "end": 17.0, "text": "a"},\n            {"start": 17.0, "end": 20.0, "text": "complete"},\n            {"start": 20.0, "end": 25.0, "text": "thought."}\n        ]}\n        manifest = combine_nvidia_and_build_manifest(engine, assessment, "source.mp4", transcript, 5)
         self.assertEqual(manifest["selected_count"], 1)
         self.assertEqual(manifest["clips"][0]["clip_id"], "clip_01")
         assessment["results"][0]["decision"] = "review"
-        rejected = combine_nvidia_and_build_manifest(engine, assessment, "source.mp4", 5)
+        rejected = combine_nvidia_and_build_manifest(engine, assessment, "source.mp4", transcript, 5)
         self.assertEqual(rejected["selected_count"], 0)
 
 
