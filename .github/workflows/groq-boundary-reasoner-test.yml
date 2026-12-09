@@ -39,7 +39,7 @@ jobs:
           test -s baseline/refined-moments.json
       - name: Run GPT-OSS 120B sequential candidate reasoning
         env:
-          GROQ_API_KEY: ${{ secrets.GROK }}
+          GROQ_API_KEY: ${{ secrets.GROK || secrets.GROQ }}
         run: |
           set -euo pipefail
           python moment-engine/groq_boundary_reasoner.py \
