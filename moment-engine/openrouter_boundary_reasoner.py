@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+MODEL = "nvidia/nemotron-3-ultra:free"
 MAX_CONTEXT_TOKENS = 1000000
 MAX_COMPLETION_TOKENS = 65536
 REQUEST_COMPLETION_CAP = 2000
