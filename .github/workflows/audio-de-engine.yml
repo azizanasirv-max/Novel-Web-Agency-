@@ -1,0 +1,89 @@
+name: AUDIO DE Engine - NVIDIA Audio Moment Discovery
+on:
+  workflow_dispatch:
+    inputs:
+      discovery_run_id:
+        description: Existing run containing Whisper transcript artifact
+        required: true
+        type: string
+        default: "48186188991"
+      source_cache_run_id:
+        description: Existing run containing cached MP4 artifact
+        required: true
+        type: string
+        default: "48106155319"
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: audio-de-engine-experiment
+  cancel-in-progress: false
+jobs:
+  audio-de:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout isolated engine branch
+        uses: actions/checkout@v4
+        with:
+          ref: reframe-v2-integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+      - name: Download existing Whisper transcript
+        uses: actions/download-artifact@v4
+        with:
+          name: integrated-youtube-moment-discovery
+          path: baseline
+          run-id: ${{ inputs.discovery_run_id }}
+          github-token: ${{ github.token }}
+      - name: Reuse cached source MP4 without YouTube download
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: downloads
+          run-id: ${{ inputs.source_cache_run_id }}
+          github-token: ${{ github.token }}
+      - name: Validate source and one-hour model duration
+        run: |
+          set -euo pipefail
+          test -s baseline/moment-transcript.json
+          test -s downloads/source-video.mp4
+          DURATION="$(ffprobe -v error -show_entries format=duration -of csv=p=0 downloads/source-video.mp4)"
+          python - "$DURATION" <<'PY'
+          import sys
+          duration = float(sys.argv[1])
+          if not 0 < duration <= 3600:
+              raise SystemExit(f"Audio must be <=3600 seconds; source is {duration:.2f}s")
+          print(f"Source duration: {duration:.2f}s")
+          PY
+      - name: Run isolated AUDIO DE tests
+        run: python -m unittest discover -s moment-engine/tests -p 'test_audio_de_engine.py' -v
+      - name: Extract compact mono MP3 from cached source
+        run: |
+          set -euo pipefail
+          ffmpeg -hide_banner -nostdin -y -i downloads/source-video.mp4 -vn -ac 1 -ar 16000 -b:a 48k -map_metadata -1 audio-de-input.mp3
+          test -s audio-de-input.mp3
+          ls -lh audio-de-input.mp3
+      - name: Run NVIDIA Nemotron Omni on source audio
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          PYTHONPATH: moment-engine
+        run: |
+          set -euo pipefail
+          python moment-engine/audio_de_engine.py --audio audio-de-input.mp3 --transcript baseline/moment-transcript.json --source-video downloads/source-video.mp4 --top-k 5 --output audio-de-results.json --handoff openshorts-handoff.json
+      - name: Upload AUDIO DE outputs and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: audio-de-engine-results
+          path: |
+            audio-de-results.json
+            openshorts-handoff.json
+            audio-de-input.mp3
+          if-no-files-found: ignore
+          retention-days: 7
