@@ -50,7 +50,7 @@ def build_prompt(candidate: dict[str, Any], words: list[dict[str, Any]],
     ending = [w for w in words if w["end"] >= end-EDGE_CONTEXT_SECONDS and w["start"] <= end+EDGE_CONTEXT_SECONDS]
     def render(items):
         return "\n".join(f'{w["start"]:.2f}\\t{w["end"]:.2f}\\t{w["text"]}' for w in items)
-    excerpt = "OPENING EDGE\\n" + render(opening) + "\\n\\nENDING EDGE\\n" + render(ending)
+    excerpt = "OPENING EDGE\n" + render(opening) + "\n\nENDING EDGE\n" + render(ending)
     payload = {
         "candidate_start": start, "candidate_end": end,
         "transcript_excerpt": excerpt,
@@ -101,7 +101,6 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
         ],
         "temperature": 0.1,
         "max_tokens": REQUEST_COMPLETION_CAP,
-        "reasoning_effort": "high",
         "response_format": {"type": "json_object"}
     }
     req = urllib.request.Request(API_URL, data=json.dumps(body).encode(),
