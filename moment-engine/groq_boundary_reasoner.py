@@ -86,6 +86,11 @@ def build_prompt(candidate:dict[str,Any], words:list[dict[str,Any]], baseline:di
     }
     return payload,selected
 
+class GroqRateLimit(RuntimeError):
+    def __init__(self, retry_after: str, detail: str):
+        self.retry_after = retry_after
+        super().__init__(f"Groq rate limit (429); retry-after={retry_after}; {detail}")
+
 def request_groq(api_key:str, user_payload:dict[str,Any], timeout:int=90):
     body={
       "model":MODEL,
@@ -114,7 +119,7 @@ def request_groq(api_key:str, user_payload:dict[str,Any], timeout:int=90):
         detail=exc.read().decode(errors="replace")[:1200]
         if exc.code==429:
             retry=exc.headers.get("retry-after","")
-            raise RuntimeError(f"Groq rate limit (429); retry-after={retry}; {detail}") from exc
+            raise GroqRateLimit(retry, detail) from exc
         raise RuntimeError(f"Groq API HTTP {exc.code}: {detail}") from exc
     content=result["choices"][0]["message"].get("content") or "{}"
     parsed=json.loads(content)
@@ -162,7 +167,23 @@ def main():
         if estimate>args.max_input_estimate:
             raise RuntimeError(f"Candidate {index} prompt still exceeds safe input estimate: {estimate}")
         print(f"[Groq 120B] Candidate {index}/{output['candidate_count']} input_estimate={estimate}; sending one request.",flush=True)
-        answer,usage,headers=request_groq(key,payload)
+        # Groq on-demand tier has a rolling TPM window. Respect Retry-After
+        # instead of aborting the experiment when a request exceeds the window.
+        for attempt in range(1,7):
+            try:
+                answer,usage,headers=request_groq(key,payload)
+                break
+            except GroqRateLimit as exc:
+                if attempt == 6:
+                    raise RuntimeError(f"Rate limit persisted after 5 waits: {exc}") from exc
+                try:
+                    wait_seconds=max(1.0,float(exc.retry_after))
+                except (TypeError,ValueError):
+                    wait_seconds=min(60.0,15.0 * attempt)
+                wait_seconds += 2.0  # small cushion for the rolling TPM window
+                print(f"[Groq 120B] Rate limited; waiting {wait_seconds:.0f}s before retry "
+                      f"({attempt}/5). Candidate {index} will not be skipped.",flush=True)
+                time.sleep(wait_seconds)
         try:
             decision=str(answer.get("decision","review")).lower()
             proposed_start=float(answer.get("start",candidate["start"]))
