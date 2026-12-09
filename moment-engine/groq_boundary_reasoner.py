@@ -16,6 +16,7 @@ MAX_CONTEXT_TOKENS = 131072
 MAX_COMPLETION_TOKENS = 65536
 REQUEST_COMPLETION_CAP = 2000
 SAFE_INPUT_ESTIMATE = 7000
+EDGE_CONTEXT_SECONDS = 18.0
 
 SYSTEM = """You are a precise spoken-language clip-boundary editor.
 Your ONLY task is to decide whether a proposed clip starts or ends MID-SENTENCE
@@ -55,36 +56,31 @@ def estimate_tokens(text: str) -> int:
     # Conservative rough estimate; actual usage is recorded from Groq response.
     return max(1,(len(text.encode("utf-8"))+2)//3)
 
-def context_for(words:list[dict[str,Any]], start:float, end:float, margin:float=15.0):
-    lo,hi=start-margin,end+margin
-    selected=[w for w in words if w["end"]>=lo and w["start"]<=hi]
-    return selected
+def context_for(words:list[dict[str,Any]], start:float, end:float, margin:float=18.0):
+    # Send only the two edge neighborhoods, never the entire candidate transcript.
+    ranges=[(start-margin,start+margin),(end-margin,end+margin)]
+    return [w for w in words if any(w["end"]>=lo and w["start"]<=hi for lo,hi in ranges)]
 
 def build_prompt(candidate:dict[str,Any], words:list[dict[str,Any]], baseline:dict[str,Any], max_input:int):
     s,e=float(candidate["start"]),float(candidate["end"])
-    margin=15.0
-    selected=context_for(words,s,e,margin)
+    selected=context_for(words,s,e)
+    opening=[w for w in selected if w["end"]>=s-18 and w["start"]<=s+18]
+    ending=[w for w in selected if w["end"]>=e-18 and w["start"]<=e+18]
     def render(ws):
-        return "\n".join(f'{w["start"]:.2f}\t{w["end"]:.2f}\t{w["text"]}' for w in ws)
-    excerpt=render(selected)
-    while estimate_tokens(excerpt)+900 > max_input and margin>0:
-        margin=max(0,margin/2)
-        selected=context_for(words,s,e,margin)
-        excerpt=render(selected)
+        return "\\n".join(f'{w["start"]:.2f}\\t{w["end"]:.2f}\\t{w["text"]}' for w in ws)
+    excerpt="OPENING EDGE\\n"+render(opening)+"\\n\\nENDING EDGE\\n"+render(ending)
     if estimate_tokens(excerpt)+900 > max_input:
-        # Keep the candidate's own transcript intact; context outside it is optional.
-        selected=[w for w in words if w["end"]>=s and w["start"]<=e]
-        excerpt=render(selected)
-    base_window=baseline.get("refined_window") or {}
+        raise RuntimeError("Edge transcript excerpt exceeds safe input estimate; reduce edge context instead of sending a full transcript.")
     payload={
       "candidate_start":s,"candidate_end":e,
-      "candidate_text":candidate.get("text",""),
-      "previous_refiner_window":base_window,
+      "candidate_text_opening":" ".join(w["text"] for w in opening),
+      "candidate_text_ending":" ".join(w["text"] for w in ending),
+      "previous_refiner_window":{"start":baseline.get("start"),"end":baseline.get("end")},
       "previous_refiner_status":baseline.get("validation",{}).get("status"),
       "previous_refiner_reasons":baseline.get("validation",{}).get("reasons",[]),
-      "transcript_excerpt_format":"start_seconds<TAB>end_seconds<TAB>word",
+      "transcript_excerpt_format":"start_seconds<TAB>end_seconds<TAB>word; opening and ending regions are separate",
       "transcript_excerpt":excerpt,
-      "instructions":"Inspect only whether these exact candidate edges cut a sentence/thought. Return start/end from word timestamps. Keep unless a genuine mid-sentence or unintelligible fragment defect exists."
+      "instructions":"Evaluate opening and ending independently. Do not demand missing prior context. A natural complete opening like 'I remember...' is fine. Identify only mid-sentence cuts or an unfinished thought that makes speech unintelligible. Suggest minimal boundary adjustments from supplied word timestamps; otherwise keep."
     }
     return payload,selected
 
@@ -97,7 +93,7 @@ def request_groq(api_key:str, user_payload:dict[str,Any], timeout:int=90):
       ],
       "temperature":0.1,
       "max_completion_tokens":REQUEST_COMPLETION_CAP,
-      "reasoning_effort":"low",
+      "reasoning_effort":"medium",
       "response_format":{"type":"json_object"}
     }
     data=json.dumps(body).encode()
