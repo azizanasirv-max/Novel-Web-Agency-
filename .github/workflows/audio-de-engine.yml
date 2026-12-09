@@ -1,5 +1,12 @@
 name: AUDIO DE Engine - NVIDIA Audio Moment Discovery
 on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - "moment-engine/audio_de_engine.py"
+      - "moment-engine/tests/test_audio_de_engine.py"
+      - ".github/workflows/audio-de-engine.yml"
   workflow_dispatch:
     inputs:
       discovery_run_id:
@@ -39,14 +46,14 @@ jobs:
         with:
           name: integrated-youtube-moment-discovery
           path: baseline
-          run-id: ${{ inputs.discovery_run_id }}
+          run-id: ${{ inputs.discovery_run_id || '48186188991' }}
           github-token: ${{ github.token }}
       - name: Reuse cached source MP4 without YouTube download
         uses: actions/download-artifact@v4
         with:
           name: source-video-cache
           path: downloads
-          run-id: ${{ inputs.source_cache_run_id }}
+          run-id: ${{ inputs.source_cache_run_id || '48106155319' }}
           github-token: ${{ github.token }}
       - name: Validate source and one-hour model duration
         run: |
