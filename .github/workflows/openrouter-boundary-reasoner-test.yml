@@ -1,0 +1,60 @@
+name: OpenRouter Free Reasoning Model Boundary Experiment
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - moment-engine/openrouter_boundary_reasoner.py
+      - .github/workflows/openrouter-boundary-reasoner-test.yml
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: openrouter-boundary-experiment
+  cancel-in-progress: true
+
+jobs:
+  boundary-reasoning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: reframe-v2-integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download the existing 12-candidate transcript and baseline
+        uses: actions/download-artifact@v4
+        with:
+          name: integrated-youtube-moment-discovery
+          path: baseline
+          run-id: 48186188991
+          github-token: ${{ github.token }}
+      - name: Verify test inputs
+        run: |
+          set -euo pipefail
+          test -s baseline/moment-discovery-result.json
+          test -s baseline/moment-transcript.json
+          test -s baseline/refined-moments.json
+      - name: Run NVIDIA Nemotron 3 Super free reasoning model via OpenRouter
+        env:
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+        run: |
+          set -euo pipefail
+          python moment-engine/openrouter_boundary_reasoner.py \
+            --discovery baseline/moment-discovery-result.json \
+            --transcript baseline/moment-transcript.json \
+            --baseline baseline/refined-moments.json \
+            --output experimental/openrouter-nemotron-boundary-results.json
+      - name: Upload boundary reasoning results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openrouter-nemotron-boundary-experiment
+          path: experimental/openrouter-nemotron-boundary-results.json
+          if-no-files-found: ignore
+          retention-days: 14
