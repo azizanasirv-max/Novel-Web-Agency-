@@ -40,7 +40,7 @@ jobs:
           test -s baseline/moment-discovery-result.json
           test -s baseline/moment-transcript.json
           test -s baseline/refined-moments.json
-      - name: Run DeepSeek V4 Pro 0813 via NVIDIA NIM
+      - name: Run DeepSeek V4 Pro via NVIDIA NIM
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
@@ -49,12 +49,12 @@ jobs:
             --discovery baseline/moment-discovery-result.json \
             --transcript baseline/moment-transcript.json \
             --baseline baseline/refined-moments.json \
-            --output experimental/nvidia-deepseek-v4-pro-0813-boundary-results.json
+            --output experimental/nvidia-deepseek-v4-pro-boundary-results.json
       - name: Upload boundary reasoning results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: nvidia-deepseek-v4-pro-0813-boundary-experiment
-          path: experimental/openrouter-nemotron-nano-omni-boundary-results.json
+          name: nvidia-deepseek-v4-pro-boundary-experiment
+          path: experimental/nvidia-deepseek-v4-pro-boundary-results.json
           if-no-files-found: ignore
           retention-days: 14
