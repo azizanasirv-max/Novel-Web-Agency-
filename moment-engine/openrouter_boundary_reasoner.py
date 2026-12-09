@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Candidate-by-candidate NVIDIA Nemotron 3 Ultra boundary reasoning through OpenRouter.
+"""Candidate-by-candidate NVIDIA Nemotron 3 Nano Omni boundary reasoning through OpenRouter.
 
 The workflow supplies the repository secret as OPENROUTER_API_KEY.
 
@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL = "nvidia/nemotron-3-ultra:free"
-MAX_CONTEXT_TOKENS = 1000000
+MODEL = "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free"
+MAX_CONTEXT_TOKENS = 256000
 MAX_COMPLETION_TOKENS = 65536
 REQUEST_COMPLETION_CAP = 2000
 SAFE_INPUT_ESTIMATE = 7000
