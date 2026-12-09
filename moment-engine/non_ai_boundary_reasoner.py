@@ -85,6 +85,17 @@ def _ending_fragment(unit: dict[str,Any]) -> bool:
     toks=words(unit["text"])
     return bool(toks and (toks[-1] in WEAK_END or toks[-1] in AUX_END))
 
+def _intelligibility_flags(text: str) -> list[str]:
+    toks=words(text)
+    flags=[]
+    # Narrow malformed sequences observed in real candidate transcripts.
+    # Do not reject ordinary pronoun-led sentences such as "I remember..." or "He said...".
+    if len(toks)>=3 and toks[0] in {"he","she","it","they","this","that"} and toks[1] in {"over","across","in","at","on","to","of"}:
+        flags.append("possible_missing_verb_in_opening")
+    if len(toks)>=2 and toks[0]=="lets" and toks[1] in {"when","because","although","while","if"}:
+        flags.append("broken_conversational_transition")
+    return flags
+
 def refine_one(c:dict[str,Any], units:list[dict[str,Any]], duration:float,
                max_duration:float=90.0, max_extension_each_side:float=12.0)->dict[str,Any]:
     s,e=float(c["start"]),float(c["end"])
@@ -132,9 +143,10 @@ def refine_one(c:dict[str,Any], units:list[dict[str,Any]], duration:float,
     # context are not boundary defects unless they leave a syntactically cut sentence.
     duration_new=new_e-new_s
     issues=start_reasons+end_reasons
+    issues.extend(_intelligibility_flags(text))
     if duration_new>max_duration: issues.append("above_maximum_duration")
     if duration_new<=0: issues.append("invalid_refined_duration")
-    status="review" if any(x.endswith("_unresolved") or x.endswith("_exceeds_safe_extension") or x=="above_maximum_duration" for x in issues) else "pass"
+    status="review" if any(x.endswith("_unresolved") or x.endswith("_exceeds_safe_extension") or x in {"above_maximum_duration","possible_missing_verb_in_opening","broken_conversational_transition"} for x in issues) else "pass"
     # Compose only the words inside the final selected window.
     selected=[w for u in units if u["end"]>=new_s and u["start"]<=new_e for w in [u["text"]]]
     text=" ".join(selected)
