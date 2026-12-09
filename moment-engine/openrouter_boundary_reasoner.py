@@ -101,7 +101,7 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
         ],
         "temperature": 0.1,
         "max_tokens": REQUEST_COMPLETION_CAP,
-        "reasoning_effort": "low",
+        "reasoning_effort": "high",
         "response_format": {"type": "json_object"}
     }
     req = urllib.request.Request(API_URL, data=json.dumps(body).encode(),
@@ -126,6 +126,7 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
         "finish_reason": finish_reason,
         "model_returned": result.get("model"),
         "content_length": len(content) if isinstance(content, str) else 0,
+        "reasoning_content_length": len(message.get("reasoning_content") or "") if isinstance(message.get("reasoning_content"), str) else 0,
         "usage": usage,
         "response_id": result.get("id"),
         "request_id": headers.get("request-id") or headers.get("x-request-id")
