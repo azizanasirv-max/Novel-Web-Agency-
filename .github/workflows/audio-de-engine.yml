@@ -1,4 +1,5 @@
 name: AUDIO DE Engine - NVIDIA Audio Moment Discovery
+# Re-run trigger after isolated engine argument-alignment fix.
 on:
   push:
     branches:
