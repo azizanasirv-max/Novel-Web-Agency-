@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -226,8 +227,17 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     if source_has_audio and not captioned_audios:
                         raise RuntimeError(f"{clip_id}: caption pass lost audio")
                     _run(["ffmpeg", "-v", "error", "-i", str(captioned_path), "-f", "null", "-"])
-                    final_path.unlink()
-                    captioned_path.replace(final_path)
+                    # /tmp and the workspace may be different filesystems in Docker.
+                    # Copy to a staging file beside the destination, then atomically replace.
+                    staging_path = final_path.with_name(final_path.stem + ".captioned-staging.mp4")
+                    try:
+                        shutil.copy2(captioned_path, staging_path)
+                        if not staging_path.is_file() or staging_path.stat().st_size < 20_000:
+                            raise RuntimeError(f"{clip_id}: could not stage captioned MP4 in output filesystem")
+                        staging_path.replace(final_path)
+                    finally:
+                        staging_path.unlink(missing_ok=True)
+                    captioned_path.unlink(missing_ok=True)
                     meta = captioned_meta
                     streams = meta.get("streams", [])
                     videos = [x for x in streams if x.get("codec_type") == "video"]
