@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio_de_engine import find_quote, parse_json, response_text, build_handoff, plan_chunks, localize_transcript, offset_moments, make_prompt
+from audio_de_engine import find_quote, quote_matches, parse_json, response_text, build_handoff, plan_chunks, localize_transcript, offset_moments, make_prompt
 
 class AudioDETests(unittest.TestCase):
     def setUp(self):
@@ -15,13 +15,19 @@ class AudioDETests(unittest.TestCase):
             {"start":22,"end":22.5,"text":"sentence."}]}
 
     def test_full_transcript_prompt_uses_global_timestamps(self):
-        prompt = make_prompt(self.transcript["words"], 120, 5)
+        prompt = make_prompt(self.transcript["words"], 120, 30)
         self.assertIn("FULL GLOBAL TIMESTAMPED WHISPER TRANSCRIPT", prompt)
         self.assertIn("10.000-10.200 The", prompt)
         self.assertNotIn("ATTACHED AUDIO", prompt)
 
     def test_quote_alignment(self):
         self.assertEqual(find_quote(self.transcript["words"], "real answer is"), (1, 3))
+
+    def test_fuzzy_quote_matches_whisper_filler_and_substitution(self):
+        words = [{"start":1+i*.2,"end":1.2+i*.2,"text":w} for i,w in enumerate("But unfortunately you know not to him".split())]
+        matches = quote_matches(words, "But unfortunately not to him", 1.0)
+        self.assertTrue(matches)
+        self.assertEqual((matches[0][0],matches[0][1]),(0,5))
 
     def test_json_parser(self):
         self.assertEqual(parse_json('{"moments":[]}')["moments"], [])

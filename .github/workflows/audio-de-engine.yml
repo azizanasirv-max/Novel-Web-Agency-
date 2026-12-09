@@ -20,6 +20,18 @@ on:
         required: true
         type: string
         default: "48106155319"
+      final_clip_count:
+        description: Number of final clips to select (5-20)
+        required: true
+        type: choice
+        options: ["5", "10", "15", "20"]
+        default: "5"
+      discovery_candidate_limit:
+        description: Maximum candidates to discover (30-50)
+        required: true
+        type: choice
+        options: ["30", "40", "50"]
+        default: "30"
 permissions:
   actions: read
   contents: read
@@ -66,7 +78,7 @@ jobs:
           PYTHONPATH: moment-engine
         run: |
           set -euo pipefail
-          python moment-engine/audio_de_engine.py --transcript baseline/moment-transcript.json --source-video downloads/source-video.mp4 --top-k 5 --output audio-de-results.json --handoff openshorts-handoff.json
+          python moment-engine/audio_de_engine.py --transcript baseline/moment-transcript.json --source-video downloads/source-video.mp4 --top-k ${{ inputs.final_clip_count || 5 }} --candidate-limit ${{ inputs.discovery_candidate_limit || 30 }} --output audio-de-results.json --handoff openshorts-handoff.json
       - name: Upload AUDIO DE outputs
         if: always()
         uses: actions/upload-artifact@v4
