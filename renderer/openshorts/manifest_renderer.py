@@ -76,14 +76,27 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
 
 
 def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
-                    expected_count: int = 5) -> dict[str, Any]:
+                    expected_count: int = 5, clip_count: int = 5,
+                    layout: str = "auto", transcript_path: Path | None = None,
+                    caption_style: str = "karaoke", caption_position: str = "bottom",
+                    hook_enabled: bool = True, hook_position: str = "top",
+                    hook_duration: float = 3.0) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Handoff manifest not found: {manifest_path}")
     if not source_path.is_file() or source_path.stat().st_size == 0:
         raise FileNotFoundError(f"Source video missing or empty: {source_path}")
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    clips = validate_manifest(manifest, expected_count)
+    all_clips = validate_manifest(manifest, expected_count)
+    if not 1 <= clip_count <= len(all_clips):
+        raise ValueError(f"clip_count must be between 1 and {len(all_clips)}")
+    if layout not in {"auto", "TRACK", "SPLIT", "WIDE", "GENERAL"}:
+        raise ValueError("layout must be auto, TRACK, SPLIT, WIDE, or GENERAL")
+    if caption_style != "none" and transcript_path is None:
+        raise ValueError("A Whisper transcript JSON is required when captions are enabled")
+    if transcript_path is not None and not transcript_path.is_file():
+        raise FileNotFoundError(f"Whisper transcript not found: {transcript_path}")
+    clips = all_clips[:clip_count]
     source_meta = probe(source_path)
     video_streams = [s for s in source_meta.get("streams", []) if s.get("codec_type") == "video"]
     if not video_streams:
@@ -108,6 +121,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
     # Import only after validating the manifest/source. The standalone Docker
     # image puts this directory on sys.path and provides Reframe V2 dependencies.
     import reframe_v2
+    from caption_renderer import write_clip_ass
 
     with tempfile.TemporaryDirectory(prefix="openshorts_handoff_") as temp:
         temp_dir = Path(temp)
@@ -137,7 +151,11 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 raise RuntimeError(f"{clip_id}: FFmpeg did not produce a valid trimmed segment")
 
             try:
-                reframe_v2.render(str(segment), str(final_path), 9 / 16, watermark=False)
+                strategy = None if layout == "auto" else layout
+                reframe_v2.render(
+                    str(segment), str(final_path), 9 / 16,
+                    force_strategy=strategy, watermark=False,
+                )
                 if not final_path.is_file() or final_path.stat().st_size < 20_000:
                     raise RuntimeError("renderer returned without a usable MP4")
                 meta = probe(final_path)
@@ -160,7 +178,60 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                         f"render duration {output_duration:.3f}s differs from "
                         f"selected interval {duration:.3f}s"
                     )
-                _run(["ffmpeg", "-v", "error", "-i", str(final_path), "-f", "null", "-"])
+                # Captioning is a separate final pass. Reframe V2's crop,
+                # scene decisions, audio and selected clip boundaries remain untouched.
+                caption_word_count = 0
+                if caption_style != "none" or hook_enabled:
+                    ass_path = temp_dir / f"{clip_id}.ass"
+                    caption_word_count = write_clip_ass(
+                        transcript_path, clip, ass_path,
+                        caption_style=caption_style,
+                        caption_position=caption_position,
+                        hook_enabled=hook_enabled,
+                        hook_position=hook_position,
+                        hook_duration=hook_duration,
+                    )
+                    captioned_path = temp_dir / f"{clip_id}_captioned.mp4"
+                    _run([
+                        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                        "-i", str(final_path),
+                        "-vf", f"subtitles=filename={ass_path}:fontsdir=/usr/share/fonts/truetype/dejavu",
+                        "-map", "0:v:0", "-map", "0:a?",
+                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                        "-movflags", "+faststart", str(captioned_path),
+                    ])
+                    if not captioned_path.is_file() or captioned_path.stat().st_size < 20_000:
+                        raise RuntimeError(f"{clip_id}: caption burn-in produced no usable MP4")
+                    captioned_meta = probe(captioned_path)
+                    captioned_video = next(
+                        (x for x in captioned_meta.get("streams", []) if x.get("codec_type") == "video"), None
+                    )
+                    if not captioned_video or (
+                        captioned_video.get("codec_name"),
+                        int(captioned_video.get("width", 0)),
+                        int(captioned_video.get("height", 0)),
+                    ) != ("h264", 1080, 1920):
+                        raise RuntimeError(f"{clip_id}: captioned MP4 failed 1080x1920 H.264 validation")
+                    captioned_duration = float(captioned_meta.get("format", {}).get("duration", 0))
+                    if abs(captioned_duration - duration) > 1.25:
+                        raise RuntimeError(f"{clip_id}: caption pass changed clip duration")
+                    captioned_audios = [
+                        x for x in captioned_meta.get("streams", []) if x.get("codec_type") == "audio"
+                    ]
+                    if source_has_audio and not captioned_audios:
+                        raise RuntimeError(f"{clip_id}: caption pass lost audio")
+                    _run(["ffmpeg", "-v", "error", "-i", str(captioned_path), "-f", "null", "-"])
+                    final_path.unlink()
+                    captioned_path.replace(final_path)
+                    meta = captioned_meta
+                    streams = meta.get("streams", [])
+                    videos = [x for x in streams if x.get("codec_type") == "video"]
+                    audios = [x for x in streams if x.get("codec_type") == "audio"]
+                    video = videos[0]
+                    output_duration = captioned_duration
+                else:
+                    _run(["ffmpeg", "-v", "error", "-i", str(final_path), "-f", "null", "-"])
             except Exception:
                 final_path.unlink(missing_ok=True)
                 raise
@@ -182,6 +253,13 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "nvidia_editorial_score": clip.get("nvidia_editorial_score"),
                 "transcript": clip.get("transcript", ""),
                 "editorial_reason": clip.get("editorial_reason", ""),
+                "caption_style": caption_style,
+                "caption_position": caption_position,
+                "caption_words": caption_word_count,
+                "hook_enabled": hook_enabled,
+                "hook_position": hook_position if hook_enabled else None,
+                "hook_duration_seconds": hook_duration if hook_enabled else 0,
+                "layout": layout,
                 "validation": "passed",
             }
             output_files.append(record)
@@ -198,7 +276,13 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
         "status": "success",
         "source_video": str(source_path),
         "rendered_count": len(output_files),
-        "expected_count": expected_count,
+        "expected_count": clip_count,
+        "layout": layout,
+        "caption_style": caption_style,
+        "caption_position": caption_position,
+        "hook_enabled": hook_enabled,
+        "hook_position": hook_position if hook_enabled else None,
+        "hook_duration_seconds": hook_duration if hook_enabled else 0,
         "aspect_ratio": "9:16",
         "clips": output_files,
     }
@@ -214,9 +298,25 @@ def main() -> int:
     parser.add_argument("--manifest", type=Path, required=True)
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--expected-count", type=int, default=5)
+    parser.add_argument("--expected-count", type=int, default=5,
+                        help="Number of selected clips in the source manifest")
+    parser.add_argument("--clip-count", type=int, default=5, help="Render the top N ranked clips")
+    parser.add_argument("--layout", choices=["auto", "TRACK", "SPLIT", "WIDE", "GENERAL"], default="auto")
+    parser.add_argument("--transcript", type=Path, default=None,
+                        help="Existing Whisper word-level transcript JSON; no transcription is run")
+    parser.add_argument("--caption-style", choices=["karaoke", "clean", "none"], default="karaoke")
+    parser.add_argument("--caption-position", choices=["top", "center", "bottom"], default="bottom")
+    parser.add_argument("--hook", choices=["on", "off"], default="on")
+    parser.add_argument("--hook-position", choices=["top", "bottom"], default="top")
+    parser.add_argument("--hook-duration", type=float, choices=[2, 3, 4, 5, 6, 7, 8, 9, 10], default=3)
     args = parser.parse_args()
-    render_manifest(args.manifest, args.source, args.output, args.expected_count)
+    render_manifest(
+        args.manifest, args.source, args.output, args.expected_count,
+        clip_count=args.clip_count, layout=args.layout, transcript_path=args.transcript,
+        caption_style=args.caption_style, caption_position=args.caption_position,
+        hook_enabled=args.hook == "on", hook_position=args.hook_position,
+        hook_duration=args.hook_duration,
+    )
     return 0
 
 
