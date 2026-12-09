@@ -6,6 +6,7 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - moment-engine/openrouter_boundary_reasoner.py
+      - moment-engine/tests/test_nvidia_boundary_reasoner.py
       - .github/workflows/openrouter-boundary-reasoner-test.yml
 
 permissions:
@@ -40,6 +41,10 @@ jobs:
           test -s baseline/moment-discovery-result.json
           test -s baseline/moment-transcript.json
           test -s baseline/refined-moments.json
+      - name: Run isolated boundary-reasoner unit tests
+        run: |
+          set -euo pipefail
+          python -m unittest moment-engine.tests.test_nvidia_boundary_reasoner -v
       - name: Run NVIDIA Nemotron 3.5 Lightning reasoning model via NVIDIA NIM
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}

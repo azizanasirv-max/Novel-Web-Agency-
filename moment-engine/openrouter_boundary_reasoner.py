@@ -7,7 +7,7 @@ from typing import Any
 
 API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
-REQUEST_COMPLETION_CAP = 16384
+REQUEST_COMPLETION_CAP = 2048
 SAFE_INPUT_ESTIMATE = 7000
 EDGE_CONTEXT_SECONDS = 18.0
 
@@ -121,22 +121,27 @@ def extract_json(content: str) -> dict[str, Any]:
         raise ValueError("invalid_ending_classification")
     if not str(value["reason"]).strip():
         raise ValueError("empty_reason")
-    float(value["start"]); float(value["end"])
+    start, end = float(value["start"]), float(value["end"])
+    if not (start >= 0 and end > start and start < float("inf") and end < float("inf")):
+        raise ValueError("invalid_boundary_timestamps")
     return value
 
-def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
-    body = {
+def build_request_body(payload: dict[str, Any], system_prompt: str = SYSTEM) -> dict[str, Any]:
+    # This is a schema-driven task. NVIDIA recommends disabling thinking for JSON output.
+    return {
         "model": MODEL,
         "messages": [
-            {"role": "system", "content": SYSTEM},
+            {"role": "system", "content": system_prompt},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))}
         ],
         "temperature": 0.1,
         "max_tokens": REQUEST_COMPLETION_CAP,
-        "reasoning_budget": 8192,
-        "chat_template_kwargs": {"enable_thinking": True},
+        "chat_template_kwargs": {"enable_thinking": False},
         "response_format": {"type": "json_object"}
     }
+
+
+def _send_nvidia(api_key: str, body: dict[str, Any], timeout: int):
     req = urllib.request.Request(API_URL, data=json.dumps(body).encode(),
         headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json", "Accept": "application/json"})
     try:
@@ -155,11 +160,12 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
     content = message.get("content")
     finish_reason = choice.get("finish_reason")
     usage = result.get("usage") or {}
+    reasoning = message.get("reasoning_content") or message.get("reasoning") or ""
     diagnostics = {
         "finish_reason": finish_reason,
         "model_returned": result.get("model"),
         "content_length": len(content) if isinstance(content, str) else 0,
-        "reasoning_content_length": len(message.get("reasoning_content") or message.get("reasoning") or "") if isinstance(message.get("reasoning_content") or message.get("reasoning"), str) else 0,
+        "reasoning_content_length": len(reasoning) if isinstance(reasoning, str) else 0,
         "usage": usage,
         "response_id": result.get("id"),
         "request_id": headers.get("request-id") or headers.get("x-request-id")
@@ -171,6 +177,33 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
     except Exception as exc:
         raise InvalidModelResponse(str(exc), diagnostics, content) from exc
     return answer, diagnostics
+
+
+def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
+    try:
+        return _send_nvidia(api_key, build_request_body(payload), timeout)
+    except InvalidModelResponse as first_error:
+        # One schema-repair retry only. Transport errors are not retried.
+        repair_system = SYSTEM + (
+            "\\n\\nOUTPUT CONTRACT: Return ONLY one JSON object with exactly six keys: "
+            "decision, start, end, opening, ending, reason. Do not copy, summarize, or echo "
+            "the input payload. Example shape: "
+            '{"decision":"keep","start":12.3,"end":34.5,"opening":"complete",'
+            '"ending":"complete","reason":"Both edges are complete."}'
+        )
+        try:
+            answer, diagnostics = _send_nvidia(
+                api_key, build_request_body(payload, repair_system), timeout
+            )
+            diagnostics["retry_attempts"] = 1
+            diagnostics["first_attempt_error"] = str(first_error)
+            diagnostics["first_attempt_diagnostics"] = first_error.diagnostics
+            return answer, diagnostics
+        except InvalidModelResponse as retry_error:
+            retry_error.diagnostics["retry_attempts"] = 1
+            retry_error.diagnostics["first_attempt_error"] = str(first_error)
+            retry_error.diagnostics["first_attempt_diagnostics"] = first_error.diagnostics
+            raise retry_error
 
 class InvalidModelResponse(RuntimeError):
     def __init__(self, reason: str, diagnostics: dict[str, Any], raw_content: Any):
@@ -282,9 +315,11 @@ def main():
             output["invalid_response_count"] += 1
             item = {
                 "rank": index, "candidate": candidate,
-                "model_result": {"decision": "review", "start": float(candidate["start"]),
-                                 "end": float(candidate["end"]), "opening": "uncertain",
-                                 "ending": "uncertain", "reason": "Response rejected: " + str(exc)},
+                "model_result": {"decision": "review",
+                                 "start": float(baseline.get("start", candidate["start"])),
+                                 "end": float(baseline.get("end", candidate["end"])),
+                                 "opening": "uncertain", "ending": "uncertain",
+                                 "reason": "Response rejected: " + str(exc)},
                 "response_status": "invalid", "api_diagnostics": exc.diagnostics,
                 "raw_response_preview": str(exc.raw_content)[:1200]
             }
