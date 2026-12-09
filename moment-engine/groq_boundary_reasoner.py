@@ -100,7 +100,10 @@ def request_groq(api_key:str, user_payload:dict[str,Any], timeout:int=90):
     }
     data=json.dumps(body).encode()
     req=urllib.request.Request(API_URL,data=data,headers={
-      "Authorization":f"Bearer {api_key}","Content-Type":"application/json"
+      "Authorization":f"Bearer {api_key}",
+      "Content-Type":"application/json",
+      "Accept":"application/json",
+      "User-Agent":"NovelWebAgency-MomentEngine/1.0 (+https://github.com/azizanasirv-max/Novel-Web-Agency-)"
     })
     try:
         with urllib.request.urlopen(req,timeout=timeout) as response:
