@@ -1,0 +1,148 @@
+{
+  "schema_version": "1.0",
+  "component": "moment-engine-to-openshorts-handoff",
+  "status": "ready",
+  "source_video": "downloads/source-video.mp4",
+  "source_duration_seconds": 2479.148,
+  "selection_limit": 5,
+  "selected_count": 5,
+  "editorial_authority": "ChatGPT full-transcript editorial analysis",
+  "transcription_source": {
+    "provider": "Whisper",
+    "artifact_run_id": 48186188991,
+    "word_count": 9868,
+    "language": "en"
+  },
+  "clips": [
+    {
+      "clip_id": "clip_01",
+      "rank": 1,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1035.77,
+      "source_end_seconds": 1113.61,
+      "duration_seconds": 77.84,
+      "title": "The Night Before George Foreman",
+      "transcript": "I did everything right for the Foreman fight. So I knew when I got up those stairs, I was good. That was out of my mind, a doubt. But the night before, I write it. I talk about this in my book. I got a book coming out with my wife. And I talk about, it's called the night, a chapter called The Night Before Foreman. Because that night, I was laying in my bed and I was looking at the ceiling. And I was like, I'm in trouble. I was like, I'm dead. Yes, I was like dead. Fortunately, I had put the work in. So that was my confidence. That you did what you had to do. You didn't cut no corners. You trained really hard. I sparred. There was nothing I didn't do for that fight. So I felt like as long as I don't get tired, I'll be okay. You know what I mean? As long as I can breathe. Because I was born asthmatic. So all my life, I've suffered with asthma. So for me, that was my biggest fear, like running out of gas, not being able to breathe. Because at that point, you know, no matter what I, you can't breathe, you can't breathe. That's just the end of it. So I was hoping that I was able to control my breathing. That was my whole thing. So went into that fight. But the night before, the night before the fight, I was thinking about my whole life and what it had led me to where I was. Here, I'm fighting for the heavyweight title. A year or so, I got lost to Dyer Wilson, got stopped, you know what I'm saying, in the third round. So here I am now. I'm fighting for George Foreman. Yeah, I'm supposed to lose, but I ain't here to lose. You know, my mom's had died on my birthday prior to the fight. You know, I was just thinking about all the pain that I had lived and felt and went through, you know, being evicted from my home. All this, you know, my mom being on drugs, all of that pain, that's what pushed me through.",
+      "opening_quote": "I did everything right for the Foreman fight. So I knew when I got up those stairs, I was good.",
+      "ending_quote": "All of that pain, that's what pushed me through.",
+      "editorial_reason": "A complete, high-stakes personal story: preparation, fear, asthma, family hardship, and the emotional reason he kept going.",
+      "chatgpt_editorial_score": 98,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "ChatGPT full-transcript editorial review with exact Whisper word timestamps",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Starts at the complete Foreman-fight setup and ends on the complete emotional payoff."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "clip_02",
+      "rank": 2,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 344.32,
+      "source_end_seconds": 380.21,
+      "duration_seconds": 35.89,
+      "title": "Why Boxing and MMA Are Different",
+      "transcript": "Oh yeah, he kicked the shit out of me, bro. Never again. But, you know, I was fortunate to walk away with my life and my legs. And I said never again. So I never again. They give you a bigger respect for those guys, the MMA fighters, the kickboxers. Total different sport than boxing, you know what I'm saying? Like even with Rampage, you know, it's not fair in the sense of I hurt him, you know what I'm saying, but he's not a boxer and I'm not an MMA. If I was fighting him in a cage, he choked the crap out of me and, you know what I'm saying, break my neck. But in a boxing ring, I put him to sleep in the worst way. In the worst way possible.",
+      "opening_quote": "Oh yeah, he kicked the shit out of me, bro. Never again.",
+      "ending_quote": "But in a boxing ring, I put him to sleep in the worst way. In the worst way possible.",
+      "editorial_reason": "A sharp, self-contained cross-sport comparison with humor, humility, and a memorable closing punchline.",
+      "chatgpt_editorial_score": 94,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "ChatGPT full-transcript editorial review with exact Whisper word timestamps",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Includes the complete explanation of mutual respect and the contrast between MMA rules and boxing rules."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "clip_03",
+      "rank": 3,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1913.29,
+      "source_end_seconds": 1999.51,
+      "duration_seconds": 86.22,
+      "title": "I Predicted the Tyson and Mayweather Crossover",
+      "transcript": "One day, you're going to fight Mike Tyson, and I said, one day, you're going to fight Floyd Mayweather. It happened the opposite way, but it happened. I BS you not on my mother's grave, on my daughter's life. I said, one day you're going to fight Tyson, and one day you're going to fight Mayweather. It happened the other way, but it happened, though. And they was like, nah, come on, I'm telling you, it can happen. I swear to God on my life, on my mother's grave, champ, I said that. And it happened, but again, opposite ways. So I'm also taking another bet, I know for a fact. Logan Paul will run for president one day. Remember I told you that? Noted. He's going to run for president one day, trust me. And he might win, who knows? So I'm telling you, champ, remember I told you that in years to come. So Jake steps up, fights a real heavyweight, a guy as big as you or bigger, I mean. Bigger, yeah, bigger than me. Shows you how crazy, you know, Jake is. In a good way, crazy, because he was a kid who had no boxing experience, you know, dived in like a pool, took his losses, took his bumps and his bruises, trained really hard, and was able to fight Mike Tyson, a legend, a great, and then be in the ring with Mike Tyson, period. And then let alone a phenomenal heavyweight champion in Anthony Joshua. How is this possible? The power of social media. But not just that, because people say, yo, it's social media, social media. But you got to have personality. You got to have something. You got to have that it. And Jake got it. Logan got it. You got to have it. I don't care. If you can put a camera in front of anything or anybody, if they don't have the persona or they don't have the charisma, they're not going to sell it. You got to sell it. And they sold it.",
+      "opening_quote": "One day, you're going to fight Mike Tyson, and I said, one day, you're going to fight Floyd Mayweather.",
+      "ending_quote": "You got to sell it. And they sold it.",
+      "editorial_reason": "An entertaining prediction story that resolves into a broader insight about personality, charisma, and social-media fame.",
+      "chatgpt_editorial_score": 93,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "ChatGPT full-transcript editorial review with exact Whisper word timestamps",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Opens on the prediction itself and ends after the complete point about selling a public persona."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "clip_04",
+      "rank": 4,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 2009.65,
+      "source_end_seconds": 2064.71,
+      "duration_seconds": 55.06,
+      "title": "Logan Paul's Dog Looked Like a Lion",
+      "transcript": "Logan had a dog that looked like a lion. Yeah, I call it the lion dog. I don't ginger the giant, that was insane. He got the dog because the coyote ate his other dog or some crazy. It was the craziest dog you've ever looked at, like a literal lion. It was so huge and it was mean. It was mean. Yeah, and I think it ate his parrot or it was a crazy dog. And I went to the bathroom one day and I'm coming back and I'm by myself and the dog comes around the corner and he's looking at me and I'm like, oh shit, this dog didn't eat me. I had no, uh, the dog's way bigger than me and it looks so crazy, like a lion's about to eat me. And then you said, what's going on, Zach? I said, you said, I got it, and you came over to him and then you and the dog had a face-off. Yeah, you guys were looking, and Logan came around, he's like, Zach, what's going on? I'm like, I don't know, Shannon's face-off with your dog. Shannon saved my life because he was about to eat me, and then you went, and then you went, yeah, and he backed down.",
+      "opening_quote": "Logan had a dog that looked like a lion.",
+      "ending_quote": "Shannon saved my life because he was about to eat me, and he backed down.",
+      "editorial_reason": "A vivid, funny, easy-to-follow story with a clear visual hook and a complete rescue/payoff.",
+      "chatgpt_editorial_score": 92,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "ChatGPT full-transcript editorial review with exact Whisper word timestamps",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Starts with the dog description and includes the complete encounter through the dog backing down."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "clip_05",
+      "rank": 5,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 2173.21,
+      "source_end_seconds": 2258.41,
+      "duration_seconds": 85.2,
+      "title": "Mike Tyson and Shannon Briggs Return to Brownsville",
+      "transcript": "I was opening a gym in Brownsville, Brooklyn, the Brownsville Boxing Academy. We back, by the way. A friend of mine, I was in Brownsville opening up the gym, and a friend of mine hit me and said, yo, Mike Tyson is in the hood, you know what I'm saying? He over across the street from the building where I was born and raised. So I said, well, let me speak to him. So he had him on FaceTime, and he gave the phone to Mike, and Mike was like, you know, F you. He was like, yo, F you, Shannon, I ain't messing with you, blah, blah, blah. So I was like, I was like, hold on. So I called back, and he held the phone. I called back, and it was like, yo, Mike. He was like, no, after you shared it, man, you working with so-and-so. And I didn't understand where he was going, so I was like, yo, we got to go up to where he at. So he jumped in the car. But what he was saying was he was about to fight Jake Paul. He was like, yo, you working with Jake Paul. And I was like, I ain't get it. He was on the phone, so when I get up there, I'm like, yo, what's up? What you talking about? And he was like, we just started laughing and talking, and then we started play-fighting. So, man, just to be in front of the building where I was born and raised, Mike Tyson's from the same neighborhood, born and raised. We were in front of the store that was there since I was born. Since he was there. And here we are, play-fight, having a good time. It was just such a moment for me and Brownsville, period. For those who know Up the Hill, Osha Hill, if you know that area, Saratoga. If you know that area, you know, it was a great thing for us. For me, at least, to see. And some people as well, to see Mike and me in the neighborhood and having fun. That's what it's all about, man. You know, living life. Because life is short, Zach. You know that. It's short, bro. You hear the day go tomorrow, man.",
+      "opening_quote": "I was opening a gym in Brownsville, Brooklyn, the Brownsville Boxing Academy.",
+      "ending_quote": "That's what it's all about, man. You know, living life. Because life is short, Zach. It's short, bro. You hear the day go tomorrow, man.",
+      "editorial_reason": "A full-circle reunion story with an escalating FaceTime misunderstanding, playful payoff, neighborhood significance, and a complete reflective ending.",
+      "chatgpt_editorial_score": 96,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "ChatGPT full-transcript editorial review with exact Whisper word timestamps",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Keeps the complete setup, FaceTime misunderstanding, reunion, Brownsville payoff, and life-is-short closing thought."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    }
+  ]
+}
