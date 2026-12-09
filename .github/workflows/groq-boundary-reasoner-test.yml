@@ -1,0 +1,57 @@
+name: Experimental — Groq GPT-OSS 120B Boundary Reasoning
+
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - "moment-engine/groq_boundary_reasoner.py"
+      - ".github/workflows/groq-boundary-reasoner-test.yml"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: groq-boundary-experiment
+  cancel-in-progress: true
+
+jobs:
+  groq-reasoning:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Download existing Whisper transcript and baseline
+        uses: actions/download-artifact@v4
+        with:
+          name: integrated-youtube-moment-discovery
+          path: baseline
+          run-id: 48186188991
+          github-token: ${{ github.token }}
+      - name: Verify transcript and baseline are present
+        run: |
+          set -euo pipefail
+          test -s baseline/moment-discovery-result.json
+          test -s baseline/moment-transcript.json
+          test -s baseline/refined-moments.json
+      - name: Run GPT-OSS 120B sequential candidate reasoning
+        env:
+          GROQ_API_KEY: ${{ secrets.GROK }}
+        run: |
+          set -euo pipefail
+          python moment-engine/groq_boundary_reasoner.py \
+            --discovery baseline/moment-discovery-result.json \
+            --transcript baseline/moment-transcript.json \
+            --baseline baseline/refined-moments.json \
+            --output experimental/groq-120b-boundary-results.json
+      - name: Upload Groq reasoning comparison
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: groq-120b-boundary-experiment
+          path: experimental/groq-120b-boundary-results.json
+          if-no-files-found: ignore
+          retention-days: 14
