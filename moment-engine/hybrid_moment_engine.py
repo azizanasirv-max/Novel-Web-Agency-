@@ -5,6 +5,7 @@ import argparse, json, re, subprocess
 from pathlib import Path
 from typing import Any
 from non_ai_boundary_reasoner import make_units, refine_one, valid_words
+from nvidia_editorial_reasoner import evaluate as nvidia_evaluate
 
 SILENCE_START = re.compile(r"silence_start:\s*([-+]?\d+(?:\.\d+)?)")
 SILENCE_END = re.compile(r"silence_end:\s*([-+]?\d+(?:\.\d+)?)")
@@ -115,6 +116,91 @@ def run(discovery: dict[str, Any], transcript: dict[str, Any], silences: list[di
     }
 
 
+
+
+def _candidate_key(candidate):
+    return (round(float(candidate.get("start", -1)), 2), round(float(candidate.get("end", -1)), 2))
+
+
+def combine_nvidia_and_build_manifest(result, nvidia, source_video, top_k=5):
+    """Build a downstream OpenShorts handoff from validated NVIDIA assessments."""
+    assessments = {_candidate_key(x.get("candidate", {})): x
+                   for x in nvidia.get("results", []) if x.get("status") == "valid"}
+    eligible = []
+    for item in result.get("ranked_candidates", []):
+        candidate = item.get("candidate", {})
+        assessment = assessments.get(_candidate_key(candidate))
+        if not assessment or assessment.get("decision") == "review":
+            continue
+        if item.get("validation", {}).get("status") != "pass":
+            continue
+        start = float(assessment.get("start", item["start"]))
+        end = float(assessment.get("end", item["end"]))
+        if start < item["start"] - 12.0 or end > item["end"] + 12.0:
+            continue
+        if start > item["start"] + 0.05 or end < item["end"] - 0.05:
+            continue
+        duration = end - start
+        if duration < 8.0 or duration > 90.0:
+            continue
+        discovery_score = _base_score(candidate)
+        editorial_score = float(assessment["editorial_score"]) / 100.0
+        final_score = 0.40 * discovery_score + 0.55 * editorial_score + 0.05
+        eligible.append({
+            "start": round(start, 3), "end": round(end, 3), "duration": round(duration, 3),
+            "text": item.get("text", ""), "rank_score": round(final_score, 4),
+            "discovery_score": round(discovery_score, 4),
+            "nvidia_editorial_score": round(editorial_score, 4),
+            "nvidia_subscores": assessment.get("subscores", {}),
+            "opening": assessment.get("opening"), "ending": assessment.get("ending"),
+            "editorial_reason": assessment.get("reason", ""),
+            "boundary_validation": item.get("validation"),
+            "audio_evidence": item.get("audio_evidence"),
+            "source_candidate": candidate,
+        })
+    eligible.sort(key=lambda x: x["rank_score"], reverse=True)
+    selected = []
+    for item in eligible:
+        if any(_overlap_ratio(item, chosen) > 0.5 for chosen in selected):
+            continue
+        selected.append(item)
+        if len(selected) >= top_k:
+            break
+    clips = []
+    for rank, item in enumerate(selected, 1):
+        clips.append({
+            "clip_id": f"clip_{rank:02d}", "rank": rank,
+            "source_video": source_video,
+            "source_start_seconds": item["start"], "source_end_seconds": item["end"],
+            "duration_seconds": item["duration"], "transcript": item["text"],
+            "final_score": item["rank_score"], "discovery_score": item["discovery_score"],
+            "nvidia_editorial_score": item["nvidia_editorial_score"],
+            "nvidia_subscores": item["nvidia_subscores"],
+            "opening_assessment": item["opening"], "ending_assessment": item["ending"],
+            "editorial_reason": item["editorial_reason"],
+            "boundary_validation": item["boundary_validation"],
+            "audio_evidence": item["audio_evidence"],
+            "render": {"engine": "OpenShorts Reframe V2", "aspect_ratio": "9:16",
+                       "input_is_source_segment": True},
+        })
+    return {
+        "schema_version": "1.0", "component": "moment-engine-to-openshorts-handoff",
+        "status": "ready" if clips else "no_eligible_clips",
+        "source_video": source_video, "selection_limit": top_k,
+        "selected_count": len(clips),
+        "scoring": {"discovery_weight": 0.40, "nvidia_editorial_weight": 0.55,
+                    "boundary_validation_weight": 0.05},
+        "nvidia": {"provider": nvidia.get("provider"), "model": nvidia.get("model"),
+                   "success_count": nvidia.get("success_count"), "error_count": nvidia.get("error_count")},
+        "clips": clips,
+        "notes": [
+            "Timestamps are source-video seconds; downstream must trim each interval before calling OpenShorts Reframe V2.",
+            "This component selects and validates moments; it does not render video.",
+            "Candidates without valid NVIDIA assessment, with review decision, or failing deterministic boundary validation are excluded.",
+        ],
+    }
+
+
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--discovery", type=Path, required=True)
@@ -123,6 +209,10 @@ def main() -> int:
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--top-k", type=int, default=5)
     p.add_argument("--noise-db", type=float, default=-35.0)
+    p.add_argument("--nvidia-output", type=Path, default=Path("nvidia-editorial-results.json"))
+    p.add_argument("--manifest-output", type=Path, default=Path("openshorts-handoff.json"))
+    p.add_argument("--source-video", default="downloads/source-video.mp4")
+    p.add_argument("--skip-nvidia", action="store_true")
     p.add_argument("--min-silence", type=float, default=0.25)
     args = p.parse_args()
     if not args.audio.is_file(): p.error(f"Audio/video file does not exist: {args.audio}")
@@ -132,6 +222,21 @@ def main() -> int:
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({k: result[k] for k in ("video_id", "candidate_count", "selected_count", "audio_signal")}, indent=2))
+    if not args.skip_nvidia:
+        nvidia = nvidia_evaluate(
+            json.loads(args.discovery.read_text(encoding="utf-8")),
+            json.loads(args.transcript.read_text(encoding="utf-8")),
+            __import__("os").environ.get("NVIDIA_API_KEY", ""),
+            max_candidates=min(8, max(1, len(result["ranked_candidates"])))
+        )
+        args.nvidia_output.parent.mkdir(parents=True, exist_ok=True)
+        args.nvidia_output.write_text(json.dumps(nvidia, ensure_ascii=False, indent=2), encoding="utf-8")
+        manifest = combine_nvidia_and_build_manifest(result, nvidia, args.source_video, args.top_k)
+        args.manifest_output.parent.mkdir(parents=True, exist_ok=True)
+        args.manifest_output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
+        print(f"OpenShorts handoff: {manifest['selected_count']} eligible clips -> {args.manifest_output}")
+        if not manifest["clips"]:
+            raise SystemExit("No clips passed NVIDIA editorial assessment and deterministic boundary validation.")
     for i, item in enumerate(result["selected_clips"], 1):
         print(f"#{i} {item['start']:.2f}-{item['end']:.2f}s score={item['rank_score']:.3f} {item['validation']['status']}")
     return 0
