@@ -17,9 +17,10 @@ hook_strength: how quickly the moment earns attention;
 standalone_context: whether a new viewer can understand it without missing prior context;
 narrative_completeness: whether it develops and reaches a satisfying complete thought;
 engagement_potential: specificity, surprise, emotional/intellectual value, and likelihood to provoke a meaningful reaction.
-A strong candidate generally has a clear hook, enough context, a coherent payoff, and a natural ending. A clip can be interesting but still fail if it starts mid-sentence or ends mid-thought.
-Assess the opening and ending separately. If a boundary is incomplete, choose adjust and propose a minimal earlier start and/or later end using ONLY the supplied word timestamps. Do not extend more than 12 seconds per edge. If the necessary words are absent or uncertain, choose review and preserve the supplied window.
-Use keep only when both edges are complete. Never label an edge incomplete and choose keep.
+A strong candidate generally has a clear hook, enough context, a coherent payoff, and a natural ending. Assess only the words INSIDE candidate_window_to_assess when judging whether the clip's current opening and ending are complete.
+Words outside the candidate window are CONTEXT ONLY: use them solely to propose an earlier/later boundary when needed. Never treat a later sentence in the context as proof that the current ending is incomplete if the candidate itself ends at a complete sentence. A complete sentence may be a valid clip ending even when the speaker continues on the same topic afterward.
+Assess the first and last included words, not the padded context. If an included boundary cuts a sentence or dependent phrase, choose adjust and propose a minimal earlier start and/or later end using ONLY supplied word timestamps. Do not extend more than 12 seconds per edge. If necessary words are absent or uncertain, choose review and preserve the supplied window.
+Use keep only when both edges inside the candidate window are complete. Never label an edge incomplete and choose keep.
 Do not invent transcript words, facts, or timestamps. Do not extend into unrelated material.
 Return ONLY a JSON object with exactly these keys:
 decision ('keep'|'adjust'|'review'),
@@ -45,10 +46,12 @@ def _words(transcript: dict[str, Any]) -> list[dict[str, Any]]:
             out.append({"start": s, "end": e, "text": t})
     return sorted(out, key=lambda w: (w["start"], w["end"]))
 
-def _candidate_text(candidate: dict[str, Any], words: list[dict[str, Any]], padding: float = 12.0) -> tuple[str, list[dict[str, Any]]]:
+def _candidate_text(candidate: dict[str, Any], words: list[dict[str, Any]], padding: float = 12.0) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return strict in-window transcript separately from labeled boundary context."""
     s, e = float(candidate["start"]), float(candidate["end"])
-    excerpt = [w for w in words if w["end"] >= s-padding and w["start"] <= e+padding]
-    return " ".join(w["text"] for w in excerpt), excerpt
+    inside = [w for w in words if w["start"] >= s - 0.05 and w["end"] <= e + 0.05]
+    context = [w for w in words if w["end"] >= s-padding and w["start"] <= e+padding]
+    return " ".join(w["text"] for w in inside), inside, context
 
 def _nearest(value: float, words: list[dict[str, Any]], side: str, tolerance: float = 0.30):
     choices = [w["start"] if side == "start" else w["end"] for w in words]
@@ -130,16 +133,17 @@ def evaluate(discovery: dict[str, Any], transcript: dict[str, Any], api_key: str
         repaired = baseline_by_key.get((round(float(candidate["start"]), 2), round(float(candidate["end"]), 2)), {})
         s,e=float(repaired.get("start",candidate["start"])),float(repaired.get("end",candidate["end"]))
         current_window = dict(candidate, start=s, end=e)
-        text, excerpt = _candidate_text(current_window,words)
+        text, candidate_words, context_words = _candidate_text(current_window,words)
         if not text:
             output["error_count"] += 1
             output["results"].append({"candidate":candidate,"status":"error","error":"no_transcript_excerpt"})
             continue
         payload = {"discovery_candidate_window":{"start":float(candidate["start"]),"end":float(candidate["end"])},
                    "candidate_window_to_assess":{"start":s,"end":e,"duration":round(e-s,3)},
-                   "candidate_transcript":text,
-                   "timestamped_context":[{"start":round(w["start"],2),"end":round(w["end"],2),"text":w["text"]} for w in excerpt],
-                   "instruction":"Score the candidate_window_to_assess (already repaired by the deterministic transcript engine), not the raw discovery window. Check both edges and only adjust if a genuine defect remains."}
+                   "candidate_transcript_inside_window_only":text,
+                   "candidate_word_timestamps":[{"start":round(w["start"],2),"end":round(w["end"],2),"text":w["text"]} for w in candidate_words],
+                   "boundary_context_with_inside_flags":[{"start":round(w["start"],2),"end":round(w["end"],2),"text":w["text"],"inside_candidate_window":(w["start"] >= s-0.05 and w["end"] <= e+0.05)} for w in context_words],
+                   "instruction":"Score only candidate_transcript_inside_window_only. The context list is labeled word by word: outside words may be used to extend a genuinely incomplete boundary, but must not influence whether the current included edge is complete. A complete final sentence is a valid ending even if related speech follows. The window was already repaired deterministically; only adjust for a real cut sentence or dependent phrase."}
         try:
             answer,diag = _request(api_key,payload)
             decision = answer["decision"]
