@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Render a validated moment-engine handoff through OpenShorts Reframe V2.
+
+The manifest timestamps are absolute source-video seconds. Each interval is
+accurately trimmed to its own temporary MP4 before Reframe V2 receives it.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+from typing import Any
+
+
+def _run(cmd: list[str], *, capture: bool = False) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        cmd, check=True, text=True,
+        stdout=subprocess.PIPE if capture else subprocess.DEVNULL,
+        stderr=subprocess.PIPE if capture else subprocess.DEVNULL,
+    )
+
+
+def probe(path: Path) -> dict[str, Any]:
+    result = _run([
+        "ffprobe", "-v", "error", "-show_streams", "-show_format",
+        "-of", "json", str(path)
+    ], capture=True)
+    return json.loads(result.stdout)
+
+
+def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list[dict[str, Any]]:
+    if manifest.get("schema_version") != "1.0":
+        raise ValueError("Unsupported handoff schema_version; expected 1.0")
+    if manifest.get("component") != "moment-engine-to-openshorts-handoff":
+        raise ValueError("Input is not a moment-engine OpenShorts handoff")
+    clips = manifest.get("clips")
+    if not isinstance(clips, list):
+        raise ValueError("Handoff clips must be a list")
+    if len(clips) != expected_count or manifest.get("selected_count") != expected_count:
+        raise ValueError(
+            f"Need exactly {expected_count} eligible clips; handoff contains "
+            f"{len(clips)} (selected_count={manifest.get('selected_count')}). "
+            "Do not invent or lower the quality gate to fill missing slots."
+        )
+    seen_ids = set()
+    for index, clip in enumerate(clips, 1):
+        clip_id = clip.get("clip_id")
+        if not clip_id or clip_id in seen_ids:
+            raise ValueError(f"Clip {index}: missing or duplicate clip_id")
+        seen_ids.add(clip_id)
+        if clip.get("rank") != index:
+            raise ValueError(f"Clip {clip_id}: ranks must be contiguous and ordered")
+        try:
+            start = float(clip["source_start_seconds"])
+            end = float(clip["source_end_seconds"])
+            duration = float(clip["duration_seconds"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError(f"Clip {clip_id}: invalid source timestamps") from exc
+        if start < 0 or end <= start or abs((end - start) - duration) > 0.15:
+            raise ValueError(f"Clip {clip_id}: inconsistent source interval/duration")
+        if not 8.0 <= duration <= 90.0:
+            raise ValueError(f"Clip {clip_id}: duration outside validated 8-90s range")
+        if clip.get("boundary_validation", {}).get("status") != "pass":
+            raise ValueError(f"Clip {clip_id}: deterministic boundary validation did not pass")
+        render = clip.get("render", {})
+        if render.get("engine") != "OpenShorts Reframe V2" or render.get("aspect_ratio") != "9:16":
+            raise ValueError(f"Clip {clip_id}: incompatible render metadata")
+    return clips
+
+
+def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
+                    expected_count: int = 5) -> dict[str, Any]:
+    if not manifest_path.is_file():
+        raise FileNotFoundError(f"Handoff manifest not found: {manifest_path}")
+    if not source_path.is_file() or source_path.stat().st_size == 0:
+        raise FileNotFoundError(f"Source video missing or empty: {source_path}")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    clips = validate_manifest(manifest, expected_count)
+    source_meta = probe(source_path)
+    video_streams = [s for s in source_meta.get("streams", []) if s.get("codec_type") == "video"]
+    if not video_streams:
+        raise ValueError("Source file has no video stream")
+    source_duration = float(source_meta.get("format", {}).get("duration", 0))
+    source_has_audio = any(s.get("codec_type") == "audio" for s in source_meta.get("streams", []))
+    for clip in clips:
+        if float(clip["source_end_seconds"]) > source_duration + 0.15:
+            raise ValueError(
+                f"{clip['clip_id']}: end timestamp {clip['source_end_seconds']}s "
+                f"exceeds source duration {source_duration:.3f}s"
+            )
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_files = []
+    # Import only after validating the manifest/source. The standalone Docker
+    # image puts this directory on sys.path and provides Reframe V2 dependencies.
+    import reframe_v2
+
+    with tempfile.TemporaryDirectory(prefix="openshorts_handoff_") as temp:
+        temp_dir = Path(temp)
+        for clip in clips:
+            clip_id = clip["clip_id"]
+            start = float(clip["source_start_seconds"])
+            duration = float(clip["duration_seconds"])
+            segment = temp_dir / f"{clip_id}_source_segment.mp4"
+            final_path = output_dir / f"{clip_id}.mp4"
+            print(
+                f"[OpenShorts adapter] rank={clip['rank']} {clip_id} "
+                f"source={start:.3f}-{start + duration:.3f}s",
+                flush=True,
+            )
+            # Input-side -ss uses FFmpeg accurate seeking while decoding from
+            # the preceding keyframe; re-encoding makes the segment boundary
+            # exact instead of carrying keyframe-copy timestamp drift.
+            _run([
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-ss", f"{start:.3f}", "-i", str(source_path),
+                "-t", f"{duration:.3f}", "-map", "0:v:0", "-map", "0:a?",
+                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                "-movflags", "+faststart", str(segment),
+            ])
+            if not segment.is_file() or segment.stat().st_size < 20_000:
+                raise RuntimeError(f"{clip_id}: FFmpeg did not produce a valid trimmed segment")
+
+            try:
+                reframe_v2.render(str(segment), str(final_path), 9 / 16, watermark=False)
+                if not final_path.is_file() or final_path.stat().st_size < 20_000:
+                    raise RuntimeError("renderer returned without a usable MP4")
+                meta = probe(final_path)
+                streams = meta.get("streams", [])
+                videos = [s for s in streams if s.get("codec_type") == "video"]
+                audios = [s for s in streams if s.get("codec_type") == "audio"]
+                if not videos:
+                    raise RuntimeError("rendered file has no video stream")
+                video = videos[0]
+                if (video.get("codec_name"), int(video.get("width", 0)), int(video.get("height", 0))) != ("h264", 1080, 1920):
+                    raise RuntimeError(
+                        f"expected 1080x1920 H.264, got "
+                        f"{video.get('codec_name')} {video.get('width')}x{video.get('height')}"
+                    )
+                if source_has_audio and not audios:
+                    raise RuntimeError("source has audio but rendered MP4 lost its audio stream")
+                output_duration = float(meta.get("format", {}).get("duration", 0))
+                if abs(output_duration - duration) > 1.25:
+                    raise RuntimeError(
+                        f"render duration {output_duration:.3f}s differs from "
+                        f"selected interval {duration:.3f}s"
+                    )
+                _run(["ffmpeg", "-v", "error", "-i", str(final_path), "-f", "null", "-"])
+            except Exception:
+                final_path.unlink(missing_ok=True)
+                raise
+
+            record = {
+                "clip_id": clip_id,
+                "rank": clip["rank"],
+                "file": final_path.name,
+                "source_start_seconds": start,
+                "source_end_seconds": round(start + duration, 3),
+                "selected_duration_seconds": duration,
+                "rendered_duration_seconds": round(output_duration, 3),
+                "width": 1080,
+                "height": 1920,
+                "video_codec": "h264",
+                "audio_present": bool(audios),
+                "file_size_bytes": final_path.stat().st_size,
+                "final_score": clip.get("final_score"),
+                "nvidia_editorial_score": clip.get("nvidia_editorial_score"),
+                "transcript": clip.get("transcript", ""),
+                "editorial_reason": clip.get("editorial_reason", ""),
+                "validation": "passed",
+            }
+            output_files.append(record)
+            print(
+                f"[OpenShorts adapter] PASS {clip_id}: "
+                f"1080x1920 H.264, {output_duration:.2f}s, "
+                f"{final_path.stat().st_size:,} bytes",
+                flush=True,
+            )
+
+    result = {
+        "schema_version": "1.0",
+        "component": "openshorts-v2-rendered-clips",
+        "status": "success",
+        "source_video": str(source_path),
+        "rendered_count": len(output_files),
+        "expected_count": expected_count,
+        "aspect_ratio": "9:16",
+        "clips": output_files,
+    }
+    (output_dir / "render-results.json").write_text(
+        json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(f"[OpenShorts adapter] SUCCESS: {len(output_files)} final MP4 clips", flush=True)
+    return result
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path, required=True)
+    parser.add_argument("--source", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--expected-count", type=int, default=5)
+    args = parser.parse_args()
+    render_manifest(args.manifest, args.source, args.output, args.expected_count)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
