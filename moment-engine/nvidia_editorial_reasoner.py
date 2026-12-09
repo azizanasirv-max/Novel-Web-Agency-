@@ -135,7 +135,8 @@ def evaluate(discovery: dict[str, Any], transcript: dict[str, Any], api_key: str
             output["error_count"] += 1
             output["results"].append({"candidate":candidate,"status":"error","error":"no_transcript_excerpt"})
             continue
-        payload = {"discovery_candidate_window":{"start":float(candidate["start"]),"end":float(candidate["end"])},\n                   "candidate_window_to_assess":{"start":s,"end":e,"duration":round(e-s,3)},
+        payload = {"discovery_candidate_window":{"start":float(candidate["start"]),"end":float(candidate["end"])},
+                   "candidate_window_to_assess":{"start":s,"end":e,"duration":round(e-s,3)},
                    "candidate_transcript":text,
                    "timestamped_context":[{"start":round(w["start"],2),"end":round(w["end"],2),"text":w["text"]} for w in excerpt],
                    "instruction":"Score the candidate_window_to_assess (already repaired by the deterministic transcript engine), not the raw discovery window. Check both edges and only adjust if a genuine defect remains."}
