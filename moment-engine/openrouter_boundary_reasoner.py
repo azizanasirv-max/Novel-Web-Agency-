@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-MODEL = "deepseek-ai/deepseek-v4-pro"
+MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
 REQUEST_COMPLETION_CAP = 16384
 SAFE_INPUT_ESTIMATE = 7000
 EDGE_CONTEXT_SECONDS = 18.0
@@ -101,7 +101,7 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
         ],
         "temperature": 0.1,
         "max_tokens": REQUEST_COMPLETION_CAP,
-        "reasoning_effort": "high",
+        "chat_template_kwargs": {"enable_thinking": True},
         "response_format": {"type": "json_object"}
     }
     req = urllib.request.Request(API_URL, data=json.dumps(body).encode(),
@@ -126,7 +126,7 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
         "finish_reason": finish_reason,
         "model_returned": result.get("model"),
         "content_length": len(content) if isinstance(content, str) else 0,
-        "reasoning_content_length": len(message.get("reasoning_content") or "") if isinstance(message.get("reasoning_content"), str) else 0,
+        "reasoning_content_length": len(message.get("reasoning_content") or message.get("reasoning") or "") if isinstance(message.get("reasoning_content") or message.get("reasoning"), str) else 0,
         "usage": usage,
         "response_id": result.get("id"),
         "request_id": headers.get("request-id") or headers.get("x-request-id")
