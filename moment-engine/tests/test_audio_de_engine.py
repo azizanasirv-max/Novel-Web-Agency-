@@ -27,7 +27,7 @@ class AudioDETests(unittest.TestCase):
         words = [{"start":1+i*.2,"end":1.2+i*.2,"text":w} for i,w in enumerate("But unfortunately you know not to him".split())]
         matches = quote_matches(words, "But unfortunately not to him", 1.0)
         self.assertTrue(matches)
-        self.assertEqual((matches[0][0],matches[0][1]),(0,5))
+        self.assertEqual((matches[0][0],matches[0][1]),(0,6))
 
     def test_json_parser(self):
         self.assertEqual(parse_json('{"moments":[]}')["moments"], [])
