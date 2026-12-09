@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio_de_engine import find_quote, parse_json, response_text, build_handoff, plan_chunks, localize_transcript, offset_moments
+from audio_de_engine import find_quote, parse_json, response_text, build_handoff, plan_chunks, localize_transcript, offset_moments, make_prompt
 
 class AudioDETests(unittest.TestCase):
     def setUp(self):
@@ -13,6 +13,12 @@ class AudioDETests(unittest.TestCase):
             {"start":20.3,"end":20.7,"text":"must"}, {"start":20.7,"end":21.2,"text":"finish"},
             {"start":21.2,"end":21.5,"text":"the"}, {"start":21.5,"end":22,"text":"whole"},
             {"start":22,"end":22.5,"text":"sentence."}]}
+
+    def test_full_transcript_prompt_uses_global_timestamps(self):
+        prompt = make_prompt(self.transcript["words"], 120, 5)
+        self.assertIn("FULL GLOBAL TIMESTAMPED WHISPER TRANSCRIPT", prompt)
+        self.assertIn("10.000-10.200 The", prompt)
+        self.assertNotIn("ATTACHED AUDIO", prompt)
 
     def test_quote_alignment(self):
         self.assertEqual(find_quote(self.transcript["words"], "real answer is"), (1, 3))
