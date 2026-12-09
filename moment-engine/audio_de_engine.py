@@ -93,7 +93,7 @@ def quote_matches(words, quote, near_seconds=None, radius_seconds=120.0):
                 exact.append((a,b,1.0))
     if exact: return exact
     if n < 4: return []
-    found=[]; threshold=0.78 if n < 8 else 0.82
+    found=[]; threshold=0.68 if n < 8 else 0.78
     for size in range(max(3,n-2),n+3):
         for p in range(len(flat)-size+1):
             a,b=owner[p],owner[p+size-1]
@@ -143,8 +143,16 @@ def parse_json(text):
 
 def make_prompt(words, duration, candidate_limit=30):
     transcript = "\n".join("{:.3f}-{:.3f} {}".format(w["start"],w["end"],w["text"]) for w in words)
+    schema = json.dumps({"moments": [{
+        "rank": 1, "title": "...", "proposed_start_seconds": 12.3,
+        "proposed_end_seconds": 48.2, "opening_quote": "opening words",
+        "ending_quote": "ending words", "editorial_score": 92,
+        "hook_strength": 9, "standalone_context": 9, "narrative_completeness": 10,
+        "engagement_potential": 9, "opening_status": "complete",
+        "ending_status": "complete", "reason": "Short editorial justification."
+    }]})
     return """You are an expert short-form video editor. Analyze the COMPLETE timestamped Whisper transcript
-of a {:.2f}-second recording in one pass. Discover up to {} strong, distinct, self-contained clip
+of a %.2f-second recording in one pass. Discover up to %d strong, distinct, self-contained clip
 candidates across the ENTIRE conversation. Aim for 30 candidates when supported; do not stop at five.
 Return fewer only when fewer genuinely strong moments exist. Prioritize surprising insights, strong
 opinions, useful explanations, emotional moments, stories with payoff, humor, debate and hooks.
@@ -158,12 +166,9 @@ examples or payoffs. Quotes should reproduce the transcript as closely as possib
 minor recognition errors or filler-word differences; do not discard a strong moment for a minor mismatch.
 Use GLOBAL timestamps close to the quoted words. Do not invent speech or timestamps. Return compact valid
 JSON only, no markdown or chain-of-thought.
-Schema: {{"moments":[{{"rank":1,"title":"...","proposed_start_seconds":12.3,
-"proposed_end_seconds":48.2,"opening_quote":"opening words","ending_quote":"ending words",
-"editorial_score":92,"hook_strength":9,"standalone_context":9,"narrative_completeness":10,
-"engagement_potential":9,"opening_status":"complete","ending_status":"complete","reason":"..."}]}}
+Schema: %s
 FULL GLOBAL TIMESTAMPED WHISPER TRANSCRIPT:
-{}""".format(duration,candidate_limit,transcript)
+%s""" % (duration, candidate_limit, schema, transcript)
 
 def call_nvidia(words, duration, key, candidate_limit=30, timeout=1800):
     if not key:
