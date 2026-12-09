@@ -91,7 +91,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
     if not 1 <= clip_count <= len(all_clips):
         raise ValueError(f"clip_count must be between 1 and {len(all_clips)}")
     if layout not in {"auto", "TRACK", "WIDE", "GENERAL"}:
-        raise ValueError("layout must be auto, TRACK, SPLIT, WIDE, or GENERAL")
+        raise ValueError("layout must be auto, TRACK, WIDE, or GENERAL")
     if (caption_style != "none" or hook_enabled) and transcript_path is None:
         raise ValueError("The existing Whisper transcript JSON is required when captions or hook text are enabled")
     if transcript_path is not None and not transcript_path.is_file():
@@ -186,7 +186,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 caption_word_count = 0
                 if caption_style != "none" or hook_enabled:
                     ass_path = temp_dir / f"{clip_id}.ass"
-                    caption_word_count = write_clip_ass(
+                    rendered_word_count = write_clip_ass(
                         transcript_path, clip, ass_path,
                         caption_style=caption_style,
                         caption_position=caption_position,
@@ -194,6 +194,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                         hook_position=hook_position,
                         hook_duration=hook_duration,
                     )
+                    caption_word_count = rendered_word_count if caption_style != "none" else 0
                     captioned_path = temp_dir / f"{clip_id}_captioned.mp4"
                     _run([
                         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
