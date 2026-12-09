@@ -386,7 +386,12 @@ def detect_person_yolo(frame):
     ORIGINAL frame coordinates (inference runs on a downscaled copy).
     """
     small, scale = _detection_frame(frame)
-    # Use the globally loaded model
+    # The standalone OpenShorts package does not bundle or download YOLO
+    # weights. Treat this as an optional refinement: when a host injects a
+    # preloaded model, use it; otherwise preserve the safe face/centre fallback.
+    model = globals().get("model")
+    if model is None:
+        return None
     with DETECT_LOCK:
         results = model(small, verbose=False, classes=[0]) # class 0 is person
 
