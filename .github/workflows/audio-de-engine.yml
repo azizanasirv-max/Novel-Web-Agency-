@@ -1,5 +1,5 @@
 name: AUDIO DE Engine - NVIDIA Audio Moment Discovery
-# Re-run trigger after isolated engine argument-alignment fix.
+# Isolated experiment: split cached source audio into overlapping sub-10-minute requests.
 on:
   push:
     branches:
@@ -56,7 +56,7 @@ jobs:
           path: downloads
           run-id: ${{ inputs.source_cache_run_id || '48106155319' }}
           github-token: ${{ github.token }}
-      - name: Validate source and one-hour model duration
+      - name: Validate source and transcript
         run: |
           set -euo pipefail
           test -s baseline/moment-transcript.json
@@ -66,25 +66,25 @@ jobs:
           import sys
           duration = float(sys.argv[1])
           if not 0 < duration <= 3600:
-              raise SystemExit(f"Audio must be <=3600 seconds; source is {duration:.2f}s")
+              raise SystemExit(f"Source must be <=3600 seconds; found {duration:.2f}s")
           print(f"Source duration: {duration:.2f}s")
           PY
       - name: Run isolated AUDIO DE tests
         run: python -m unittest discover -s moment-engine/tests -p 'test_audio_de_engine.py' -v
-      - name: Extract compact mono MP3 from cached source
+      - name: Extract mono 16kHz MP3 from cached source
         run: |
           set -euo pipefail
           ffmpeg -hide_banner -nostdin -y -i downloads/source-video.mp4 -vn -ac 1 -ar 16000 -b:a 48k -map_metadata -1 audio-de-input.mp3
           test -s audio-de-input.mp3
           ls -lh audio-de-input.mp3
-      - name: Run NVIDIA Nemotron Omni on source audio
+      - name: Analyze overlapping audio chunks with NVIDIA Nemotron Omni
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           PYTHONPATH: moment-engine
         run: |
           set -euo pipefail
-          python moment-engine/audio_de_engine.py --audio audio-de-input.mp3 --transcript baseline/moment-transcript.json --source-video downloads/source-video.mp4 --top-k 5 --output audio-de-results.json --handoff openshorts-handoff.json
-      - name: Upload AUDIO DE outputs and diagnostics
+          python moment-engine/audio_de_engine.py --audio audio-de-input.mp3 --transcript baseline/moment-transcript.json --source-video downloads/source-video.mp4 --top-k 5 --chunk-seconds 480 --overlap-seconds 30 --chunk-dir audio-de-chunks --output audio-de-results.json --handoff openshorts-handoff.json
+      - name: Upload split audio and AUDIO DE outputs
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -92,6 +92,6 @@ jobs:
           path: |
             audio-de-results.json
             openshorts-handoff.json
-            audio-de-input.mp3
+            audio-de-chunks/*.mp3
           if-no-files-found: ignore
           retention-days: 7
