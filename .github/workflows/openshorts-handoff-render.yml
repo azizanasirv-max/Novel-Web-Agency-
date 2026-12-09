@@ -22,10 +22,10 @@ on:
         options: ["1", "2", "3", "4", "5"]
         default: "5"
       layout:
-        description: Reframe V2 layout strategy
+        description: Auto detects layouts including split; manual overrides are TRACK, WIDE or GENERAL
         required: true
         type: choice
-        options: ["auto", "TRACK", "SPLIT", "WIDE", "GENERAL"]
+        options: ["auto", "TRACK", "WIDE", "GENERAL"]
         default: "auto"
       caption_style:
         description: Burned-in synchronized caption style
