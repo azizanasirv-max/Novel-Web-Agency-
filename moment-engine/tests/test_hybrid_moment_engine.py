@@ -1,6 +1,6 @@
 import sys, unittest
 from pathlib import Path
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from hybrid_moment_engine import edge_evidence, run
 
 class HybridEngineTests(unittest.TestCase):
