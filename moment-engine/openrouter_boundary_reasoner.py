@@ -75,7 +75,7 @@ def build_prompt(candidate: dict[str, Any], words: list[dict[str, Any]],
     ending = [w for w in words if w["end"] >= current_end-EDGE_CONTEXT_SECONDS and w["start"] <= current_end+EDGE_CONTEXT_SECONDS]
     def render(items):
         return "\n".join(f'{w["start"]:.2f}\t{w["end"]:.2f}\t{w["text"]}' for w in items)
-    excerpt = "OPENING EDGE\\n" + render(opening) + "\\n\\nENDING EDGE\\n" + render(ending)
+    excerpt = "OPENING EDGE\n" + render(opening) + "\n\nENDING EDGE\n" + render(ending)
     payload = {
         "discovery_candidate_window": {"start": discovery_start, "end": discovery_end},
         "current_clip_window_to_assess": {"start": current_start, "end": current_end},
