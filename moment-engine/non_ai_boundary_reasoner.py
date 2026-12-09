@@ -142,14 +142,14 @@ def refine_one(c:dict[str,Any], units:list[dict[str,Any]], duration:float,
     # Do not create a false "topic shift" warning: topic changes and missing lead-in
     # context are not boundary defects unless they leave a syntactically cut sentence.
     duration_new=new_e-new_s
+    # Compose the selected transcript text before applying intelligibility checks.
+    selected=[u["text"] for u in units if u["end"]>=new_s and u["start"]<=new_e]
+    text=" ".join(selected)
     issues=start_reasons+end_reasons
     issues.extend(_intelligibility_flags(text))
     if duration_new>max_duration: issues.append("above_maximum_duration")
     if duration_new<=0: issues.append("invalid_refined_duration")
     status="review" if any(x.endswith("_unresolved") or x.endswith("_exceeds_safe_extension") or x in {"above_maximum_duration","possible_missing_verb_in_opening","broken_conversational_transition"} for x in issues) else "pass"
-    # Compose only the words inside the final selected window.
-    selected=[w for u in units if u["end"]>=new_s and u["start"]<=new_e for w in [u["text"]]]
-    text=" ".join(selected)
     return {"candidate":c,"original_start":round(s,3),"original_end":round(e,3),
       "start":round(new_s,3),"end":round(new_e,3),"duration":round(duration_new,3),
       "start_adjustment":round(new_s-s,3),"end_adjustment":round(new_e-e,3),
