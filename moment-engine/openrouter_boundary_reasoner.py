@@ -101,6 +101,7 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
         ],
         "temperature": 0.1,
         "max_tokens": REQUEST_COMPLETION_CAP,
+        "reasoning_budget": 8192,
         "chat_template_kwargs": {"enable_thinking": True},
         "response_format": {"type": "json_object"}
     }
