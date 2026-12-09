@@ -1,0 +1,183 @@
+name: OpenShorts V2 — Render Five NVIDIA-Approved Clips
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - ".github/workflows/openshorts-handoff-render.yml"
+  workflow_dispatch:
+    inputs:
+      discovery_run_id:
+        description: Existing discovery and Whisper transcript run ID
+        required: true
+        type: string
+        default: "48186188991"
+      source_cache_run_id:
+        description: Existing cached source-video run ID
+        required: true
+        type: string
+        default: "48106155319"
+      handoff_run_id:
+        description: Existing Hybrid + NVIDIA run ID (for deterministic boundary results)
+        required: true
+        type: string
+        default: "48240182574"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: openshorts-v2-five-clips
+  cancel-in-progress: false
+
+jobs:
+  render-five:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: reframe-v2-integration
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg for source validation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Download existing discovery and Whisper transcript
+        uses: actions/download-artifact@v4
+        with:
+          name: integrated-youtube-moment-discovery
+          path: baseline
+          run-id: ${{ inputs.discovery_run_id || '48186188991' }}
+          github-token: ${{ github.token }}
+
+      - name: Download existing deterministic hybrid results
+        uses: actions/download-artifact@v4
+        with:
+          name: hybrid-nvidia-openshorts-handoff
+          path: previous-handoff
+          run-id: ${{ inputs.handoff_run_id || '48240182574' }}
+          github-token: ${{ github.token }}
+
+      - name: Download existing cached source MP4 (no YouTube download)
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: downloads
+          run-id: ${{ inputs.source_cache_run_id || '48106155319' }}
+          github-token: ${{ github.token }}
+
+      - name: Validate cached inputs and source duration
+        run: |
+          set -euo pipefail
+          test -s baseline/moment-discovery-result.json
+          test -s baseline/moment-transcript.json
+          test -s previous-handoff/hybrid-moment-results.json
+          test -s downloads/source-video.mp4
+          ffprobe -v error -show_entries format=duration -of csv=p=0 downloads/source-video.mp4
+
+      - name: Test OpenShorts handoff contract
+        run: |
+          set -euo pipefail
+          python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
+          python -m unittest discover -s moment-engine/tests -p 'test_hybrid_moment_engine.py' -v
+          python -m unittest discover -s moment-engine/tests -p 'test_nvidia_editorial_reasoner.py' -v
+
+      - name: Reassess up to 12 candidates with NVIDIA (reuse discovery, transcript and repaired boundaries)
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          PYTHONPATH: moment-engine
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          from nvidia_editorial_reasoner import evaluate
+          from hybrid_moment_engine import combine_nvidia_and_build_manifest
+
+          discovery = json.loads(Path("baseline/moment-discovery-result.json").read_text())
+          transcript = json.loads(Path("baseline/moment-transcript.json").read_text())
+          hybrid = json.loads(Path("previous-handoff/hybrid-moment-results.json").read_text())
+          if hybrid.get("selected_count", 0) < 5:
+              raise SystemExit("Existing deterministic boundary stage has fewer than five valid candidates; refusing to fabricate clips.")
+          nvidia = evaluate(discovery, transcript, os.environ["NVIDIA_API_KEY"],
+                            max_candidates=min(12, max(1, len(discovery.get("candidates", [])))),
+                            baseline=hybrid)
+          Path("nvidia-editorial-results.json").write_text(json.dumps(nvidia, indent=2, ensure_ascii=False))
+          manifest = combine_nvidia_and_build_manifest(
+              hybrid, nvidia, "downloads/source-video.mp4", transcript, top_k=5
+          )
+          Path("openshorts-handoff.json").write_text(json.dumps(manifest, indent=2, ensure_ascii=False))
+          print("NVIDIA assessments:", nvidia["success_count"], "/", nvidia["requested_count"],
+                "errors:", nvidia["error_count"])
+          print("Quality-gated clips:", manifest["selected_count"])
+          for clip in manifest["clips"]:
+              print(f"#{clip['rank']} {clip['source_start_seconds']:.2f}-{clip['source_end_seconds']:.2f}s "
+                    f"editorial={clip['nvidia_editorial_score']:.2f}")
+          if manifest["selected_count"] != 5:
+              raise SystemExit(f"Only {manifest['selected_count']} candidates passed all quality gates; need five. No weak filler will be rendered.")
+          PY
+
+      - name: Build isolated CPU OpenShorts V2 renderer
+        run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
+
+      - name: Render and validate five 9:16 MP4 clips
+        run: |
+          set -euo pipefail
+          mkdir -p rendered
+          docker run --rm \
+            -e SCENE_ENGINE=pyscenedetect \
+            -e DETECT_STRIDE=4 \
+            -v "$PWD:/work" -w /work \
+            openshorts-v2-renderer:ci \
+            python renderer/openshorts/manifest_renderer.py \
+              --manifest openshorts-handoff.json \
+              --source downloads/source-video.mp4 \
+              --output rendered \
+              --expected-count 5
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("rendered/render-results.json").read_text())
+          assert result["status"] == "success"
+          assert result["rendered_count"] == 5
+          files = sorted(Path("rendered").glob("*.mp4"))
+          assert len(files) == 5, f"expected five MP4s, got {len(files)}"
+          assert all(p.stat().st_size > 20_000 for p in files)
+          print("FINAL DELIVERY: 5 validated MP4 clips")
+          for item in result["clips"]:
+              print(item["rank"], item["file"], item["width"], "x", item["height"],
+                    item["rendered_duration_seconds"], "seconds", item["file_size_bytes"], "bytes")
+          PY
+
+      - name: Upload rendered clips and diagnostics
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshorts-v2-five-final-clips
+          path: |
+            rendered/*.mp4
+            rendered/render-results.json
+            openshorts-handoff.json
+            nvidia-editorial-results.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload diagnostics if rendering or validation fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshorts-v2-failure-diagnostics
+          path: |
+            openshorts-handoff.json
+            nvidia-editorial-results.json
+            rendered/
+          if-no-files-found: ignore
+          retention-days: 7
