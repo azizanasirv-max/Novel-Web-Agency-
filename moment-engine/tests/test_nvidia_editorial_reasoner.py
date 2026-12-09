@@ -34,7 +34,7 @@ class NvidiaEditorialTests(unittest.TestCase):
 
     def test_handoff_excludes_review_and_ranks_eligible(self):
         candidate = {"start": 10.0, "end": 25.0, "combined_score": 0.8, "text": "Candidate"}
-        engine = {"ranked_candidates": [{
+        engine = {"duration_seconds": 100.0, "ranked_candidates": [{
             "candidate": candidate, "start": 10.0, "end": 25.0, "duration": 15.0,
             "text": "Complete thought", "validation": {"status": "pass"},
             "audio_evidence": {}
