@@ -92,8 +92,8 @@ def call_nvidia(audio_path, transcript, key, top_k=5, timeout=1800):
     audio = base64.b64encode(audio_path.read_bytes()).decode("ascii")
     payload = {"model":MODEL,"messages":[{"role":"user","content":[
         {"type":"text","text":make_prompt(words,duration,top_k)},
-        {"type":"input_audio","input_audio":{"data":audio,"format":audio_path.suffix.lower().lstrip(".")}}
-    ]}],"max_tokens":20480,"thinking_token_budget":17408,"chat_template_kwargs":{"enable_thinking":True,"reasoning_budget":16384},"temperature":0.6,"top_p":0.95,"stream":False}
+        {"type":"audio_url","audio_url":{"url":f"data:{mime};base64,{audio}"}}
+    ]}],"max_tokens":20480,"reasoning_budget":16384,"chat_template_kwargs":{"enable_thinking":True,"reasoning_budget":16384},"temperature":0.6,"top_p":0.95,"stream":False}
     req = urllib.request.Request(ENDPOINT,data=json.dumps(payload).encode(),
         headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"})
     try:
