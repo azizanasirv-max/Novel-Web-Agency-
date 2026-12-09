@@ -93,7 +93,7 @@ def call_nvidia(audio_path, transcript, key, top_k=5, timeout=1800):
     payload = {"model":MODEL,"messages":[{"role":"user","content":[
         {"type":"text","text":make_prompt(words,duration,top_k)},
         {"type":"audio_url","audio_url":{"url":f"data:{mime};base64,{audio}"}}
-    ]}],"max_tokens":10000,"reasoning_budget":4096,"temperature":0.2,"top_p":0.9,"stream":False}
+    ]}],"max_tokens":16384,"reasoning_budget":8192,"temperature":0.2,"top_p":0.9,"stream":False}
     req = urllib.request.Request(ENDPOINT,data=json.dumps(payload).encode(),
         headers={"Authorization":f"Bearer {key}","Content-Type":"application/json"})
     try:
@@ -119,8 +119,8 @@ def build_handoff(model, transcript, source_video, top_k=5):
     for index,m in enumerate(model.get("moments",[])):
         if not isinstance(m,dict):
             rejected.append({"index":index,"reason":"not_object"}); continue
-        a=find_quote(words,str(m.get("opening_quote","")))
-        b=find_quote(words,str(m.get("ending_quote","")))
+        a=find_quote(words,str(m.get("opening_quote","")),m.get("proposed_start_seconds"))
+        b=find_quote(words,str(m.get("ending_quote","")),m.get("proposed_end_seconds"))
         if a is None or b is None:
             rejected.append({"rank":m.get("rank"),"reason":"quote_anchor_not_found"}); continue
         start,end=words[a[0]]["start"],words[b[1]]["end"]
