@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio_de_engine import find_quote, parse_json, build_handoff, plan_chunks, localize_transcript, offset_moments
+from audio_de_engine import find_quote, parse_json, response_text, build_handoff, plan_chunks, localize_transcript, offset_moments
 
 class AudioDETests(unittest.TestCase):
     def setUp(self):
@@ -19,6 +19,12 @@ class AudioDETests(unittest.TestCase):
 
     def test_json_parser(self):
         self.assertEqual(parse_json('{"moments":[]}')["moments"], [])
+        with self.assertRaisesRegex(ValueError, "no JSON object"):
+            parse_json("")
+        with self.assertRaisesRegex(ValueError, "malformed JSON"):
+            parse_json('{"moments":[}')
+    def test_response_text_handles_text_parts(self):
+        self.assertEqual(response_text([{"type":"text","text":'{"moments":[]}'}]), '{"moments":[]}')
 
     def test_handoff_uses_exact_word_times(self):
         model = {"moments": [{
