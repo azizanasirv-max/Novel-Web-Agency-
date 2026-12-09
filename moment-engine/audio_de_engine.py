@@ -27,7 +27,8 @@ def valid_words(data):
         raise ValueError("No timestamped transcript words or segments")
     return out
 
-def find_quote(words, quote):
+def find_quote(words, quote, near_seconds=None):
+    """Find an exact contiguous quote; disambiguate repeats near the model's estimate."""
     target = tokens(quote)
     flat, owner = [], []
     for i, w in enumerate(words):
@@ -36,10 +37,20 @@ def find_quote(words, quote):
             owner.append(i)
     if not target:
         return None
+    matches = []
     for p in range(len(flat) - len(target) + 1):
         if flat[p:p+len(target)] == target:
-            return owner[p], owner[p+len(target)-1]
-    return None
+            first, last = owner[p], owner[p+len(target)-1]
+            matches.append((first, last))
+    if not matches:
+        return None
+    if near_seconds is not None:
+        try:
+            anchor = float(near_seconds)
+            return min(matches, key=lambda pair: abs(words[pair[0]]["start"] - anchor))
+        except (TypeError, ValueError):
+            pass
+    return matches[0]
 
 def parse_json(text):
     raw = (text or "").strip()
