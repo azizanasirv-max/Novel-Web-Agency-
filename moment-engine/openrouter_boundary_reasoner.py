@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Candidate-by-candidate NVIDIA Nemotron 3 Super boundary reasoning through OpenRouter.
+"""Candidate-by-candidate NVIDIA Nemotron 3 Ultra boundary reasoning through OpenRouter.
 
 The workflow supplies the repository secret as OPENROUTER_API_KEY.
 
@@ -13,8 +13,8 @@ from pathlib import Path
 from typing import Any
 
 API_URL = "https://openrouter.ai/api/v1/chat/completions"
-MODEL = "nvidia/nemotron-3-super-120b-a12b:free"
-MAX_CONTEXT_TOKENS = 262144
+MODEL = "nvidia/nemotron-3-ultra-550b-a55b:free"
+MAX_CONTEXT_TOKENS = 1000000
 MAX_COMPLETION_TOKENS = 65536
 REQUEST_COMPLETION_CAP = 2000
 SAFE_INPUT_ESTIMATE = 7000
@@ -169,7 +169,7 @@ def main():
         estimate=estimate_tokens(json.dumps(payload,ensure_ascii=False))
         if estimate>args.max_input_estimate:
             raise RuntimeError(f"Candidate {index} prompt still exceeds safe input estimate: {estimate}")
-        print(f"[OpenRouter 120B] Candidate {index}/{output['candidate_count']} input_estimate={estimate}; sending one request.",flush=True)
+        print(f"[OpenRouter Nemotron 3 Ultra] Candidate {index}/{output['candidate_count']} input_estimate={estimate}; sending one request.",flush=True)
         # OpenRouter on-demand tier has a rolling TPM window. Respect Retry-After
         # instead of aborting the experiment when a request exceeds the window.
         for attempt in range(1,7):
@@ -228,7 +228,7 @@ def main():
         output["candidates"].append(item)
         output["completed_count"]+=1
         args.output.write_text(json.dumps(output,indent=2,ensure_ascii=False))
-        print(f"[OpenRouter 120B] Candidate {index}: {decision}; opening={item['openrouter']['opening']}; ending={item['openrouter']['ending']}; tokens={usage_prompt}+{usage_completion}",flush=True)
+        print(f"[OpenRouter 120B] Candidate {index}: {decision}; opening={item['model_result']['opening']}; ending={item['model_result']['ending']}; tokens={usage_prompt}+{usage_completion}",flush=True)
         # Strictly sequential: the next request is not sent until this response is processed.
     print(json.dumps({"completed":output["completed_count"],"candidate_count":output["candidate_count"],"token_usage":output["token_usage"]},indent=2))
 if __name__=="__main__": main()
