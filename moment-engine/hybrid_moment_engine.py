@@ -122,8 +122,10 @@ def _candidate_key(candidate):
     return (round(float(candidate.get("start", -1)), 2), round(float(candidate.get("end", -1)), 2))
 
 
-def combine_nvidia_and_build_manifest(result, nvidia, source_video, top_k=5):
+def combine_nvidia_and_build_manifest(result, nvidia, source_video, transcript, top_k=5):
     """Build a downstream OpenShorts handoff from validated NVIDIA assessments."""
+    units = make_units(valid_words(transcript))
+    source_duration = float(result.get("duration_seconds", 0))
     assessments = {_candidate_key(x.get("candidate", {})): x
                    for x in nvidia.get("results", []) if x.get("status") == "valid"}
     eligible = []
@@ -140,21 +142,32 @@ def combine_nvidia_and_build_manifest(result, nvidia, source_video, top_k=5):
             continue
         if start > item["start"] + 0.05 or end < item["end"] - 0.05:
             continue
+        if end > source_duration or end <= start:
+            continue
         duration = end - start
         if duration < 8.0 or duration > 90.0:
+            continue
+        proposed = dict(candidate, start=start, end=end)
+        try:
+            verified = refine_one(proposed, units, source_duration)
+        except (KeyError, TypeError, ValueError):
+            continue
+        if verified["validation"]["status"] != "pass":
+            continue
+        if abs(verified["start"] - start) > 0.05 or abs(verified["end"] - end) > 0.05:
             continue
         discovery_score = _base_score(candidate)
         editorial_score = float(assessment["editorial_score"]) / 100.0
         final_score = 0.40 * discovery_score + 0.55 * editorial_score + 0.05
         eligible.append({
             "start": round(start, 3), "end": round(end, 3), "duration": round(duration, 3),
-            "text": item.get("text", ""), "rank_score": round(final_score, 4),
+            "text": verified.get("text", item.get("text", "")), "rank_score": round(final_score, 4),
             "discovery_score": round(discovery_score, 4),
             "nvidia_editorial_score": round(editorial_score, 4),
             "nvidia_subscores": assessment.get("subscores", {}),
             "opening": assessment.get("opening"), "ending": assessment.get("ending"),
             "editorial_reason": assessment.get("reason", ""),
-            "boundary_validation": item.get("validation"),
+            "boundary_validation": verified.get("validation"),
             "audio_evidence": item.get("audio_evidence"),
             "source_candidate": candidate,
         })
@@ -223,15 +236,17 @@ def main() -> int:
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({k: result[k] for k in ("video_id", "candidate_count", "selected_count", "audio_signal")}, indent=2))
     if not args.skip_nvidia:
+        transcript_data = json.loads(args.transcript.read_text(encoding="utf-8"))
         nvidia = nvidia_evaluate(
             json.loads(args.discovery.read_text(encoding="utf-8")),
-            json.loads(args.transcript.read_text(encoding="utf-8")),
+            transcript_data,
             __import__("os").environ.get("NVIDIA_API_KEY", ""),
-            max_candidates=min(8, max(1, len(result["ranked_candidates"])))
+            max_candidates=min(8, max(1, len(result["ranked_candidates"]))),
+            baseline=result
         )
         args.nvidia_output.parent.mkdir(parents=True, exist_ok=True)
         args.nvidia_output.write_text(json.dumps(nvidia, ensure_ascii=False, indent=2), encoding="utf-8")
-        manifest = combine_nvidia_and_build_manifest(result, nvidia, args.source_video, args.top_k)
+        manifest = combine_nvidia_and_build_manifest(result, nvidia, args.source_video, transcript_data, args.top_k)
         args.manifest_output.parent.mkdir(parents=True, exist_ok=True)
         args.manifest_output.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
         print(f"OpenShorts handoff: {manifest['selected_count']} eligible clips -> {args.manifest_output}")
