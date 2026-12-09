@@ -1,0 +1,55 @@
+import unittest
+from renderer.openshorts.manifest_renderer import validate_manifest
+
+
+def clip(rank, clip_id=None):
+    start = 10.0 * rank
+    return {
+        "clip_id": clip_id or f"clip_{rank:02d}",
+        "rank": rank,
+        "source_start_seconds": start,
+        "source_end_seconds": start + 20.0,
+        "duration_seconds": 20.0,
+        "boundary_validation": {"status": "pass"},
+        "render": {"engine": "OpenShorts Reframe V2", "aspect_ratio": "9:16"},
+    }
+
+
+def manifest(count=5):
+    return {
+        "schema_version": "1.0",
+        "component": "moment-engine-to-openshorts-handoff",
+        "selected_count": count,
+        "clips": [clip(i) for i in range(1, count + 1)],
+    }
+
+
+class HandoffContractTests(unittest.TestCase):
+    def test_accepts_exactly_five_valid_clips(self):
+        self.assertEqual(len(validate_manifest(manifest(), 5)), 5)
+
+    def test_rejects_four_when_five_are_required(self):
+        with self.assertRaisesRegex(ValueError, "Need exactly 5"):
+            validate_manifest(manifest(4), 5)
+
+    def test_rejects_duplicate_clip_ids(self):
+        value = manifest()
+        value["clips"][1]["clip_id"] = value["clips"][0]["clip_id"]
+        with self.assertRaisesRegex(ValueError, "duplicate clip_id"):
+            validate_manifest(value, 5)
+
+    def test_rejects_unvalidated_boundaries(self):
+        value = manifest()
+        value["clips"][0]["boundary_validation"]["status"] = "review"
+        with self.assertRaisesRegex(ValueError, "boundary validation"):
+            validate_manifest(value, 5)
+
+    def test_rejects_non_9_by_16_render_metadata(self):
+        value = manifest()
+        value["clips"][0]["render"]["aspect_ratio"] = "16:9"
+        with self.assertRaisesRegex(ValueError, "incompatible render metadata"):
+            validate_manifest(value, 5)
+
+
+if __name__ == "__main__":
+    unittest.main()
