@@ -110,7 +110,13 @@ def build_ass(words: list[dict], *, title: str = "", caption_style: str = "karao
             if caption_style == "karaoke":
                 parts = []
                 for word in chunk:
-                    duration_cs = max(1, round(max(0.01, word["end"] - word["start"]) * 100))
+                    # Carry the inter-word pause in the preceding karaoke
+                    # duration so later highlights stay on Whisper timestamps.
+                    next_start = (
+                        chunk[chunk.index(word) + 1]["start"]
+                        if chunk.index(word) + 1 < len(chunk) else word["end"]
+                    )
+                    duration_cs = max(1, round(max(0.01, next_start - word["start"]) * 100))
                     parts.append(f"{{\\k{duration_cs}}}{_safe_text(word['text'])}")
                 text = " ".join(parts)
             else:
