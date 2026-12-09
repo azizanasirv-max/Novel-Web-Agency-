@@ -2,7 +2,7 @@ import sys
 import unittest
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from audio_de_engine import find_quote, parse_json, build_handoff
+from audio_de_engine import find_quote, parse_json, build_handoff, plan_chunks, localize_transcript, offset_moments
 
 class AudioDETests(unittest.TestCase):
     def setUp(self):
@@ -28,7 +28,6 @@ class AudioDETests(unittest.TestCase):
         out = build_handoff(model, self.transcript, "source.mp4", top_k=1)
         self.assertEqual(out["selected_count"], 1)
         self.assertEqual(out["clips"][0]["source_start_seconds"], 10)
-        # The final anchored transcript word ("sentence.") ends at 22.5s.
         self.assertEqual(out["clips"][0]["source_end_seconds"], 22.5)
 
     def test_rejects_bad_anchor_and_incomplete_ending(self):
@@ -39,6 +38,26 @@ class AudioDETests(unittest.TestCase):
         out = build_handoff(model, self.transcript, "source.mp4", top_k=5)
         self.assertEqual(out["selected_count"], 0)
         self.assertEqual(out["rejected_candidate_count"], 2)
+
+    def test_chunk_plan_has_overlap_and_full_coverage(self):
+        chunks = plan_chunks(1000, 480, 30)
+        self.assertEqual(chunks[0]["start"], 0)
+        self.assertEqual(chunks[0]["end"], 480)
+        self.assertEqual(chunks[1]["start"], 450)
+        self.assertEqual(chunks[-1]["end"], 1000)
+        self.assertEqual(chunks[-1]["index"], 3)
+
+    def test_chunk_plan_rejects_invalid_overlap(self):
+        with self.assertRaises(ValueError):
+            plan_chunks(100, 60, 60)
+
+    def test_localization_and_global_offset(self):
+        local = localize_transcript(self.transcript["words"], 10, 22.5)
+        self.assertEqual(local[0], {"start":0.0,"end":0.2,"text":"The"})
+        shifted = offset_moments([{"proposed_start_seconds":2,"proposed_end_seconds":8}], 450, 2)
+        self.assertEqual(shifted[0]["proposed_start_seconds"], 452)
+        self.assertEqual(shifted[0]["proposed_end_seconds"], 458)
+        self.assertEqual(shifted[0]["source_chunk_index"], 2)
 
 if __name__ == "__main__":
     unittest.main()
