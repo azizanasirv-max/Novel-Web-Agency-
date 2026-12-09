@@ -1,4 +1,4 @@
-name: OpenRouter Free Reasoning Model Boundary Experiment
+name: NVIDIA NIM Boundary Reasoning Experiment
 
 on:
   workflow_dispatch:
@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: openrouter-boundary-experiment
+  group: nvidia-boundary-experiment
   cancel-in-progress: true
 
 jobs:
@@ -40,21 +40,21 @@ jobs:
           test -s baseline/moment-discovery-result.json
           test -s baseline/moment-transcript.json
           test -s baseline/refined-moments.json
-      - name: Run NVIDIA Nemotron 3 Nano Omni free reasoning model via OpenRouter
+      - name: Run DeepSeek V4 Pro 0813 via NVIDIA NIM
         env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
           set -euo pipefail
           python moment-engine/openrouter_boundary_reasoner.py \
             --discovery baseline/moment-discovery-result.json \
             --transcript baseline/moment-transcript.json \
             --baseline baseline/refined-moments.json \
-            --output experimental/openrouter-nemotron-nano-omni-boundary-results.json
+            --output experimental/nvidia-deepseek-v4-pro-0813-boundary-results.json
       - name: Upload boundary reasoning results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: openrouter-nemotron-nano-omni-boundary-experiment
+          name: nvidia-deepseek-v4-pro-0813-boundary-experiment
           path: experimental/openrouter-nemotron-nano-omni-boundary-results.json
           if-no-files-found: ignore
           retention-days: 14
