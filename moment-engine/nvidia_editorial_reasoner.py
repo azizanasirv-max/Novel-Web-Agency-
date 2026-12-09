@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""NVIDIA editorial scoring and boundary review for up to eight moment candidates."""
+"""NVIDIA editorial scoring and boundary review for up to twelve moment candidates."""
 from __future__ import annotations
 import argparse, json, math, os, re, urllib.error, urllib.request
 from pathlib import Path
@@ -7,7 +7,7 @@ from typing import Any
 
 API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
 MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
-MAX_CANDIDATES = 8
+MAX_CANDIDATES = 12
 MAX_EDGE_EXTENSION = 12.0
 MAX_DURATION = 90.0
 SYSTEM = """You are an experienced short-form video editor. Evaluate whether this exact spoken moment is worth publishing as a standalone short.
@@ -195,7 +195,7 @@ def main():
     p.add_argument("--min-success",type=int,default=5)
     a=p.parse_args()
     if not 1 <= a.max_candidates <= MAX_CANDIDATES:
-        p.error("max-candidates must be between 1 and 8")
+        p.error("max-candidates must be between 1 and 12")
     result=evaluate(json.loads(a.discovery.read_text()),json.loads(a.transcript.read_text()),
                     os.environ.get("NVIDIA_API_KEY",""),a.max_candidates)
     a.output.parent.mkdir(parents=True,exist_ok=True)
