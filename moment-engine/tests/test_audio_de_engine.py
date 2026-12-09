@@ -28,7 +28,8 @@ class AudioDETests(unittest.TestCase):
         out = build_handoff(model, self.transcript, "source.mp4", top_k=1)
         self.assertEqual(out["selected_count"], 1)
         self.assertEqual(out["clips"][0]["source_start_seconds"], 10)
-        self.assertEqual(out["clips"][0]["source_end_seconds"], 22)
+        # The final anchored transcript word ("sentence.") ends at 22.5s.
+        self.assertEqual(out["clips"][0]["source_end_seconds"], 22.5)
 
     def test_rejects_bad_anchor_and_incomplete_ending(self):
         model = {"moments": [
