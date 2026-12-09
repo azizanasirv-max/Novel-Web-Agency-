@@ -169,7 +169,7 @@ def main():
         estimate=estimate_tokens(json.dumps(payload,ensure_ascii=False))
         if estimate>args.max_input_estimate:
             raise RuntimeError(f"Candidate {index} prompt still exceeds safe input estimate: {estimate}")
-        print(f"[OpenRouter Nemotron 3 Ultra] Candidate {index}/{output['candidate_count']} input_estimate={estimate}; sending one request.",flush=True)
+        print(f"[OpenRouter Nemotron 3 Nano Omni] Candidate {index}/{output['candidate_count']} input_estimate={estimate}; sending one request.",flush=True)
         # OpenRouter on-demand tier has a rolling TPM window. Respect Retry-After
         # instead of aborting the experiment when a request exceeds the window.
         for attempt in range(1,7):
@@ -184,7 +184,7 @@ def main():
                 except (TypeError,ValueError):
                     wait_seconds=min(60.0,15.0 * attempt)
                 wait_seconds += 2.0  # small cushion for the rolling TPM window
-                print(f"[OpenRouter Nemotron 3 Ultra] Rate limited; waiting {wait_seconds:.0f}s before retry "
+                print(f"[OpenRouter Nemotron 3 Nano Omni] Rate limited; waiting {wait_seconds:.0f}s before retry "
                       f"({attempt}/5). Candidate {index} will not be skipped.",flush=True)
                 time.sleep(wait_seconds)
         try:
@@ -228,7 +228,7 @@ def main():
         output["candidates"].append(item)
         output["completed_count"]+=1
         args.output.write_text(json.dumps(output,indent=2,ensure_ascii=False))
-        print(f"[OpenRouter Nemotron 3 Ultra] Candidate {index}: {decision}; opening={item['model_result']['opening']}; ending={item['model_result']['ending']}; tokens={usage_prompt}+{usage_completion}",flush=True)
+        print(f"[OpenRouter Nemotron 3 Nano Omni] Candidate {index}: {decision}; opening={item['model_result']['opening']}; ending={item['model_result']['ending']}; tokens={usage_prompt}+{usage_completion}",flush=True)
         # Strictly sequential: the next request is not sent until this response is processed.
     print(json.dumps({"completed":output["completed_count"],"candidate_count":output["candidate_count"],"token_usage":output["token_usage"]},indent=2))
 if __name__=="__main__": main()
