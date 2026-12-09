@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from caption_renderer import load_whisper_words, words_for_clip, build_ass, write_clip_ass
+from renderer.openshorts.caption_renderer import load_whisper_words, words_for_clip, build_ass, write_clip_ass
 
 
 class CaptionRendererTests(unittest.TestCase):
