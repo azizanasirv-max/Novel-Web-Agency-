@@ -4,9 +4,6 @@ on:
   workflow_dispatch:
   push:
     branches: [reframe-v2-integration]
-    paths:
-      - "moment-engine/groq_boundary_reasoner.py"
-      - ".github/workflows/groq-boundary-reasoner-test.yml"
 
 permissions:
   actions: read
