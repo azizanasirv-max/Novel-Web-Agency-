@@ -92,8 +92,8 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
         raise ValueError(f"clip_count must be between 1 and {len(all_clips)}")
     if layout not in {"auto", "TRACK", "SPLIT", "WIDE", "GENERAL"}:
         raise ValueError("layout must be auto, TRACK, SPLIT, WIDE, or GENERAL")
-    if caption_style != "none" and transcript_path is None:
-        raise ValueError("A Whisper transcript JSON is required when captions are enabled")
+    if (caption_style != "none" or hook_enabled) and transcript_path is None:
+        raise ValueError("The existing Whisper transcript JSON is required when captions or hook text are enabled")
     if transcript_path is not None and not transcript_path.is_file():
         raise FileNotFoundError(f"Whisper transcript not found: {transcript_path}")
     clips = all_clips[:clip_count]
