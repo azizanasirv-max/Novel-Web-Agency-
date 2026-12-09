@@ -103,7 +103,7 @@ def _request(api_key: str, payload: dict[str, Any], timeout: int = 150) -> tuple
     if choice.get("finish_reason") != "stop":
         raise ValueError("non_terminal_finish_reason:"+str(choice.get("finish_reason")))
     result = _parse((choice.get("message") or {}).get("content"))
-    return result, {"model":data.get("model"),"response_id":data.get("id"),"usage":data.get("usage",{}),"finish_reason":choice.get("finish_reason)}
+    return result, {"model":data.get("model"),"response_id":data.get("id"),"usage":data.get("usage",{}),"finish_reason":choice.get("finish_reason")}
 
 def evaluate(discovery: dict[str, Any], transcript: dict[str, Any], api_key: str,
              max_candidates: int = MAX_CANDIDATES) -> dict[str, Any]:
