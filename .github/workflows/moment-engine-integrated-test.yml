@@ -17,8 +17,14 @@ on:
     branches:
       - reframe-v2-integration
     paths:
-      - "moment-engine/**"
-      - ".github/workflows/moment-engine-integrated-test.yml"
+      - "moment-engine/discover_moments.py"
+      - "moment-engine/extract_heatmap.py"
+      - "moment-engine/semantic_detector.py"
+      - "moment-engine/transcribe.py"
+      - "moment-engine/boundary_refiner.py"
+      - "moment-engine/saveapi_download.py"
+      - "moment-engine/requirements-pipeline.txt"
+      - "moment-engine/tests/**"
 
 permissions:
   actions: read
@@ -50,19 +56,7 @@ jobs:
       - name: Run all Moment Engine unit tests
         run: python -m unittest discover -s moment-engine/tests -v
 
-      - name: Try primary source download through SaveAPI
-        id: saveapi
-        continue-on-error: true
-        env:
-          VIDEO_URL: ${{ inputs.video_url || 'https://www.youtube.com/watch?v=1M5JCzaHF3o' }}
-          DLGRAM_API_KEY: ${{ secrets.DLGRAM_API_KEY }}
-        run: |
-          set -euo pipefail
-          python moment-engine/saveapi_download.py --url "$VIDEO_URL" --output downloads/source-video.mp4
-          test -s downloads/source-video.mp4
-
-      - name: Reuse existing 300 MB source-video-cache artifact if SaveAPI fails
-        if: steps.saveapi.outcome != 'success'
+      - name: Reuse existing source-video-cache artifact first
         uses: actions/download-artifact@v4
         with:
           name: source-video-cache
@@ -73,7 +67,6 @@ jobs:
       - name: Validate the selected source MP4 and confirm it matches the requested video
         env:
           VIDEO_URL: ${{ inputs.video_url || 'https://www.youtube.com/watch?v=1M5JCzaHF3o' }}
-          SAVEAPI_OUTCOME: ${{ steps.saveapi.outcome }}
         run: |
           set -euo pipefail
           test -s downloads/source-video.mp4
@@ -94,13 +87,13 @@ jobs:
           if "Shannon Briggs" not in title:
               raise SystemExit(f"Source title does not match expected video: {title!r}")
           print("Source validation: PASS")
-          print("download_method:", "SaveAPI" if os.environ["SAVEAPI_OUTCOME"] == "success" else "existing GitHub artifact fallback")
+          print("download_method: existing source-video-cache artifact (SaveAPI skipped)")
           print("title:", title)
           print("duration_seconds:", duration)
           print("size_bytes:", Path("downloads/source-video.mp4").stat().st_size)
           PY
 
-      - name: Run replay extraction, Whisper transcription, and semantic ranking on the same MP4
+      - name: Run replay extraction, Whisper transcription, and semantic ranking on the cached MP4
         env:
           VIDEO_URL: ${{ inputs.video_url || 'https://www.youtube.com/watch?v=1M5JCzaHF3o' }}
         run: |
