@@ -6,7 +6,6 @@ on:
       - reframe-v2-integration
     paths:
       - "openshorts-handoff.json"
-      - ".github/workflows/openshorts-handoff-render.yml"
   workflow_dispatch:
     inputs:
       source_cache_run_id:
@@ -63,7 +62,6 @@ jobs:
           for c in clips:
               print(f"#{c['rank']} {c['title']}: {c['source_start_seconds']:.2f}-{c['source_end_seconds']:.2f}s ({c['duration_seconds']:.2f}s)")
           PY
-          ffprobe -v error -show_entries format=duration -of csv=p=0 downloads/source-video.mp4
 
       - name: Build standalone CPU OpenShorts V2 renderer
         run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
