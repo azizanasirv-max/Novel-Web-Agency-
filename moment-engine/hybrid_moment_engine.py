@@ -241,7 +241,7 @@ def main() -> int:
             json.loads(args.discovery.read_text(encoding="utf-8")),
             transcript_data,
             __import__("os").environ.get("NVIDIA_API_KEY", ""),
-            max_candidates=min(8, max(1, len(result["ranked_candidates"]))),
+            max_candidates=min(12, max(1, len(result["ranked_candidates"]))),
             baseline=result
         )
         args.nvidia_output.parent.mkdir(parents=True, exist_ok=True)
