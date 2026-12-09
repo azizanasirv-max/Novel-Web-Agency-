@@ -1,6 +1,7 @@
 name: Experimental — Groq GPT-OSS 120B Boundary Reasoning
 
 on:
+  workflow_dispatch:
   push:
     branches: [reframe-v2-integration]
     paths:
