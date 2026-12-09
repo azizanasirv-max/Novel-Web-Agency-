@@ -6,7 +6,7 @@ on:
   push:
     branches: [reframe-v2-integration]
     paths:
-      - ".github/openshorts-approval/**"
+      - "openshorts-approval/**"
   workflow_dispatch:
     inputs:
       source_cache_run_id:
