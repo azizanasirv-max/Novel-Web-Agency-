@@ -1,6 +1,11 @@
 name: Experimental — Hybrid + NVIDIA Moment Selection to OpenShorts Handoff
 
 on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - ".github/workflows/hybrid-moment-engine-test.yml"
   workflow_dispatch:
     inputs:
       baseline_run_id:
