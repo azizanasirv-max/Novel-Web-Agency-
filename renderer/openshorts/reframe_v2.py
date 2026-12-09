@@ -710,7 +710,9 @@ def render(input_video, final_output_video, aspect_ratio, content_ranges=None,
     # that begin past the last decoded frame, and those get dropped).
     splits = {}
     split_scene_of = {}
-    detected_splits = {} if passthrough else split_layout.detect_split_scenes(
+    # A user-selected whole-clip strategy is an explicit override. Auto
+    # mode retains the existing split-scene detector and all its heuristics.
+    detected_splits = {} if (passthrough or force_strategy) else split_layout.detect_split_scenes(
         input_video, scenes, strategies)
     for scene_idx, centres in detected_splits.items():
         strategies[scene_idx] = 'SPLIT'
