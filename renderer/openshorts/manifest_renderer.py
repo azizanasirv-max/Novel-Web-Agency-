@@ -9,6 +9,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -49,8 +50,10 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
     seen_ids = set()
     for index, clip in enumerate(clips, 1):
         clip_id = clip.get("clip_id")
-        if not clip_id or clip_id in seen_ids:
-            raise ValueError(f"Clip {index}: missing or duplicate clip_id")
+        if not isinstance(clip_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,80}", clip_id):
+            raise ValueError(f"Clip {index}: clip_id must contain only letters, numbers, '_' or '-'")
+        if clip_id in seen_ids:
+            raise ValueError(f"Clip {index}: duplicate clip_id")
         seen_ids.add(clip_id)
         if clip.get("rank") != index:
             raise ValueError(f"Clip {clip_id}: ranks must be contiguous and ordered")
@@ -95,6 +98,12 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
             )
 
     output_dir.mkdir(parents=True, exist_ok=True)
+    # Never let stale files from an earlier/partial attempt masquerade as
+    # outputs from this render. A successful run must account for every clip.
+    for stale in output_dir.glob("*.mp4"):
+        if stale.is_file() and not stale.is_symlink():
+            stale.unlink()
+    (output_dir / "render-results.json").unlink(missing_ok=True)
     output_files = []
     # Import only after validating the manifest/source. The standalone Docker
     # image puts this directory on sys.path and provides Reframe V2 dependencies.
