@@ -101,8 +101,6 @@ def request_nvidia(api_key: str, payload: dict[str, Any], timeout: int = 180):
         ],
         "temperature": 0.1,
         "max_tokens": REQUEST_COMPLETION_CAP,
-        "reasoning_effort": "low",
-        "response_format": {"type": "json_object"},
         "response_format": {"type": "json_object"}
     }
     req = urllib.request.Request(API_URL, data=json.dumps(body).encode(),
