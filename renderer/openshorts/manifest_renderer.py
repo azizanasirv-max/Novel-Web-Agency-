@@ -90,7 +90,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
     all_clips = validate_manifest(manifest, expected_count)
     if not 1 <= clip_count <= len(all_clips):
         raise ValueError(f"clip_count must be between 1 and {len(all_clips)}")
-    if layout not in {"auto", "TRACK", "SPLIT", "WIDE", "GENERAL"}:
+    if layout not in {"auto", "TRACK", "WIDE", "GENERAL"}:
         raise ValueError("layout must be auto, TRACK, SPLIT, WIDE, or GENERAL")
     if (caption_style != "none" or hook_enabled) and transcript_path is None:
         raise ValueError("The existing Whisper transcript JSON is required when captions or hook text are enabled")
@@ -121,7 +121,10 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
     # Import only after validating the manifest/source. The standalone Docker
     # image puts this directory on sys.path and provides Reframe V2 dependencies.
     import reframe_v2
-    from caption_renderer import write_clip_ass
+    try:
+        from .caption_renderer import write_clip_ass
+    except ImportError:
+        from caption_renderer import write_clip_ass
 
     with tempfile.TemporaryDirectory(prefix="openshorts_handoff_") as temp:
         temp_dir = Path(temp)
@@ -301,7 +304,7 @@ def main() -> int:
     parser.add_argument("--expected-count", type=int, default=5,
                         help="Number of selected clips in the source manifest")
     parser.add_argument("--clip-count", type=int, default=5, help="Render the top N ranked clips")
-    parser.add_argument("--layout", choices=["auto", "TRACK", "SPLIT", "WIDE", "GENERAL"], default="auto")
+    parser.add_argument("--layout", choices=["auto", "TRACK", "WIDE", "GENERAL"], default="auto")
     parser.add_argument("--transcript", type=Path, default=None,
                         help="Existing Whisper word-level transcript JSON; no transcription is run")
     parser.add_argument("--caption-style", choices=["karaoke", "clean", "none"], default="karaoke")
