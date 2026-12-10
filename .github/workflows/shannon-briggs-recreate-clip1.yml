@@ -1,0 +1,157 @@
+name: Recreate Shannon Briggs Clip 1 — transcript preparation
+
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/shannon-briggs-recreate-clip1.yml"
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "GitHub Actions run containing source-video-cache"
+        required: true
+        default: "48011130338"
+      source_video_id:
+        description: "Expected Shannon Briggs source video ID"
+        required: true
+        default: "1M5JCzaHF3o"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: shannon-briggs-clip1-recreation
+  cancel-in-progress: false
+
+jobs:
+  transcribe-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      SOURCE_RUN_ID: ${{ inputs.source_run_id || '48011130338' }}
+      SOURCE_VIDEO_ID: ${{ inputs.source_video_id || '1M5JCzaHF3o' }}
+    steps:
+      - name: Checkout reframe-v2-integration
+        uses: actions/checkout@v4
+        with:
+          ref: reframe-v2-integration
+
+      - name: Download original Shannon Briggs source MP4
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: source
+          run-id: ${{ env.SOURCE_RUN_ID }}
+          github-token: ${{ github.token }}
+
+      - name: Validate source and prepare audio chunks
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          test -s source/source-video.mp4
+          mkdir -p audio-chunks transcript
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 source/source-video.mp4
+          python - <<'PY'
+          import subprocess
+          from pathlib import Path
+          src = Path("source/source-video.mp4")
+          duration = float(subprocess.check_output([
+              "ffprobe","-v","error","-show_entries","format=duration",
+              "-of","default=noprint_wrappers=1:nokey=1",str(src)
+          ], text=True).strip())
+          chunk_seconds = 600
+          count = 0
+          for start in range(0, int(duration) + 1, chunk_seconds):
+              if start >= duration:
+                  break
+              out = Path("audio-chunks") / f"chunk-{count:02d}.mp3"
+              length = min(chunk_seconds, duration - start)
+              subprocess.run([
+                  "ffmpeg","-hide_banner","-loglevel","error","-y",
+                  "-ss",str(start),"-i",str(src),"-t",str(length),
+                  "-vn","-ac","1","-ar","16000","-b:a","48k",
+                  "-codec:a","libmp3lame",str(out)
+              ], check=True)
+              size = out.stat().st_size
+              if size <= 0 or size >= 24 * 1024 * 1024:
+                  raise SystemExit(f"Audio chunk size invalid for Groq limit: {out} ({size} bytes)")
+              print(f"{out}: {size:,} bytes; source offset {start}s")
+              count += 1
+          print(f"Prepared {count} audio chunks from {duration:.2f}s source.")
+          PY
+
+      - name: Transcribe all source audio with Whisper large-v3
+        env:
+          GROQ_API_KEY: ${{ secrets.GROK }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, time
+          from pathlib import Path
+          import requests
+
+          key = os.environ.get("GROQ_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("Repository secret GROK is missing.")
+          session = requests.Session()
+          headers = {"Authorization": f"Bearer {key}"}
+          all_words = []
+          all_segments = []
+          chunks = sorted(Path("audio-chunks").glob("chunk-*.mp3"))
+          if not chunks:
+              raise SystemExit("No prepared audio chunks.")
+          for index, path in enumerate(chunks):
+              offset = index * 600.0
+              print(f"[Whisper] Transcribing {path.name} at source offset {offset:.1f}s...")
+              with path.open("rb") as audio:
+                  response = session.post(
+                      "https://api.groq.com/openai/v1/audio/transcriptions",
+                      headers=headers,
+                      data=[
+                          ("model", "whisper-large-v3"),
+                          ("response_format", "verbose_json"),
+                          ("timestamp_granularities[]", "word"),
+                          ("timestamp_granularities[]", "segment")
+                      ],
+                      files={"file": (path.name, audio, "audio/mpeg")},
+                      timeout=(30, 600)
+                  )
+              if response.status_code == 429:
+                  raise RuntimeError("Groq returned HTTP 429 (rate/quota limit). No upload or post was attempted.")
+              if not response.ok:
+                  raise RuntimeError(f"Groq transcription failed HTTP {response.status_code}: {response.text[:1200]}")
+              data = response.json()
+              for word in data.get("words", []):
+                  item = dict(word)
+                  if isinstance(item.get("start"), (int,float)): item["start"] += offset
+                  if isinstance(item.get("end"), (int,float)): item["end"] += offset
+                  all_words.append(item)
+              for segment in data.get("segments", []):
+                  item = dict(segment)
+                  if isinstance(item.get("start"), (int,float)): item["start"] += offset
+                  if isinstance(item.get("end"), (int,float)): item["end"] += offset
+                  all_segments.append(item)
+              print(f"[Whisper] {path.name}: {len(data.get('words', []))} word timestamps.")
+          result = {
+              "source_video_id": os.environ["SOURCE_VIDEO_ID"],
+              "source_run_id": int(os.environ["SOURCE_RUN_ID"]),
+              "model": "whisper-large-v3",
+              "duration_seconds": max((w.get("end",0) for w in all_words), default=0),
+              "words": all_words,
+              "segments": all_segments
+          }
+          if len(all_words) < 100:
+              raise SystemExit(f"Transcript incomplete: only {len(all_words)} word timestamps.")
+          Path("transcript/transcript.json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
+          print(f"[Whisper] Complete transcript: {len(all_words)} words, {len(all_segments)} segments.")
+          PY
+
+      - name: Upload transcript for editorial boundary review
+        uses: actions/upload-artifact@v4
+        with:
+          name: shannon-briggs-clip1-source-transcript
+          path: transcript/transcript.json
+          if-no-files-found: error
+          retention-days: 14
