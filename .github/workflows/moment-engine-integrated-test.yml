@@ -1,43 +1,44 @@
-name: Moment Engine — Integrated YouTube Discovery
-
+name: Moment Engine — Source to OpenShorts Handoff
 on:
   workflow_dispatch:
     inputs:
       video_url:
-        description: "YouTube video whose replay heatmap is analyzed"
+        description: "YouTube video URL"
         required: true
         type: string
-        default: "https://www.youtube.com/watch?v=1M5JCzaHF3o"
-      fallback_artifact_run_id:
-        description: "Existing source-video-cache artifact run ID used only if SaveAPI fails"
+      confirm_rights:
+        description: "I own this video or have permission to download and process it"
         required: true
+        type: boolean
+        default: false
+      reuse_artifact_run_id:
+        description: "Optional run ID containing matching source-video-cache and Whisper transcript artifacts"
+        required: false
         type: string
-        default: "48106155319"
+        default: ""
   push:
-    branches:
-      - reframe-v2-integration
+    branches: [reframe-v2-integration]
     paths:
+      - "moment-engine/download_source.py"
       - "moment-engine/discover_moments.py"
+      - "moment-engine/build_handoff.py"
       - "moment-engine/extract_heatmap.py"
       - "moment-engine/semantic_detector.py"
       - "moment-engine/transcribe.py"
       - "moment-engine/boundary_refiner.py"
-      - "moment-engine/saveapi_download.py"
       - "moment-engine/requirements-pipeline.txt"
       - "moment-engine/tests/**"
-
+      - ".github/workflows/moment-engine-integrated-test.yml"
 permissions:
   actions: read
   contents: read
-
 concurrency:
-  group: moment-engine-integrated-${{ github.ref }}
-  cancel-in-progress: true
-
+  group: moment-engine-source-to-handoff-\${{ github.ref }}
+  cancel-in-progress: false
 jobs:
-  integrated-discovery:
+  unit-tests:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -45,108 +46,176 @@ jobs:
           python-version: "3.11"
           cache: pip
           cache-dependency-path: moment-engine/requirements-pipeline.txt
-
+      - name: Install dependencies and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r moment-engine/requirements-pipeline.txt
+      - name: Run Moment Engine unit tests
+        run: python -m unittest discover -s moment-engine/tests -v
+      - name: Run OpenShorts contract tests
+        run: python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
+  process-video:
+    if: github.event_name == 'workflow_dispatch'
+    needs: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: reframe-v2-integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: moment-engine/requirements-pipeline.txt
       - name: Install FFmpeg and pipeline dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg
           python -m pip install --upgrade pip
           pip install -r moment-engine/requirements-pipeline.txt
-
-      - name: Run all Moment Engine unit tests
-        run: python -m unittest discover -s moment-engine/tests -v
-
-      - name: Reuse existing source-video-cache artifact first
+      - name: Validate YouTube URL and authorization
+        id: request
+        env:
+          VIDEO_URL: \${{ inputs.video_url }}
+          CONFIRM_RIGHTS: \${{ inputs.confirm_rights }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import os, sys
+          sys.path.insert(0,"moment-engine")
+          from extract_heatmap import extract_video_id
+          if os.environ.get("CONFIRM_RIGHTS","").lower()!="true":
+              raise SystemExit("Confirm ownership or permission before processing.")
+          url=os.environ.get("VIDEO_URL","").strip()
+          if not url.startswith("https://"): raise SystemExit("Use an HTTPS YouTube URL.")
+          video_id=extract_video_id(url)
+          with open(os.environ["GITHUB_OUTPUT"],"a") as out: out.write(f"video_id={video_id}\n")
+          print("Validated YouTube video ID:",video_id)
+          PY
+      - name: Restore cached source MP4
+        if: inputs.reuse_artifact_run_id != ''
         uses: actions/download-artifact@v4
         with:
           name: source-video-cache
           path: downloads
-          run-id: ${{ inputs.fallback_artifact_run_id || '48106155319' }}
-          github-token: ${{ github.token }}
-
-      - name: Validate the selected source MP4 and confirm it matches the requested video
+          run-id: \${{ inputs.reuse_artifact_run_id }}
+          github-token: \${{ github.token }}
+      - name: Restore cached Whisper transcript
+        if: inputs.reuse_artifact_run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: integrated-youtube-moment-discovery
+          path: transcript-reuse
+          run-id: \${{ inputs.reuse_artifact_run_id }}
+          github-token: \${{ github.token }}
+      - name: Download source with SaveAPI then VideoDL fallback
+        if: inputs.reuse_artifact_run_id == ''
         env:
-          VIDEO_URL: ${{ inputs.video_url || 'https://www.youtube.com/watch?v=1M5JCzaHF3o' }}
+          VIDEO_URL: \${{ inputs.video_url }}
+          SAVE_API_KEY: \${{ secrets.SAVE_API_KEY }}
+          VIDEODL_API_KEY: \${{ secrets.VIDEODL_API_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p downloads
+          python moment-engine/download_source.py --url "$VIDEO_URL" --output downloads/source-video.mp4
+      - name: Validate source and cached transcript identity
+        env:
+          VIDEO_URL: \${{ inputs.video_url }}
+          VIDEO_ID: \${{ steps.request.outputs.video_id }}
+          REUSE_RUN_ID: \${{ inputs.reuse_artifact_run_id }}
         run: |
           set -euo pipefail
           test -s downloads/source-video.mp4
           ffprobe -v error -show_entries format=duration:format_tags=title -of json downloads/source-video.mp4 > source-metadata.json
           python - <<'PY'
-          import json, os, re
+          import json,os
           from pathlib import Path
           meta=json.loads(Path("source-metadata.json").read_text())
-          duration=float(meta["format"]["duration"])
-          title=meta.get("format",{}).get("tags",{}).get("title","")
-          url=os.environ["VIDEO_URL"]
-          match=re.search(r"(?:v=|youtu\.be/)([A-Za-z0-9_-]{11})",url)
-          expected=match.group(1) if match else None
-          if expected != "1M5JCzaHF3o":
-              raise SystemExit(f"Unexpected requested video ID: {expected}")
-          if duration < 100:
-              raise SystemExit(f"Source duration is implausibly short: {duration}s")
-          if "Shannon Briggs" not in title:
-              raise SystemExit(f"Source title does not match expected video: {title!r}")
-          print("Source validation: PASS")
-          print("download_method: existing source-video-cache artifact (SaveAPI skipped)")
-          print("title:", title)
-          print("duration_seconds:", duration)
-          print("size_bytes:", Path("downloads/source-video.mp4").stat().st_size)
+          duration=float(meta.get("format",{}).get("duration",0))
+          if duration<=0: raise SystemExit("Source has no valid duration.")
+          manifest_path=Path("downloads/source-cache-manifest.json")
+          if os.environ.get("REUSE_RUN_ID"):
+              if not manifest_path.is_file(): raise SystemExit("Legacy source cache lacks identity manifest; refusing unsafe reuse.")
+              manifest=json.loads(manifest_path.read_text())
+              if manifest.get("video_id")!=os.environ["VIDEO_ID"]: raise SystemExit("Cached MP4 does not match requested YouTube video.")
+              if not Path("transcript-reuse/moment-transcript.json").is_file(): raise SystemExit("Cached run has no Whisper transcript.")
+              print("Matching source MP4 and Whisper transcript restored; download and transcription skipped.")
+          else:
+              manifest={"video_id":os.environ["VIDEO_ID"],"source_url":os.environ["VIDEO_URL"],
+                "duration_seconds":round(duration,3),"size_bytes":Path("downloads/source-video.mp4").stat().st_size,
+                "title":meta.get("format",{}).get("tags",{}).get("title","")}
+              manifest_path.write_text(json.dumps(manifest,indent=2))
+              print("Source MP4 validated; source identity manifest created.")
+          print("duration_seconds:",duration)
+          print("source_bytes:",Path("downloads/source-video.mp4").stat().st_size)
           PY
-
-      - name: Run replay extraction, Whisper transcription, and semantic ranking on the cached MP4
+      - name: Run replay-aware semantic discovery and Whisper
         env:
-          VIDEO_URL: ${{ inputs.video_url || 'https://www.youtube.com/watch?v=1M5JCzaHF3o' }}
+          VIDEO_URL: \${{ inputs.video_url }}
+          REUSE_RUN_ID: \${{ inputs.reuse_artifact_run_id }}
         run: |
           set -euo pipefail
-          python moment-engine/discover_moments.py \
-            --video-url "$VIDEO_URL" \
-            --whisper-model large-v3-turbo \
-            --source-video downloads/source-video.mp4 \
-            --output moment-discovery-result.json \
-            --transcript-output moment-transcript.json \
-            --cache-dir .cache/models \
-            --top-k 12
-          python moment-engine/boundary_refiner.py \
-            --discovery moment-discovery-result.json \
-            --transcript moment-transcript.json \
-            --output refined-moments.json
+          mkdir -p .cache/models
+          if [ -n "$REUSE_RUN_ID" ]; then
+            python moment-engine/discover_moments.py --video-url "$VIDEO_URL" \
+              --source-video downloads/source-video.mp4 --transcript-input transcript-reuse/moment-transcript.json \
+              --transcript-output moment-transcript.json --output moment-discovery-result.json \
+              --cache-dir .cache/models --top-k 20
+          else
+            python moment-engine/discover_moments.py --video-url "$VIDEO_URL" \
+              --source-video downloads/source-video.mp4 --transcript-output moment-transcript.json \
+              --output moment-discovery-result.json --cache-dir .cache/models \
+              --whisper-model large-v3-turbo --top-k 20
+          fi
+          test -s moment-transcript.json
+          test -s moment-discovery-result.json
+      - name: Refine complete clip boundaries
+        run: |
+          set -euo pipefail
+          python moment-engine/boundary_refiner.py --discovery moment-discovery-result.json \
+            --transcript moment-transcript.json --output refined-moments.json --min-duration 8 --max-duration 90
+      - name: Package five validated clips for OpenShorts V2
+        run: |
+          set -euo pipefail
+          python moment-engine/build_handoff.py --discovery moment-discovery-result.json \
+            --refined refined-moments.json --transcript moment-transcript.json \
+            --source-video downloads/source-video.mp4 --clip-count 5 --output openshorts-handoff.json
           python - <<'PY'
           import json
           from pathlib import Path
-          result=json.loads(Path("moment-discovery-result.json").read_text())
-          assert result["video_id"] == "1M5JCzaHF3o"
-          assert result["inputs"]["youtube_most_replayed"]["status"] in ("available","unavailable")
-          assert result["inputs"]["transcription"]["segment_count"] > 0
-          assert result["inputs"]["semantic"]["window_count"] > 0
-          assert len(result["candidates"]) > 0
-          assert all("replay_evidence" in item and "combined_score" in item for item in result["candidates"])
-          assert result["duration_seconds"] and result["duration_seconds"] > 100
-          refined=json.loads(Path("refined-moments.json").read_text())
-          assert refined["candidate_count"] == len(result["candidates"])
-          assert refined["transcript_quality"]["model"] == "faster-whisper/large-v3-turbo"
-          assert refined["passed_count"] + refined["review_count"] == refined["candidate_count"]
-          assert all(item["start"] >= 0 and item["end"] > item["start"] for item in refined["refined_candidates"])
-          print("Integrated discovery + boundary refinement: PASS")
-          print("boundary_pass_count:",refined["passed_count"])
-          print("boundary_review_count:",refined["review_count"])
-          print("transcript_quality:",json.dumps(refined["transcript_quality"]))
-          print(json.dumps(result["inputs"],indent=2))
-          print("duration_seconds:",result["duration_seconds"])
-          print("candidate_count:",len(result["candidates"]))
-          print("elapsed_seconds:",result["elapsed_seconds"])
-          for rank,item in enumerate(result["candidates"][:5],1):
-              print(f"#{rank} {item['start']:.1f}-{item['end']:.1f}s semantic={item['score']:.3f} combined={item['combined_score']:.3f} replay={item['replay_evidence']['score']:.2f} {item['text'][:220]}")
+          from renderer.openshorts.manifest_renderer import validate_manifest
+          manifest=json.loads(Path("openshorts-handoff.json").read_text())
+          clips=validate_manifest(manifest,expected_count=5)
+          print("OpenShorts handoff contract: PASS")
+          for c in clips: print(f"#{c['rank']} {c['source_start_seconds']:.2f}-{c['source_end_seconds']:.2f}s {c['title']}")
           PY
-
-      - name: Upload integrated discovery result and source diagnostics
-        if: always()
+      - name: Upload reusable source video and identity manifest
+        uses: actions/upload-artifact@v4
+        with:
+          name: source-video-cache
+          path: |
+            downloads/source-video.mp4
+            downloads/source-cache-manifest.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload transcript and discovery artifacts
         uses: actions/upload-artifact@v4
         with:
           name: integrated-youtube-moment-discovery
           path: |
-            moment-discovery-result.json
             moment-transcript.json
+            moment-discovery-result.json
             refined-moments.json
             source-metadata.json
-          if-no-files-found: ignore
-          retention-days: 5
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload OpenShorts handoff
+        uses: actions/upload-artifact@v4
+        with:
+          name: moment-engine-openshorts-handoff
+          path: openshorts-handoff.json
+          if-no-files-found: error
+          retention-days: 14

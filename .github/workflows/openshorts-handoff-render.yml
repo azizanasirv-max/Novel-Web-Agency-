@@ -62,6 +62,11 @@ on:
         options: ["2", "3", "4", "5", "6", "7", "8", "9", "10"]
         default: "3"
 
+  workflow_run:
+    workflows: ["Moment Engine — Source to OpenShorts Handoff"]
+    types: [completed]
+    branches: [reframe-v2-integration]
+
 permissions:
   actions: read
   contents: read
@@ -72,10 +77,11 @@ concurrency:
 
 jobs:
   render-preview:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-latest
     env:
-      SOURCE_CACHE_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.source_cache_run_id || '48106155319' }}
-      TRANSCRIPT_ARTIFACT_RUN_ID: ${{ github.event_name == 'workflow_dispatch' && inputs.transcript_artifact_run_id || '48186188991' }}
+      SOURCE_CACHE_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || (github.event_name == 'workflow_dispatch' && inputs.source_cache_run_id || '48106155319') }}
+      TRANSCRIPT_ARTIFACT_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || (github.event_name == 'workflow_dispatch' && inputs.transcript_artifact_run_id || '48186188991') }}
       CLIP_COUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.clip_count || '5' }}
       LAYOUT: ${{ github.event_name == 'workflow_dispatch' && inputs.layout || 'auto' }}
       CAPTION_STYLE: ${{ github.event_name == 'workflow_dispatch' && inputs.caption_style || 'clean' }}
@@ -111,9 +117,20 @@ jobs:
           run-id: ${{ github.event_name == 'workflow_dispatch' && inputs.transcript_artifact_run_id || '48186188991' }}
           github-token: ${{ github.token }}
 
+
+      - name: Download generated Moment Engine handoff
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: moment-engine-openshorts-handoff
+          path: handoff-artifact
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
       - name: Validate inputs, handoff, cached source and transcript
         run: |
           set -euo pipefail
+          if [ -d handoff-artifact ]; then cp handoff-artifact/openshorts-handoff.json openshorts-handoff.json; fi
           test -s openshorts-handoff.json
           test -s downloads/source-video.mp4
           test -s transcript-artifact/moment-transcript.json

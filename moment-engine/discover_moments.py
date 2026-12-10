@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from extract_heatmap import analyze_video
+from extract_heatmap import analyze_video, extract_video_id
 from semantic_detector import LocalSemanticModel, make_windows, score_windows, select_diverse
 from transcribe import transcribe_audio
 
@@ -26,7 +26,7 @@ def resolve_source_video(video_url: str, source_video: Path | None, output_dir: 
 
     output_dir.mkdir(parents=True, exist_ok=True)
     destination = output_dir / "source-video.mp4"
-    script = Path(__file__).with_name("saveapi_download.py")
+    script = Path(__file__).with_name("download_source.py")
     command = [
         sys.executable, str(script), "--url", video_url,
         "--output", str(destination),
@@ -66,31 +66,42 @@ def add_replay_evidence(candidates: list[dict[str, Any]], heatmap: dict[str, Any
     return sorted(candidates, key=lambda x: x["combined_score"], reverse=True)
 
 
-def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int = 12, source_video: Path | None = None, transcript_output: Path | None = None, whisper_model: str = "large-v3-turbo") -> dict[str, Any]:
+def run_pipeline(video_url: str, output_path: Path, cache_dir: Path, top_k: int = 12, source_video: Path | None = None, transcript_output: Path | None = None, whisper_model: str = "large-v3-turbo", transcript_input: Path | None = None) -> dict[str, Any]:
     started = time.monotonic()
-    heatmap = analyze_video(video_url)
-    with tempfile.TemporaryDirectory(prefix="moment-engine-audio-") as temp:
-        source_path = resolve_source_video(video_url, source_video, Path(temp))
-        audio_path = Path(temp) / "source-audio.wav"
-        subprocess.run([
-            "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-            "-i", str(source_path), "-vn", "-ac", "1", "-ar", "16000",
-            "-c:a", "pcm_s16le", str(audio_path),
-        ], check=True, timeout=900)
-        if not audio_path.is_file() or audio_path.stat().st_size <= 44:
-            raise RuntimeError("FFmpeg produced no usable 16 kHz mono audio for Whisper.")
-        transcript_path = Path(temp) / "transcript.json"
-        transcript = transcribe_audio(audio_path, transcript_path, model_size=whisper_model, device="cpu", compute_type="int8", cpu_threads=4, beam_size=5, vad_filter=True)
-        segments = transcript["segments"]
-        if transcript_output is not None:
-            transcript_output.parent.mkdir(parents=True, exist_ok=True)
-            transcript_output.write_text(json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8")
-        if not segments:
-            raise RuntimeError("Whisper returned no speech segments; semantic ranking cannot proceed")
-        windows = make_windows(segments)
-        model = LocalSemanticModel(cache_dir)
-        ranked = score_windows(windows, model)
-        candidates = add_replay_evidence(select_diverse(ranked, top_k), heatmap)
+    try:
+        heatmap = analyze_video(video_url)
+    except Exception as exc:
+        # Replay is optional evidence; a YouTube page fetch failure must not block transcription.
+        heatmap = {"video_id": extract_video_id(video_url), "status": "unavailable",
+                   "method": "fetch_error", "marker_count": 0, "markers": [],
+                   "replay_peaks": [], "error": f"{type(exc).__name__}: {exc}"}
+    source_path = resolve_source_video(video_url, source_video, output_path.parent / "downloads")
+    if transcript_input is not None:
+        transcript = json.loads(transcript_input.read_text(encoding="utf-8"))
+        if not transcript.get("segments") or not transcript.get("words"):
+            raise RuntimeError("Cached Whisper transcript is missing timestamped segments or words.")
+    else:
+        with tempfile.TemporaryDirectory(prefix="moment-engine-audio-") as temp:
+            audio_path = Path(temp) / "source-audio.wav"
+            subprocess.run([
+                "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                "-i", str(source_path), "-vn", "-ac", "1", "-ar", "16000",
+                "-c:a", "pcm_s16le", str(audio_path),
+            ], check=True, timeout=900)
+            if not audio_path.is_file() or audio_path.stat().st_size <= 44:
+                raise RuntimeError("FFmpeg produced no usable 16 kHz mono audio for Whisper.")
+            transcript_path = Path(temp) / "transcript.json"
+            transcript = transcribe_audio(audio_path, transcript_path, model_size=whisper_model, device="cpu", compute_type="int8", cpu_threads=4, beam_size=5, vad_filter=True)
+    segments = transcript["segments"]
+    if transcript_output is not None:
+        transcript_output.parent.mkdir(parents=True, exist_ok=True)
+        transcript_output.write_text(json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8")
+    if not segments:
+        raise RuntimeError("Whisper returned no speech segments; semantic ranking cannot proceed")
+    windows = make_windows(segments)
+    model = LocalSemanticModel(cache_dir)
+    ranked = score_windows(windows, model)
+    candidates = add_replay_evidence(select_diverse(ranked, top_k), heatmap)
 
     duration = transcript.get("duration_seconds")
     if duration and heatmap.get("markers"):
@@ -152,9 +163,10 @@ def main() -> int:
     parser.add_argument("--top-k", type=int, default=12)
     parser.add_argument("--source-video", type=Path, help="Use an already-downloaded source MP4 instead of SaveAPI")
     parser.add_argument("--transcript-output", type=Path, help="Optional path to export timestamped Whisper transcript JSON")
+    parser.add_argument("--transcript-input", type=Path, help="Reuse an existing timestamped Whisper transcript")
     parser.add_argument("--whisper-model", default="large-v3-turbo", choices=["tiny", "base", "small", "medium", "large-v3", "large-v3-turbo"], help="Whisper model used for transcription")
     args = parser.parse_args()
-    result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k, args.source_video, args.transcript_output, args.whisper_model)
+    result = run_pipeline(args.video_url, args.output, args.cache_dir, args.top_k, args.source_video, args.transcript_output, args.whisper_model, args.transcript_input)
     print(json.dumps({
         "video_id": result["video_id"],
         "duration_seconds": result["duration_seconds"],
