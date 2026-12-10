@@ -1069,6 +1069,136 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+      - name: Upload ranked clip 1 directly to Schedule & Chill as private YouTube video
+        if: success()
+        env:
+          SCHEDULENCHILL_API_KEY: \${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, sys, time
+          from pathlib import Path
+          import requests
+
+          key = os.environ.get("SCHEDULENCHILL_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("SCHEDULENCHILL_API_KEY repository secret is missing.")
+          root = "https://schedulenchill.com/api"
+          headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+          session = requests.Session()
+
+          def get(path):
+              r = session.get(root + path, headers=headers, timeout=(20, 60))
+              if not r.ok:
+                  raise RuntimeError(f"Schedule & Chill GET {path} failed: HTTP {r.status_code}: {r.text[:1200]}")
+              return r.json()
+
+          # Select exactly rank 1; never upload the other four clips.
+          selected = json.loads(Path("output/reelsaw-selected.json").read_text(encoding="utf-8"))
+          top = next((x for x in selected if int(x.get("rank", 0)) == 1), None)
+          if not top:
+              raise SystemExit("Rank 1 clip is missing from reelsaw-selected.json.")
+          video = Path(top["file"])
+          if not video.is_file() or video.stat().st_size < 50000:
+              raise SystemExit(f"Rank 1 MP4 is missing or too small: {video}")
+          size = video.stat().st_size
+
+          caps = get("/capabilities")
+          max_bytes = int(caps.get("limits", {}).get("max_upload_bytes", 0))
+          if max_bytes <= 0 or size > max_bytes:
+              raise SystemExit(f"Clip size {size} exceeds or cannot be checked against account upload limit {max_bytes}.")
+
+          accounts_payload = get("/accounts")
+          accounts = accounts_payload.get("data", accounts_payload if isinstance(accounts_payload, list) else [])
+          target = next((a for a in accounts if int(a.get("id", -1)) == 681), None)
+          if not target or target.get("is_active") is False or str(target.get("platform", "")).lower() != "youtube":
+              raise SystemExit("Target account 681 is not an active YouTube account; refusing to upload.")
+          if "open mic moments" not in str(target.get("name", target.get("username", ""))).lower().replace("_", " "):
+              raise SystemExit("Account 681 did not match Open Mic Moments; refusing to publish.")
+
+          title = "Shannon Briggs: All That Pain Pushed Me Through"
+          description = (
+              "Shannon Briggs reflects on how pain and adversity pushed him forward. "
+              "A powerful moment from the Double Coverage Podcast.\n\n"
+              "Subscribe for more boxing conversations and standout podcast moments."
+          )
+          tags = [
+              "Shannon Briggs", "boxing", "boxing motivation", "mental toughness",
+              "Double Coverage Podcast", "heavyweight boxing", "resilience"
+          ]
+
+          # Direct multipart upload from the GitHub Actions runner. No public URL is used.
+          with video.open("rb") as stream:
+              media_response = session.post(
+                  root + "/media",
+                  headers=headers,
+                  data={
+                      "folder": "Shannon Briggs - Double Coverage Podcast",
+                      "alt_text": "Shannon Briggs discusses how pain and adversity pushed him forward."
+                  },
+                  files={"file": (video.name, stream, "video/mp4")},
+                  timeout=(30, 600)
+              )
+          if media_response.status_code != 201:
+              raise RuntimeError(f"Schedule & Chill media upload failed: HTTP {media_response.status_code}: {media_response.text[:1600]}")
+          media = media_response.json()
+          media_id = media.get("id")
+          if not media_id:
+              raise RuntimeError(f"Media upload returned no media id: {json.dumps(media)[:1200]}")
+          print(f"[Schedule & Chill] Direct MP4 upload complete: media_id={media_id}, bytes={size:,}.")
+
+          payload = {
+              "content": title + "\n\n" + description,
+              "social_account_ids": [681],
+              "media_ids": [media_id],
+              "publish_now": True,
+              "platform_options": [{
+                  "account_id": 681,
+                  "options": {
+                      "title": title,
+                      "description": description,
+                      "tags": tags,
+                      "privacy": "private",
+                      "category": "24",
+                      "made_for_kids": False
+                  }
+              }]
+          }
+          post_response = session.post(
+              root + "/posts",
+              headers={**headers, "Content-Type": "application/json"},
+              json=payload,
+              timeout=(30, 90)
+          )
+          if post_response.status_code not in (200, 201):
+              raise RuntimeError(f"Schedule & Chill post creation failed: HTTP {post_response.status_code}: {post_response.text[:2000]}")
+          post = post_response.json()
+          post_id = post.get("id") or post.get("post", {}).get("id")
+          if not post_id:
+              raise RuntimeError(f"Post creation returned no post id: {json.dumps(post)[:1600]}")
+          print(f"[Schedule & Chill] Private YouTube post submitted: post_id={post_id}; title={title!r}; tags={', '.join(tags)}.")
+
+          # Verify the post's account delivery state; do not report success from HTTP 201 alone.
+          latest = post
+          for attempt in range(1, 37):
+              if attempt > 1:
+                  time.sleep(10)
+                  latest = get(f"/posts/{post_id}")
+              account_rows = latest.get("socialAccounts", latest.get("social_accounts", []))
+              row = next((a for a in account_rows if int(a.get("id", a.get("account_id", -1))) == 681), None)
+              pivot = (row or {}).get("pivot", {})
+              state = str(pivot.get("status", "")).lower()
+              top_state = str(latest.get("status", "")).lower()
+              if state in ("published", "complete", "completed") or top_state == "published":
+                  print(f"[Schedule & Chill] VERIFIED: post {post_id} delivered to Open Mic Moments. Requested YouTube privacy=private.")
+                  print(json.dumps({"post_id": post_id, "post_status": top_state, "account_status": state, "platform_post_id": pivot.get("platform_post_id"), "platform_url": pivot.get("platform_url")}, ensure_ascii=False))
+                  break
+              if state in ("failed", "blocked") or top_state == "failed":
+                  raise RuntimeError(f"Schedule & Chill delivery failed: {json.dumps(latest)[:2400]}")
+          else:
+              raise RuntimeError(f"Post {post_id} was created but delivery did not reach a terminal success state within 6 minutes: {json.dumps(latest)[:1800]}")
+          PY
+
       - name: Stop temporary Reelsaw container
         if: always()
         run: |
