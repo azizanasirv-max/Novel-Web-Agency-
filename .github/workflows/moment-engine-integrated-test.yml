@@ -80,7 +80,7 @@ jobs:
       - name: Validate YouTube URL and authorization
         id: request
         env:
-          VIDEO_URL: ${{ steps.request.outputs.video_url }}
+          VIDEO_URL: ${{ inputs.video_url }}
           CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
@@ -122,7 +122,7 @@ jobs:
       - name: Download source with SaveAPI then VideoDL fallback
         if: inputs.reuse_artifact_run_id == ''
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_URL: ${{ steps.request.outputs.video_url }}
           SAVE_API_KEY: ${{ secrets.SAVE_API_KEY }}
           VIDEODL_API_KEY: ${{ secrets.VIDEODL_API_KEY }}
         run: |
@@ -131,7 +131,7 @@ jobs:
           python moment-engine/download_source.py --url "$VIDEO_URL" --output downloads/source-video.mp4
       - name: Validate source and cached transcript identity
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_URL: ${{ steps.request.outputs.video_url }}
           VIDEO_ID: ${{ steps.request.outputs.video_id }}
           REUSE_RUN_ID: ${{ inputs.reuse_artifact_run_id }}
         run: |
@@ -162,7 +162,7 @@ jobs:
           PY
       - name: Run replay-aware semantic discovery and Whisper
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_URL: ${{ steps.request.outputs.video_url }}
           REUSE_RUN_ID: ${{ inputs.reuse_artifact_run_id }}
         run: |
           set -euo pipefail
