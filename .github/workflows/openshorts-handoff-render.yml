@@ -6,7 +6,6 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - "openshorts-approval/approval.json"
-      - "openshorts-approval/openshorts-handoff.json"
 
 permissions:
   actions: read
@@ -24,7 +23,7 @@ jobs:
       - name: Checkout approved handoff and renderer
         uses: actions/checkout@v4
         with:
-          ref: reframe-v2-integration
+          ref: ${{ github.sha }}
 
       - name: Read approval metadata
         id: approval
