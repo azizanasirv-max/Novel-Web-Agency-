@@ -1,5 +1,9 @@
 name: Source Download + Whisper Transcript
 on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - "workflow-requests/source-whisper.json"
   workflow_dispatch:
     inputs:
       video_url:
@@ -20,7 +24,7 @@ permissions:
   actions: read
   contents: read
 concurrency:
-  group: source-whisper-${{ github.ref }}-${{ inputs.video_url }}
+  group: source-whisper-${{ github.ref }}-${{ github.sha }}
   cancel-in-progress: false
 jobs:
   process-source:
@@ -47,16 +51,32 @@ jobs:
       - name: Validate YouTube URL and authorization
         id: request
         env:
-          VIDEO_URL: ${{ inputs.video_url }}
-          CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VIDEO_URL: ${{ inputs.video_url }}
+          INPUT_CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+          INPUT_REUSE_RUN_ID: ${{ steps.request.outputs.reuse_artifact_run_id }}
         run: |
           set -euo pipefail
           python - <<'PY'
-          import os, sys
+          import json, os, sys
+          from pathlib import Path
           sys.path.insert(0, "moment-engine")
           from extract_heatmap import extract_video_id
-          url = os.environ.get("VIDEO_URL", "").strip()
-          if os.environ.get("CONFIRM_RIGHTS", "").lower() != "true":
+
+          if os.environ.get("EVENT_NAME") == "push":
+              request_path = Path("workflow-requests/source-whisper.json")
+              if not request_path.is_file():
+                  raise SystemExit("Push request file is missing.")
+              request = json.loads(request_path.read_text(encoding="utf-8"))
+              url = str(request.get("video_url", "")).strip()
+              authorized = request.get("confirm_rights") is True
+              reuse_run_id = str(request.get("reuse_artifact_run_id", "")).strip()
+          else:
+              url = os.environ.get("INPUT_VIDEO_URL", "").strip()
+              authorized = os.environ.get("INPUT_CONFIRM_RIGHTS", "").lower() == "true"
+              reuse_run_id = os.environ.get("INPUT_REUSE_RUN_ID", "").strip()
+
+          if not authorized:
               raise SystemExit("Confirm ownership or permission before processing.")
           if not url.startswith("https://"):
               raise SystemExit("Use an HTTPS YouTube URL.")
@@ -64,26 +84,28 @@ jobs:
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"video_id={video_id}\\n")
               out.write(f"video_url={url}\\n")
+              out.write(f"reuse_artifact_run_id={reuse_run_id}\\n")
           print("Validated YouTube video ID:", video_id)
+          print("Request source:", os.environ.get("EVENT_NAME"))
           PY
       - name: Restore cached source MP4
-        if: inputs.reuse_artifact_run_id != ''
+        if: steps.request.outputs.reuse_artifact_run_id != ''
         uses: actions/download-artifact@v4
         with:
           name: source-video-cache
           path: downloads
-          run-id: ${{ inputs.reuse_artifact_run_id }}
+          run-id: ${{ steps.request.outputs.reuse_artifact_run_id }}
           github-token: ${{ github.token }}
       - name: Restore cached Whisper transcript
-        if: inputs.reuse_artifact_run_id != ''
+        if: steps.request.outputs.reuse_artifact_run_id != ''
         uses: actions/download-artifact@v4
         with:
           name: whisper-transcript
           path: transcript-artifact
-          run-id: ${{ inputs.reuse_artifact_run_id }}
+          run-id: ${{ steps.request.outputs.reuse_artifact_run_id }}
           github-token: ${{ github.token }}
       - name: Download source with SaveAPI then VideoDL fallback
-        if: inputs.reuse_artifact_run_id == ''
+        if: steps.request.outputs.reuse_artifact_run_id == ''
         env:
           VIDEO_URL: ${{ steps.request.outputs.video_url }}
           SAVE_API_KEY: ${{ secrets.SAVE_API_KEY }}
@@ -96,7 +118,7 @@ jobs:
         env:
           VIDEO_URL: ${{ steps.request.outputs.video_url }}
           VIDEO_ID: ${{ steps.request.outputs.video_id }}
-          REUSE_RUN_ID: ${{ inputs.reuse_artifact_run_id }}
+          REUSE_RUN_ID: ${{ steps.request.outputs.reuse_artifact_run_id }}
         run: |
           set -euo pipefail
           test -s downloads/source-video.mp4
@@ -127,7 +149,7 @@ jobs:
           print("source_bytes:", Path("downloads/source-video.mp4").stat().st_size)
           PY
       - name: Transcribe full source with Whisper word timestamps
-        if: inputs.reuse_artifact_run_id == ''
+        if: steps.request.outputs.reuse_artifact_run_id == ''
         run: |
           set -euo pipefail
           mkdir -p audio transcript
@@ -148,7 +170,7 @@ jobs:
           print("Language:", data.get("language"), "| duration:", data["duration_seconds"])
           PY
       - name: Use restored transcript
-        if: inputs.reuse_artifact_run_id != ''
+        if: steps.request.outputs.reuse_artifact_run_id != ''
         run: |
           set -euo pipefail
           mkdir -p transcript
