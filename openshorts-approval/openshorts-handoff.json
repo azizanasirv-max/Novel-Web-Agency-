@@ -1,0 +1,131 @@
+{
+  "schema_version": "1.0",
+  "component": "moment-engine-to-openshorts-handoff",
+  "source": {
+    "name": "Core Boys — LA with the Core Boys",
+    "video_url": "https://www.youtube.com/watch?v=BZbRKzmKcCQ",
+    "video_id": "BZbRKzmKcCQ",
+    "workflow1_run_id": 48457746100,
+    "duration_seconds": 7654.493
+  },
+  "selection_method": "ChatGPT editorial selection from the complete Whisper transcript and word-level timestamps.",
+  "selection_policy": "All distinct, strong, self-contained moments selected; minimum five; no fixed maximum; no filler.",
+  "audio_policy": "Preserve original speech audio; no added music.",
+  "selected_count": 6,
+  "clips": [
+    {
+      "clip_id": "core_translate",
+      "rank": 1,
+      "title": "70+ LANGUAGES, IN REAL TIME",
+      "source_start_seconds": 882.82,
+      "source_end_seconds": 970.32,
+      "duration_seconds": 87.5,
+      "editorial_reason": "A clear live-translation demonstration with immediate reactions; opens on the host's reaction and closes after the result lands.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "clip_id": "core_vision",
+      "rank": 2,
+      "title": "GEMINI KNOWS IT'S A STATUE",
+      "source_start_seconds": 1313.18,
+      "source_end_seconds": 1365.34,
+      "duration_seconds": 52.16,
+      "editorial_reason": "A concise visual-recognition test with a reveal and reaction; begins at the test setup and ends after the explanation.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "clip_id": "core_spanish",
+      "rank": 3,
+      "title": "CHRISTMAS TRADITIONS, TWO CULTURES",
+      "source_start_seconds": 1970.18,
+      "source_end_seconds": 2054.69,
+      "duration_seconds": 84.51,
+      "editorial_reason": "A complete bilingual conversation about Mexican and Swedish Christmas traditions; starts with the greeting and ends with the shared summary.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "clip_id": "core_multilingual",
+      "rank": 4,
+      "title": "THEY SPEAK DIFFERENT LANGUAGES—IT WORKS",
+      "source_start_seconds": 3396.34,
+      "source_end_seconds": 3485.94,
+      "duration_seconds": 89.6,
+      "editorial_reason": "A group tests live translation across languages, ending on the successful exchange and thanks.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "clip_id": "core_car",
+      "rank": 5,
+      "title": "CAR THERAPY? YOU HAVE TOO MANY TICKS",
+      "source_start_seconds": 4283.31,
+      "source_end_seconds": 4362.8,
+      "duration_seconds": 79.49,
+      "editorial_reason": "Fast, conversational group banter about car-buying habits; ends with a clear commitment about not buying another car in 2027.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "clip_id": "core_crew_move",
+      "rank": 6,
+      "title": "SHOULD THE WHOLE CREW MOVE FOR CONTENT?",
+      "source_start_seconds": 5877.3,
+      "source_end_seconds": 5958.6,
+      "duration_seconds": 81.3,
+      "editorial_reason": "The group debates relocating together to create fresh content; ends after the LA-versus-Florida discussion reaches its point.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    }
+  ]
+}
