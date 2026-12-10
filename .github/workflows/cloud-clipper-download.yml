@@ -1072,7 +1072,7 @@ jobs:
       - name: Upload ranked clip 1 directly to Schedule & Chill as private YouTube video
         if: success()
         env:
-          SCHEDULENCHILL_API_KEY: \${{ secrets.SCHEDULENCHILL_API_KEY }}
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
         run: |
           set -euo pipefail
           python - <<'PY'
