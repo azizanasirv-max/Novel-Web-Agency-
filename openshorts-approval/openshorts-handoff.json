@@ -2,25 +2,25 @@
   "schema_version": "1.0",
   "component": "moment-engine-to-openshorts-handoff",
   "source": {
-    "name": "Core Boys — LA with the Core Boys",
-    "video_url": "https://www.youtube.com/watch?v=BZbRKzmKcCQ",
-    "video_id": "BZbRKzmKcCQ",
-    "workflow1_run_id": 48457746100,
-    "duration_seconds": 7654.493
+    "name": "Skip Bayless — Double Coverage interview",
+    "video_url": "https://www.youtube.com/watch?v=7bFpPH4TXZE",
+    "video_id": "7bFpPH4TXZE",
+    "workflow1_run_id": 48465189141,
+    "duration_seconds": 4821.995
   },
   "selection_method": "ChatGPT editorial selection from the complete Whisper transcript and word-level timestamps.",
   "selection_policy": "All distinct, strong, self-contained moments selected; minimum five; no fixed maximum; no filler.",
   "audio_policy": "Preserve original speech audio; no added music.",
-  "selected_count": 6,
+  "selected_count": 9,
   "clips": [
     {
-      "clip_id": "core_translate",
+      "clip_id": "skip_aqib",
       "rank": 1,
-      "title": "70+ LANGUAGES, IN REAL TIME",
-      "source_start_seconds": 882.82,
-      "source_end_seconds": 970.32,
-      "duration_seconds": 87.5,
-      "editorial_reason": "A clear live-translation demonstration with immediate reactions; opens on the host's reaction and closes after the result lands.",
+      "title": "AKIB TALIB DESERVED MORE RESPECT",
+      "source_start_seconds": 881.92,
+      "source_end_seconds": 964.48,
+      "duration_seconds": 82.56,
+      "editorial_reason": "Skip explains why he rates Aqib Talib as an elite travelling cover corner and describes his football IQ; closes on the anticipation skill.",
       "boundary_validation": {
         "status": "pass",
         "method": "full transcript review and Whisper word timestamps",
@@ -33,13 +33,13 @@
       }
     },
     {
-      "clip_id": "core_vision",
+      "clip_id": "skip_bo_nix",
       "rank": 2,
-      "title": "GEMINI KNOWS IT'S A STATUE",
-      "source_start_seconds": 1313.18,
-      "source_end_seconds": 1365.34,
-      "duration_seconds": 52.16,
-      "editorial_reason": "A concise visual-recognition test with a reveal and reaction; begins at the test setup and ends after the explanation.",
+      "title": "SKIP COMPARES BO NIX TO TIM TEBOW",
+      "source_start_seconds": 1357.6,
+      "source_end_seconds": 1442.68,
+      "duration_seconds": 85.08,
+      "editorial_reason": "A memorable comparison of Bo Nix's late-game performances, supported by examples; closes with the host conceding the point.",
       "boundary_validation": {
         "status": "pass",
         "method": "full transcript review and Whisper word timestamps",
@@ -52,13 +52,13 @@
       }
     },
     {
-      "clip_id": "core_spanish",
+      "clip_id": "skip_shedeur",
       "rank": 3,
-      "title": "CHRISTMAS TRADITIONS, TWO CULTURES",
-      "source_start_seconds": 1970.18,
-      "source_end_seconds": 2054.69,
-      "duration_seconds": 84.51,
-      "editorial_reason": "A complete bilingual conversation about Mexican and Swedish Christmas traditions; starts with the greeting and ends with the shared summary.",
+      "title": "SKIP CALLS SHEDEUR'S DRAFT FALL AN INJUSTICE",
+      "source_start_seconds": 1820.4,
+      "source_end_seconds": 1903.32,
+      "duration_seconds": 82.92,
+      "editorial_reason": "Skip argues Shedeur Sanders was unfairly undervalued and gives context about Cleveland's supporting cast; finishes with the offensive-line and receiver rankings.",
       "boundary_validation": {
         "status": "pass",
         "method": "full transcript review and Whisper word timestamps",
@@ -71,13 +71,13 @@
       }
     },
     {
-      "clip_id": "core_multilingual",
+      "clip_id": "skip_cowboys",
       "rank": 4,
-      "title": "THEY SPEAK DIFFERENT LANGUAGES—IT WORKS",
-      "source_start_seconds": 3396.34,
-      "source_end_seconds": 3485.94,
-      "duration_seconds": 89.6,
-      "editorial_reason": "A group tests live translation across languages, ending on the successful exchange and thanks.",
+      "title": "THE COWBOYS' PLAYOFF COLLAPSE",
+      "source_start_seconds": 2091.9,
+      "source_end_seconds": 2173.36,
+      "duration_seconds": 81.46,
+      "editorial_reason": "A sharp account of the Cowboys' playoff loss to Green Bay and its consequences for Mike McCarthy; ends on the fallout inside the team.",
       "boundary_validation": {
         "status": "pass",
         "method": "full transcript review and Whisper word timestamps",
@@ -90,13 +90,13 @@
       }
     },
     {
-      "clip_id": "core_car",
+      "clip_id": "skip_jerry_jimmy",
       "rank": 5,
-      "title": "CAR THERAPY? YOU HAVE TOO MANY TICKS",
-      "source_start_seconds": 4283.31,
-      "source_end_seconds": 4362.8,
-      "duration_seconds": 79.49,
-      "editorial_reason": "Fast, conversational group banter about car-buying habits; ends with a clear commitment about not buying another car in 2027.",
+      "title": "JERRY VS. JIMMY: WHY THE DYNASTY ENDED",
+      "source_start_seconds": 2647.6,
+      "source_end_seconds": 2719.8,
+      "duration_seconds": 72.2,
+      "editorial_reason": "Skip recounts the power struggle between Jerry Jones and Jimmy Johnson and its effect on the Cowboys; ends by connecting the split to the long championship drought.",
       "boundary_validation": {
         "status": "pass",
         "method": "full transcript review and Whisper word timestamps",
@@ -109,13 +109,70 @@
       }
     },
     {
-      "clip_id": "core_crew_move",
+      "clip_id": "skip_micah",
       "rank": 6,
-      "title": "SHOULD THE WHOLE CREW MOVE FOR CONTENT?",
-      "source_start_seconds": 5877.3,
-      "source_end_seconds": 5958.6,
-      "duration_seconds": 81.3,
-      "editorial_reason": "The group debates relocating together to create fresh content; ends after the LA-versus-Florida discussion reaches its point.",
+      "title": "SKIP: ACTIVE PLAYERS SHOULDN'T PODCAST",
+      "source_start_seconds": 3048.06,
+      "source_end_seconds": 3122.7,
+      "duration_seconds": 74.64,
+      "editorial_reason": "Skip criticizes Micah Parsons' podcast commentary and its effect on teammates; ends with his view that Parsons wants celebrity.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "clip_id": "skip_luka",
+      "rank": 7,
+      "title": "DO THE LAKERS NEED LEBRON?",
+      "source_start_seconds": 3335.3,
+      "source_end_seconds": 3421.17,
+      "duration_seconds": 85.87,
+      "editorial_reason": "Skip discusses the Lakers' new look, Luka's scoring and the tension of sharing the spotlight with LeBron; ends with their generational passing ability.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "clip_id": "skip_to",
+      "rank": 8,
+      "title": "TERRELL OWENS: TALENT VS. TEAM CONFLICT",
+      "source_start_seconds": 4065.03,
+      "source_end_seconds": 4133.81,
+      "duration_seconds": 68.78,
+      "editorial_reason": "Skip explains his 'team obliterator' criticism of Terrell Owens with examples from San Francisco and Philadelphia; ends with the Dallas Cowboys chapter.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "full transcript review and Whisper word timestamps",
+        "opening": "Complete spoken phrase or natural conversational entry.",
+        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16"
+      }
+    },
+    {
+      "clip_id": "skip_malachi",
+      "rank": 9,
+      "title": "MALACHI TONEY IS THE BEST PLAYER IN COLLEGE FOOTBALL",
+      "source_start_seconds": 4538.03,
+      "source_end_seconds": 4604.99,
+      "duration_seconds": 66.96,
+      "editorial_reason": "A focused breakdown of Malachi Toney's receiving, blocking and versatility, ending on Skip's strong overall assessment.",
       "boundary_validation": {
         "status": "pass",
         "method": "full transcript review and Whisper word timestamps",
