@@ -74,7 +74,7 @@ def _split_two_lines(words: list[str], max_chars: int = 30) -> list[list[str]]:
             tokens.append(word)
     if not tokens:
         return [[]]
-    if len(tokens) == 1:
+    if len(tokens) == 1 or len(" ".join(tokens)) <= max_chars:
         return [tokens]
     candidates = []
     for split in range(1, len(tokens)):
