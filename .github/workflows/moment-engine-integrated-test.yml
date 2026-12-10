@@ -54,7 +54,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VIDEO_URL: ${{ inputs.video_url }}
           INPUT_CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
-          INPUT_REUSE_RUN_ID: ${{ steps.request.outputs.reuse_artifact_run_id }}
+          INPUT_REUSE_RUN_ID: ${{ inputs.reuse_artifact_run_id }}
         run: |
           set -euo pipefail
           python - <<'PY'
