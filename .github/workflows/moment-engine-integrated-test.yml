@@ -28,12 +28,13 @@ on:
       - "moment-engine/boundary_refiner.py"
       - "moment-engine/requirements-pipeline.txt"
       - "moment-engine/tests/**"
+      - ".github/moment-engine-request.json"
       - ".github/workflows/moment-engine-integrated-test.yml"
 permissions:
   actions: read
   contents: read
 concurrency:
-  group: moment-engine-source-to-handoff-\${{ github.ref }}
+  group: moment-engine-source-to-handoff-${{ github.ref }}
   cancel-in-progress: false
 jobs:
   unit-tests:
@@ -57,7 +58,7 @@ jobs:
       - name: Run OpenShorts contract tests
         run: python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
   process-video:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && contains(github.event.head_commit.message, '[run-moment-engine]'))
     needs: unit-tests
     runs-on: ubuntu-latest
     timeout-minutes: 180
@@ -79,17 +80,22 @@ jobs:
       - name: Validate YouTube URL and authorization
         id: request
         env:
-          VIDEO_URL: \${{ inputs.video_url }}
-          CONFIRM_RIGHTS: \${{ inputs.confirm_rights }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          CONFIRM_RIGHTS: ${{ inputs.confirm_rights }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           set -euo pipefail
           python - <<'PY'
-          import os, sys
+          import os, sys, json
           sys.path.insert(0,"moment-engine")
           from extract_heatmap import extract_video_id
           if os.environ.get("CONFIRM_RIGHTS","").lower()!="true":
               raise SystemExit("Confirm ownership or permission before processing.")
           url=os.environ.get("VIDEO_URL","").strip()
+          if os.environ.get("EVENT_NAME")=="push":
+              request=json.loads(open(".github/moment-engine-request.json",encoding="utf-8").read())
+              url=str(request.get("video_url","")).strip()
+              if request.get("confirm_rights") is not True: raise SystemExit("Request file must confirm processing rights.")
           if not url.startswith("https://"): raise SystemExit("Use an HTTPS YouTube URL.")
           video_id=extract_video_id(url)
           with open(os.environ["GITHUB_OUTPUT"],"a") as out: out.write(f"video_id={video_id}\n")
@@ -101,31 +107,31 @@ jobs:
         with:
           name: source-video-cache
           path: downloads
-          run-id: \${{ inputs.reuse_artifact_run_id }}
-          github-token: \${{ github.token }}
+          run-id: ${{ inputs.reuse_artifact_run_id }}
+          github-token: ${{ github.token }}
       - name: Restore cached Whisper transcript
         if: inputs.reuse_artifact_run_id != ''
         uses: actions/download-artifact@v4
         with:
           name: integrated-youtube-moment-discovery
           path: transcript-reuse
-          run-id: \${{ inputs.reuse_artifact_run_id }}
-          github-token: \${{ github.token }}
+          run-id: ${{ inputs.reuse_artifact_run_id }}
+          github-token: ${{ github.token }}
       - name: Download source with SaveAPI then VideoDL fallback
         if: inputs.reuse_artifact_run_id == ''
         env:
-          VIDEO_URL: \${{ inputs.video_url }}
-          SAVE_API_KEY: \${{ secrets.SAVE_API_KEY }}
-          VIDEODL_API_KEY: \${{ secrets.VIDEODL_API_KEY }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          SAVE_API_KEY: ${{ secrets.SAVE_API_KEY }}
+          VIDEODL_API_KEY: ${{ secrets.VIDEODL_API_KEY }}
         run: |
           set -euo pipefail
           mkdir -p downloads
           python moment-engine/download_source.py --url "$VIDEO_URL" --output downloads/source-video.mp4
       - name: Validate source and cached transcript identity
         env:
-          VIDEO_URL: \${{ inputs.video_url }}
-          VIDEO_ID: \${{ steps.request.outputs.video_id }}
-          REUSE_RUN_ID: \${{ inputs.reuse_artifact_run_id }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          VIDEO_ID: ${{ steps.request.outputs.video_id }}
+          REUSE_RUN_ID: ${{ inputs.reuse_artifact_run_id }}
         run: |
           set -euo pipefail
           test -s downloads/source-video.mp4
@@ -154,8 +160,8 @@ jobs:
           PY
       - name: Run replay-aware semantic discovery and Whisper
         env:
-          VIDEO_URL: \${{ inputs.video_url }}
-          REUSE_RUN_ID: \${{ inputs.reuse_artifact_run_id }}
+          VIDEO_URL: ${{ inputs.video_url }}
+          REUSE_RUN_ID: ${{ inputs.reuse_artifact_run_id }}
         run: |
           set -euo pipefail
           mkdir -p .cache/models
