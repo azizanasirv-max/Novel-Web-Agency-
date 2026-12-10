@@ -1,6 +1,10 @@
 name: Upload Double Coverage Clip 2 — Private YouTube Test
 
 on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/schedule-chill-upload-double-coverage-clip2.yml"
   workflow_dispatch:
     inputs:
       source_run_id:
@@ -30,7 +34,7 @@ jobs:
         with:
           name: openshorts-v2-chatgpt-approved-preview
           path: preview
-          run-id: ${{ inputs.source_run_id }}
+          run-id: ${{ inputs.source_run_id || '48566047604' }}
           github-token: ${{ github.token }}
 
       - name: Validate and identify exactly rank 2
@@ -81,7 +85,7 @@ jobs:
       - name: Upload MP4 directly and create private YouTube post
         env:
           SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
-          ACCOUNT_ID: ${{ inputs.account_id }}
+          ACCOUNT_ID: ${{ inputs.account_id || '681' }}
           VIDEO_PATH: ${{ steps.clip.outputs.video_path }}
           VIDEO_TITLE: ${{ steps.clip.outputs.title }}
           VIDEO_DESCRIPTION: ${{ steps.clip.outputs.description }}
