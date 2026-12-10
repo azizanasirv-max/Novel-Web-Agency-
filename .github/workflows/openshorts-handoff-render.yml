@@ -106,7 +106,7 @@ jobs:
         with:
           name: source-video-cache
           path: downloads
-          run-id: ${{ github.event_name == 'workflow_dispatch' && inputs.source_cache_run_id || '48106155319' }}
+          run-id: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.source_cache_run_id }}
           github-token: ${{ github.token }}
 
       - name: Download existing Whisper transcript artifact (no transcription)
@@ -114,7 +114,7 @@ jobs:
         with:
           name: integrated-youtube-moment-discovery
           path: transcript-artifact
-          run-id: ${{ github.event_name == 'workflow_dispatch' && inputs.transcript_artifact_run_id || '48186188991' }}
+          run-id: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.transcript_artifact_run_id }}
           github-token: ${{ github.token }}
 
 
