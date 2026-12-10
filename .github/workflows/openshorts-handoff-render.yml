@@ -65,10 +65,10 @@ jobs:
           set -euo pipefail
           test -s downloads/source-video.mp4
           test -s downloads/source-cache-manifest.json
-          test -s transcript-artifact/transcript.json
+          test -s transcript-artifact/transcript/transcript.json
           cp openshorts-approval/openshorts-handoff.json openshorts-handoff.json
           mkdir -p transcript
-          cp transcript-artifact/transcript.json transcript/transcript.json
+          cp transcript-artifact/transcript/transcript.json transcript/transcript.json
           python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
           python - <<'PY'
           import json, os
