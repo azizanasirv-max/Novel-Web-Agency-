@@ -139,13 +139,12 @@ jobs:
               raise RuntimeError(f"MCP initialized notification failed HTTP {notify.status_code}: {notify.text[:800]}")
 
           listing = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+          print("[mcp] tools/list response keys:", sorted(list(listing.keys())))
+          print("[mcp] result keys:", sorted(list(listing.get("result", {}).keys())) if isinstance(listing.get("result"), dict) else type(listing.get("result")).__name__)
+          print("[mcp] available tool names:", [t.get("name") for t in tools if isinstance(t, dict)])
           if listing.get("error"):
-              raise RuntimeError(f"MCP tools/list error: {json.dumps(listing['error'])[:1000]}")
-          tools = listing.get("result", {}).get("tools", [])
-          upload_tool = next((t for t in tools if t.get("name") == "upload_media"), None)
-          if not upload_tool:
-              raise RuntimeError("Schedule & Chill MCP endpoint did not expose upload_media.")
-          print("[mcp] Authenticated successfully; upload_media tool is available.")
+              print("[mcp] tools/list returned error:", json.dumps(listing["error"])[:1200])
+          print("[mcp] Proceeding with direct upload_media call for exact server response.")
 
           called = rpc({
               "jsonrpc": "2.0", "id": 3, "method": "tools/call",
