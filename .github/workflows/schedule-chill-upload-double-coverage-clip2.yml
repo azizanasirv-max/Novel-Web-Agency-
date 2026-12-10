@@ -1,0 +1,191 @@
+name: Upload Double Coverage Clip 2 — Private YouTube Test
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_run_id:
+        description: "Successful OpenShorts render run containing the Double Coverage clips"
+        required: true
+        default: "48566047604"
+      account_id:
+        description: "Schedule & Chill YouTube account ID"
+        required: true
+        default: "681"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: schedule-chill-double-coverage-clip2-test
+  cancel-in-progress: false
+
+jobs:
+  upload-one-clip:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download already-rendered OpenShorts artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: openshorts-v2-chatgpt-approved-preview
+          path: preview
+          run-id: ${{ inputs.source_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate and identify exactly rank 2
+        id: clip
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          result = json.loads(Path("preview/rendered/render-results.json").read_text())
+          handoff = json.loads(Path("preview/openshorts-handoff.json").read_text())
+          if result.get("status") != "success":
+              raise SystemExit("Rendered artifact status is not success.")
+          if result.get("rendered_count") != result.get("expected_count"):
+              raise SystemExit("Rendered clip count does not match expected count.")
+          source = handoff.get("source", {})
+          if source.get("name") != "Skip Bayless — Double Coverage interview":
+              raise SystemExit("Artifact is not the expected Double Coverage render.")
+          clip = next((x for x in result.get("clips", []) if int(x.get("rank", 0)) == 2), None)
+          handoff_clip = next((x for x in handoff.get("clips", []) if int(x.get("rank", 0)) == 2), None)
+          if not clip or not handoff_clip:
+              raise SystemExit("Rank 2 clip is missing.")
+          if clip.get("clip_id") != handoff_clip.get("clip_id"):
+              raise SystemExit("Rank 2 render does not match approved handoff.")
+          path = Path("preview/rendered") / clip["file"]
+          if not path.is_file() or path.stat().st_size < 50000:
+              raise SystemExit(f"Rank 2 MP4 missing/too small: {path}")
+          if clip.get("width") != 1080 or clip.get("height") != 1920 or clip.get("validation") != "passed":
+              raise SystemExit("Rank 2 render did not pass 1080x1920 validation.")
+          title = handoff_clip.get("title") or "Skip Bayless Compares Bo Nix to Tim Tebow"
+          desc = ("Skip Bayless compares Bo Nix's late-game performances to Tim Tebow, "
+                  "backing up the comparison with examples from the field. "
+                  "A moment from the Double Coverage interview.")
+          tags = ["Skip Bayless", "Bo Nix", "Tim Tebow", "NFL", "football", "Double Coverage", "sports podcast"]
+          out = os.environ["GITHUB_OUTPUT"]
+          with open(out, "a") as f:
+              f.write(f"video_path={path}\n")
+              f.write(f"clip_id={clip['clip_id']}\n")
+              f.write(f"title={title}\n")
+              f.write(f"description={desc}\n")
+              f.write(f"size={path.stat().st_size}\n")
+          Path("youtube-tags.json").write_text(json.dumps(tags))
+          print(f"Selected exactly rank 2: {clip['clip_id']} — {title}")
+          print(f"Existing rendered MP4: {path} ({path.stat().st_size:,} bytes)")
+          PY
+          ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 "$(python -c "import json;print('preview/rendered/'+next(x['file'] for x in json.load(open('preview/rendered/render-results.json'))['clips'] if x['rank']==2))")" | grep -qx '1080x1920'
+
+      - name: Upload MP4 directly and create private YouTube post
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+          ACCOUNT_ID: ${{ inputs.account_id }}
+          VIDEO_PATH: ${{ steps.clip.outputs.video_path }}
+          VIDEO_TITLE: ${{ steps.clip.outputs.title }}
+          VIDEO_DESCRIPTION: ${{ steps.clip.outputs.description }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, time
+          from pathlib import Path
+          import requests
+
+          key = os.environ.get("SCHEDULENCHILL_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("SCHEDULENCHILL_API_KEY secret is missing.")
+          account_id = int(os.environ["ACCOUNT_ID"])
+          if account_id != 681:
+              raise SystemExit("This isolated test is locked to the verified Open Mic Moments account 681.")
+          video = Path(os.environ["VIDEO_PATH"])
+          size = video.stat().st_size
+          title = os.environ["VIDEO_TITLE"]
+          description = os.environ["VIDEO_DESCRIPTION"]
+          tags = json.loads(Path("youtube-tags.json").read_text())
+          root = "https://schedulenchill.com/api"
+          headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
+          s = requests.Session()
+
+          def get(path):
+              r = s.get(root + path, headers=headers, timeout=(20, 60))
+              if not r.ok:
+                  raise RuntimeError(f"GET {path}: HTTP {r.status_code}: {r.text[:1000]}")
+              return r.json()
+
+          caps = get("/capabilities")
+          limits = caps.get("limits", {})
+          max_bytes = int(limits.get("max_upload_bytes", 0))
+          if max_bytes <= 0 or size > max_bytes:
+              raise SystemExit(f"Clip size {size} exceeds/unverifiable account cap {max_bytes}.")
+          if size > 90 * 1024 * 1024:
+              raise SystemExit("Clip exceeds the documented one-shot media upload limit; refusing this fast-path test.")
+
+          accounts_payload = get("/accounts")
+          accounts = accounts_payload if isinstance(accounts_payload, list) else accounts_payload.get("data", accounts_payload.get("accounts", []))
+          account = next((a for a in accounts if int(a.get("id", -1)) == account_id), None)
+          if not account or account.get("is_active") is False or str(account.get("platform", "")).lower() != "youtube":
+              raise SystemExit("Account 681 is not an active YouTube account.")
+          account_label = str(account.get("account_name") or account.get("name") or account.get("username") or "")
+          if "open mic moments" not in account_label.lower().replace("_", " "):
+              raise SystemExit(f"Account 681 identity mismatch: {account_label!r}")
+
+          print(f"[S&C] Direct upload from runner: {video.name} ({size:,} bytes).")
+          with video.open("rb") as stream:
+              media_response = s.post(
+                  root + "/media",
+                  headers=headers,
+                  data={"folder": "Double Coverage Podcast", "alt_text": title},
+                  files={"file": (video.name, stream, "video/mp4")},
+                  timeout=(30, 600)
+              )
+          if media_response.status_code not in (200, 201):
+              raise RuntimeError(f"Media upload failed HTTP {media_response.status_code}: {media_response.text[:1500]}")
+          media = media_response.json()
+          media_id = media.get("id") or media.get("data", {}).get("id")
+          if not media_id:
+              raise RuntimeError(f"Upload returned no media ID: {json.dumps(media)[:1200]}")
+          print(f"[S&C] Uploaded media_id={media_id}.")
+
+          payload = {
+              "content": title + "\n\n" + description,
+              "social_account_ids": [account_id],
+              "media_ids": [media_id],
+              "publish_now": True,
+              "platform_options": [{
+                  "account_id": account_id,
+                  "options": {
+                      "title": title,
+                      "description": description,
+                      "tags": tags,
+                      "privacy": "private"
+                  }
+              }]
+          }
+          response = s.post(root + "/posts", headers={**headers, "Content-Type": "application/json"}, json=payload, timeout=(30, 90))
+          if response.status_code not in (200, 201):
+              raise RuntimeError(f"Post creation failed HTTP {response.status_code}: {response.text[:2000]}")
+          post = response.json()
+          post_id = post.get("id") or post.get("post", {}).get("id")
+          if not post_id:
+              raise RuntimeError(f"Post response had no id: {json.dumps(post)[:1200]}")
+          print(f"[S&C] Post queued for YouTube with privacy=private; post_id={post_id}.")
+
+          latest = post
+          for attempt in range(1, 37):
+              accounts_rows = latest.get("socialAccounts", latest.get("social_accounts", []))
+              row = next((x for x in accounts_rows if int(x.get("id", x.get("account_id", -1))) == account_id), None)
+              pivot = (row or {}).get("pivot", {})
+              state = str(pivot.get("status", "")).lower()
+              top = str(latest.get("status", "")).lower()
+              if state == "published" or top == "published":
+                  print("[S&C] Verified YouTube delivery.")
+                  print(json.dumps({"post_id": post_id, "account_status": state, "platform_post_id": pivot.get("platform_post_id"), "platform_url": pivot.get("platform_url")}))
+                  break
+              if state in ("failed", "blocked") or top == "failed":
+                  raise RuntimeError(f"YouTube delivery failed: {json.dumps(latest)[:2000]}")
+              if attempt == 36:
+                  raise RuntimeError(f"Post created but not confirmed after polling: {json.dumps(latest)[:1500]}")
+              time.sleep(10)
+              latest = get(f"/posts/{post_id}")
+          PY
