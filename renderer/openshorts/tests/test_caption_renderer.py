@@ -66,16 +66,15 @@ class CaptionRendererTests(unittest.TestCase):
 
     def test_long_clean_caption_wraps_to_two_lines(self):
         words = [
-            {"text": "This", "start": 0.0, "end": 0.2},
-            {"text": "is", "start": 0.2, "end": 0.3},
-            {"text": "a", "start": 0.3, "end": 0.4},
-            {"text": "long", "start": 0.4, "end": 0.6},
+            {"text": "Longer", "start": 0.0, "end": 0.2},
+            {"text": "captions", "start": 0.2, "end": 0.3},
+            {"text": "should", "start": 0.3, "end": 0.4},
+            {"text": "wrap", "start": 0.4, "end": 0.6},
         ]
         ass = build_ass(words, caption_style="clean", hook_enabled=False)
         self.assertIn(r"\N", ass)
-        self.assertIn("This is", ass)
-        self.assertIn("a long", ass)
-
+        self.assertIn("Longer captions", ass)
+        self.assertIn("should wrap", ass)
     def test_long_hook_wraps_to_two_lines_without_dropping_words(self):
         title = "The Brownsville Reunion That Meant Everything"
         ass = build_ass([], title=title, caption_style="none")
