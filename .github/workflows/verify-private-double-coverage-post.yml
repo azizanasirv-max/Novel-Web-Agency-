@@ -42,6 +42,27 @@ jobs:
           h=dict(headers)
           if sid: h["MCP-Session-Id"]=sid
           s.post(endpoint,headers=h,json={"jsonrpc":"2.0","method":"notifications/initialized"},timeout=30).raise_for_status()
+          # Remove the second duplicate created by the diagnostic push trigger.
+          cursor=None
+          discovered=[]
+          page_no=20
+          while True:
+              params={"cursor":cursor} if cursor else {}
+              listing=rpc({"jsonrpc":"2.0","id":page_no,"method":"tools/list","params":params})
+              if listing.get("error"): raise SystemExit("tools/list failed: "+json.dumps(listing["error"]))
+              page=listing.get("result",{})
+              discovered.extend(page.get("tools",[]))
+              cursor=page.get("nextCursor")
+              if not cursor: break
+              page_no+=1
+          cancel_tool=next((t for t in discovered if t.get("name")=="cancel_post"),None)
+          if not cancel_tool: raise SystemExit("cancel_post is not exposed; leaving posts untouched.")
+          required=cancel_tool.get("inputSchema",{}).get("required",[])
+          if "post_id" not in required: raise SystemExit("Unexpected cancel_post schema; leaving posts untouched.")
+          cancelled=rpc({"jsonrpc":"2.0","id":page_no+1,"method":"tools/call","params":{"name":"cancel_post","arguments":{"post_id":17869}}})
+          if cancelled.get("error"): raise SystemExit("cancel_post RPC error: "+json.dumps(cancelled["error"]))
+          if cancelled.get("result",{}).get("isError"): raise SystemExit("cancel_post tool error: "+json.dumps(cancelled["result"])[:1500])
+          print("[DUPLICATE_CLEANUP] "+json.dumps(cancelled.get("result",{}))[:3000])
           for attempt in range(1,13):
               res=rpc({"jsonrpc":"2.0","id":attempt+1,"method":"tools/call","params":{"name":"get_post","arguments":{"post_id":17868}}})
               if res.get("error"): raise SystemExit("get_post RPC error: "+json.dumps(res["error"])[:1500])
