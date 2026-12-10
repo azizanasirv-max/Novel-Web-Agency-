@@ -1,4 +1,5 @@
 name: Create Private YouTube Post — Double Coverage Clip 2
+# Triggered after the API schema and imported media were verified.
 
 on:
   push:
