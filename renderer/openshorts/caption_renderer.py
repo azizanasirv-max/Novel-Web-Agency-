@@ -65,6 +65,30 @@ def _safe_text(value: str) -> str:
     return str(value).replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}").replace("\n", " ")
 
 
+
+def _split_two_lines(words: list[str], max_chars: int = 30) -> list[list[str]]:
+    """Balance words over at most two lines; hard-wrap only an overlong token."""
+    tokens = []
+    for word in words:
+        while len(word) > max_chars:
+            tokens.append(word[:max_chars])
+            word = word[max_chars:]
+        if word:
+            tokens.append(word)
+    if not tokens:
+        return [[]]
+    if len(tokens) == 1:
+        return [tokens]
+    candidates = []
+    for split in range(1, len(tokens)):
+        left, right = tokens[:split], tokens[split:]
+        left_len = len(" ".join(left))
+        right_len = len(" ".join(right))
+        candidates.append((max(left_len, right_len), abs(left_len - right_len), split))
+    _, _, best = min(candidates)
+    return [tokens[:best], tokens[best:]]
+
+
 def _chunks(words: list[dict], max_words: int = 4) -> list[list[dict]]:
     result, current = [], []
     for word in words:
@@ -97,8 +121,8 @@ def build_ass(words: list[dict], *, title: str = "", caption_style: str = "karao
         f"PlayResY: {height}", "WrapStyle: 2", "ScaledBorderAndShadow: yes", "",
         "[V4+ Styles]",
         "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: Caption,DejaVu Sans,58,&H00FFFFFF,&H0000FFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,4,1,{caption_alignment},72,72,{300 if caption_position == hook_position else 150},1",
-        f"Style: Hook,DejaVu Sans,62,&H00FFFFFF,&H0000FFFF,&H00101010,&H90000000,-1,0,0,0,100,100,0,0,3,2,1,{hook_alignment},70,70,100,1",
+        f"Style: Caption,DejaVu Sans,56,&H00FFFFFF,&H0000FFFF,&H00101010,&H80000000,-1,0,0,0,100,100,0,0,1,4,1,{caption_alignment},96,96,{260 if caption_position == hook_position else 180},1",
+        f"Style: Hook,DejaVu Sans,54,&H00FFFFFF,&H0000FFFF,&H00101010,&H90000000,-1,0,0,0,100,100,0,0,3,2,1,{hook_alignment},96,96,130,1",
         "", "[Events]",
         "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
     ]
@@ -107,28 +131,37 @@ def build_ass(words: list[dict], *, title: str = "", caption_style: str = "karao
         for chunk in _chunks(words):
             start = chunk[0]["start"]
             end = max(start + 0.08, chunk[-1]["end"])
+            lines_of_words = _split_two_lines([w["text"] for w in chunk], max_chars=26)
             if caption_style == "karaoke":
-                parts = []
-                for word in chunk:
-                    # Carry the inter-word pause in the preceding karaoke
-                    # duration so later highlights stay on Whisper timestamps.
-                    next_start = (
-                        chunk[chunk.index(word) + 1]["start"]
-                        if chunk.index(word) + 1 < len(chunk) else word["end"]
-                    )
-                    duration_cs = max(1, round(max(0.01, next_start - word["start"]) * 100))
-                    parts.append(f"{{\\k{duration_cs}}}{_safe_text(word['text'])}")
-                text = " ".join(parts)
+                parts_by_line = []
+                word_index = 0
+                for line_words in lines_of_words:
+                    parts = []
+                    for _ in line_words:
+                        word = chunk[word_index]
+                        next_start = (
+                            chunk[word_index + 1]["start"]
+                            if word_index + 1 < len(chunk) else word["end"]
+                        )
+                        duration_cs = max(1, round(max(0.01, next_start - word["start"]) * 100))
+                        parts.append(f"{{\\k{duration_cs}}}{_safe_text(word['text'])}")
+                        word_index += 1
+                    parts_by_line.append(" ".join(parts))
+                text = r"\N".join(parts_by_line)
             else:
-                text = " ".join(_safe_text(w["text"]) for w in chunk)
+                text = r"\N".join(
+                    " ".join(_safe_text(w) for w in line_words)
+                    for line_words in lines_of_words
+                )
             lines.append(
                 f"Dialogue: 0,{_ass_time(start)},{_ass_time(end)},Caption,,0,0,0,,{text}"
             )
 
     if hook_enabled and title.strip():
-        hook = " ".join(textwrap.wrap(title.strip(), width=30, break_long_words=True)[:2])
+        hook_lines = _split_two_lines(title.strip().split(), max_chars=30)
+        hook = r"\N".join(" ".join(_safe_text(word) for word in line) for line in hook_lines)
         lines.append(
-            f"Dialogue: 1,0:00:00.00,{_ass_time(hook_duration)},Hook,,0,0,0,,{_safe_text(hook)}"
+            f"Dialogue: 1,0:00:00.00,{_ass_time(hook_duration)},Hook,,0,0,0,,{hook}"
         )
     return "\n".join(lines) + "\n"
 
