@@ -70,9 +70,6 @@ def _split_two_lines(words: list[str], max_chars: int = 30) -> list[list[str]]:
     """Balance words over at most two lines; hard-wrap only an overlong token."""
     tokens = []
     for word in words:
-        while len(word) > max_chars:
-            tokens.append(word[:max_chars])
-            word = word[max_chars:]
         if word:
             tokens.append(word)
     if not tokens:
