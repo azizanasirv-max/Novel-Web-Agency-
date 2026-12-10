@@ -37,7 +37,9 @@ def _stream(session, url, output, provider):
                     if chunk: stream.write(chunk)
         if not part.is_file() or part.stat().st_size < 1024:
             raise RuntimeError(f"{provider} returned an empty or very small file")
-        if b"ftyp" not in part.read_bytes()[:128]:
+        with part.open("rb") as stream:
+            header = stream.read(128)
+        if b"ftyp" not in header:
             raise RuntimeError(f"{provider} response is not an MP4 container")
         part.replace(output)
         return output
@@ -97,9 +99,13 @@ def download_videodl(url, output, key, session):
     while time.monotonic()<deadline:
         r=session.get(f"{VIDEODL}/api/download-status",headers={"X-API-Key":key},
             params={"worker_id":worker},timeout=(20,45))
-        data=_json(r,"VideoDL status")
         if r.status_code==429:
-            time.sleep(min(max(int(data.get("retry_after",10)),2),30)); continue
+            try: retry_data=r.json()
+            except ValueError: retry_data={}
+            try: wait=int(retry_data.get("retry_after",10))
+            except (TypeError,ValueError): wait=10
+            time.sleep(min(max(wait,2),30)); continue
+        data=_json(r,"VideoDL status")
         status=str(data.get("status","")).lower()
         if status=="downloaded":
             if str(data.get("container","mp4")).lower()!="mp4":
