@@ -82,9 +82,9 @@ jobs:
               raise SystemExit("Use an HTTPS YouTube URL.")
           video_id = extract_video_id(url)
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"video_id={video_id}\\n")
-              out.write(f"video_url={url}\\n")
-              out.write(f"reuse_artifact_run_id={reuse_run_id}\\n")
+              out.write(f"video_id={video_id}\n")
+              out.write(f"video_url={url}\n")
+              out.write(f"reuse_artifact_run_id={reuse_run_id}\n")
           print("Validated YouTube video ID:", video_id)
           print("Request source:", os.environ.get("EVENT_NAME"))
           PY
