@@ -1,0 +1,66 @@
+name: Verify Private YouTube Post 17868
+
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/verify-private-double-coverage-post.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Poll post status without creating another post
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, time, requests
+          key=os.environ["SCHEDULENCHILL_API_KEY"].strip()
+          endpoint="https://schedulenchill.com/mcp"
+          headers={"Authorization":f"Bearer {key}","Content-Type":"application/json","Accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-03-26"}
+          s=requests.Session(); sid=None
+          def rpc(payload):
+              global sid
+              h=dict(headers)
+              if sid: h["MCP-Session-Id"]=sid
+              r=s.post(endpoint,headers=h,json=payload,timeout=90); r.raise_for_status()
+              if r.headers.get("MCP-Session-Id"): sid=r.headers["MCP-Session-Id"]
+              body=r.text.strip()
+              if not body: return {}
+              if "text/event-stream" in r.headers.get("Content-Type",""):
+                  lines=[x[5:].strip() for x in body.splitlines() if x.startswith("data:")]
+                  return json.loads(lines[-1]) if lines else {}
+              return r.json()
+          init=rpc({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"post-status-verifier","version":"1.0"}}})
+          if init.get("error"): raise SystemExit(json.dumps(init["error"]))
+          h=dict(headers)
+          if sid: h["MCP-Session-Id"]=sid
+          s.post(endpoint,headers=h,json={"jsonrpc":"2.0","method":"notifications/initialized"},timeout=30).raise_for_status()
+          for attempt in range(1,13):
+              res=rpc({"jsonrpc":"2.0","id":attempt+1,"method":"tools/call","params":{"name":"get_post","arguments":{"post_id":17868}}})
+              if res.get("error"): raise SystemExit("get_post RPC error: "+json.dumps(res["error"])[:1500])
+              tool=res.get("result",{})
+              if tool.get("isError"): raise SystemExit("get_post tool error: "+json.dumps(tool)[:1500])
+              texts=[x.get("text","") for x in tool.get("content",[]) if x.get("type")=="text"]
+              if not texts: raise SystemExit("get_post returned no post data.")
+              post=json.loads(texts[0])
+              print(f"[poll {attempt}] "+json.dumps(post))
+              accounts=post.get("per_account",[])
+              account=next((x for x in accounts if x.get("account_id")==681),{})
+              status=account.get("status") or post.get("status")
+              if status in ("published","success"):
+                  print("[CONFIRMED_PUBLISHED] YouTube post is published.")
+                  print("[YOUTUBE_URL] "+str(account.get("platform_url")))
+                  break
+              if status in ("failed","error","cancelled"):
+                  raise SystemExit("Post reached terminal failure: "+json.dumps(post))
+              if attempt < 12: time.sleep(15)
+          else:
+              print("[PENDING] Post still pending after 3 minutes; not claiming it is published.")
+          PY
