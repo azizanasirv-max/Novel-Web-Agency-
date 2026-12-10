@@ -1,0 +1,91 @@
+name: Create Private YouTube Post — Double Coverage Clip 2
+
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/create-private-double-coverage-post.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  create-private-post:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Attach imported media and create private YouTube post
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, requests
+          key=os.environ["SCHEDULENCHILL_API_KEY"].strip()
+          endpoint="https://schedulenchill.com/mcp"
+          headers={"Authorization":f"Bearer {key}","Content-Type":"application/json","Accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-03-26"}
+          session=requests.Session()
+          sid=None
+          def rpc(payload):
+              global sid
+              h=dict(headers)
+              if sid: h["MCP-Session-Id"]=sid
+              r=session.post(endpoint,headers=h,json=payload,timeout=(20,180))
+              r.raise_for_status()
+              if r.headers.get("MCP-Session-Id"): sid=r.headers["MCP-Session-Id"]
+              body=r.text.strip()
+              if not body: return {}
+              if "text/event-stream" in r.headers.get("Content-Type",""):
+                  lines=[line[5:].strip() for line in body.splitlines() if line.startswith("data:")]
+                  if not lines: raise RuntimeError("MCP returned an empty event stream.")
+                  return json.loads(lines[-1])
+              return r.json()
+          init=rpc({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"private-youtube-post-test","version":"1.0"}}})
+          if init.get("error"): raise RuntimeError(json.dumps(init["error"]))
+          h=dict(headers)
+          if sid: h["MCP-Session-Id"]=sid
+          n=session.post(endpoint,headers=h,json={"jsonrpc":"2.0","method":"notifications/initialized"},timeout=30)
+          n.raise_for_status()
+          # Confirm imported asset is present before scheduling.
+          media=rpc({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"browse_media","arguments":{"query":"Skip Bayless compares Bo Nix to Tim Tebow"}}})
+          if media.get("error"): raise RuntimeError("browse_media failed: "+json.dumps(media["error"])[:1200])
+          if media.get("result",{}).get("isError"): raise RuntimeError("browse_media tool error: "+json.dumps(media["result"])[:1200])
+          # This post is intentionally published immediately with YouTube privacy set to PRIVATE.
+          args={
+            "content":"Skip Bayless compares Bo Nix to Tim Tebow. A moment from the Double Coverage interview.",
+            "account_ids":[681],
+            "when":"now",
+            "media_ids":[20186],
+            "platform_options":[{"account_id":681,"options":{
+              "title":"Skip Bayless Compares Bo Nix to Tim Tebow",
+              "description":"A moment from the Double Coverage interview with Skip Bayless.",
+              "privacy":"private",
+              "category":"22",
+              "made_for_kids":"no",
+              "altered_content":"no"
+            }}]
+          }
+          created=rpc({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"schedule_post","arguments":args}})
+          if created.get("error"): raise RuntimeError("schedule_post RPC error: "+json.dumps(created["error"])[:1800])
+          result=created.get("result",{})
+          if result.get("isError"): raise RuntimeError("schedule_post tool error: "+json.dumps(result)[:1800])
+          print("[schedule_post result] "+json.dumps(result)[:5000])
+          texts=[x.get("text","") for x in result.get("content",[]) if x.get("type")=="text"]
+          post_id=None
+          for t in texts:
+              try:
+                  obj=json.loads(t)
+                  post_id=obj.get("post_id") or obj.get("id") or (obj.get("post") or {}).get("id")
+                  if post_id: break
+              except Exception: pass
+          sc=result.get("structuredContent",{})
+          post_id=post_id or sc.get("post_id") or sc.get("id")
+          if not post_id:
+              raise RuntimeError("Schedule tool did not return a verifiable post ID. No success will be claimed.")
+          print(f"[POST_CREATED] post_id={post_id}; account_id=681; media_id=20186; requested_privacy=private; when=now")
+          fetched=rpc({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_post","arguments":{"post_id":int(post_id)}}})
+          if fetched.get("error"): raise RuntimeError("get_post failed: "+json.dumps(fetched["error"])[:1500])
+          fr=fetched.get("result",{})
+          if fr.get("isError"): raise RuntimeError("get_post tool error: "+json.dumps(fr)[:1500])
+          print("[POST_VERIFICATION] "+json.dumps(fr)[:6000])
+          PY
