@@ -1,7 +1,7 @@
 {
   "video_url": "https://www.youtube.com/watch?v=1M5JCzaHF3o",
   "confirm_rights": true,
-  "num_clips": 5,
-  "dispatch_revision": "groq-json-prompt-word-fix-2026-12-08-8f6632c",
+  "num_clips": 1,
+  "dispatch_revision": "schedule-chill-private-single-clip-test-2026-12-10",
   "source_artifact_run_id": "48011130338"
 }
