@@ -19,7 +19,7 @@ class DownloaderTests(unittest.TestCase):
     def test_videodl_is_fallback(self):
         with tempfile.TemporaryDirectory() as d, patch.dict("os.environ",{"SAVE_API_KEY":"s","VIDEODL_API_KEY":"v"}):
             p=Path(d)/"x.mp4"; p.write_bytes(b"mp4")
-            with patch.object(download_source,"download_saveapi",side_effect=RuntimeError("down")), patch.object(download_source,"download_videodl",return_value=p) as fallback:
+            with patch.object(download_source,"download_saveapi",side_effect=RuntimeError("down")), patch.object(download_source,"download_videodl",side_effect=lambda *args, **kwargs: (p.write_bytes(b"mp4") or p)) as fallback:
                 self.assertEqual(download_source.download_source("https://youtu.be/abcdefghijk",p),p)
                 fallback.assert_called_once()
     def test_missing_keys_fail_clearly(self):
