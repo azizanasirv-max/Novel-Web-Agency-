@@ -49,16 +49,16 @@ jobs:
         with:
           name: source-video-cache
           path: downloads
-          run-id: \${{ steps.approval.outputs.source_whisper_run_id }}
-          github-token: \${{ github.token }}
+          run-id: ${{ steps.approval.outputs.source_whisper_run_id }}
+          github-token: ${{ github.token }}
 
       - name: Download Whisper transcript from Workflow 1
         uses: actions/download-artifact@v4
         with:
           name: whisper-transcript
           path: transcript-artifact
-          run-id: \${{ steps.approval.outputs.source_whisper_run_id }}
-          github-token: \${{ github.token }}
+          run-id: ${{ steps.approval.outputs.source_whisper_run_id }}
+          github-token: ${{ github.token }}
 
       - name: Prepare approved manifest and transcript
         id: manifest
@@ -125,8 +125,8 @@ jobs:
               --manifest openshorts-handoff.json \
               --source downloads/source-video.mp4 \
               --output rendered \
-              --expected-count "\${{ steps.manifest.outputs.clip_count }}" \
-              --clip-count "\${{ steps.manifest.outputs.clip_count }}" \
+              --expected-count "${{ steps.manifest.outputs.clip_count }}" \
+              --clip-count "${{ steps.manifest.outputs.clip_count }}" \
               --layout auto \
               --transcript transcript/transcript.json \
               --caption-style clean \
@@ -134,7 +134,7 @@ jobs:
               --hook on \
               --hook-position top \
               --hook-duration 3
-          EXPECTED_CLIP_COUNT="\${{ steps.manifest.outputs.clip_count }}" python - <<'PY'
+          EXPECTED_CLIP_COUNT="${{ steps.manifest.outputs.clip_count }}" python - <<'PY'
           import json, os
           from pathlib import Path
           expected = int(os.environ["EXPECTED_CLIP_COUNT"])
