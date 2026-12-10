@@ -49,18 +49,19 @@ jobs:
         with:
           name: source-video-cache
           path: downloads
-          run-id: ${{ steps.approval.outputs.source_whisper_run_id }}
-          github-token: ${{ github.token }}
+          run-id: \${{ steps.approval.outputs.source_whisper_run_id }}
+          github-token: \${{ github.token }}
 
       - name: Download Whisper transcript from Workflow 1
         uses: actions/download-artifact@v4
         with:
           name: whisper-transcript
           path: transcript-artifact
-          run-id: ${{ steps.approval.outputs.source_whisper_run_id }}
-          github-token: ${{ github.token }}
+          run-id: \${{ steps.approval.outputs.source_whisper_run_id }}
+          github-token: \${{ github.token }}
 
       - name: Prepare approved manifest and transcript
+        id: manifest
         run: |
           set -euo pipefail
           test -s downloads/source-video.mp4
@@ -71,12 +72,23 @@ jobs:
           cp transcript-artifact/transcript.json transcript/transcript.json
           python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
           python - <<'PY'
-          import json
+          import json, os
           from pathlib import Path
           from renderer.openshorts.manifest_renderer import validate_manifest
           from renderer.openshorts.caption_renderer import load_whisper_words
+
           manifest = json.loads(Path("openshorts-handoff.json").read_text(encoding="utf-8"))
-          clips = validate_manifest(manifest, expected_count=5)
+          raw_clips = manifest.get("clips")
+          if not isinstance(raw_clips, list) or len(raw_clips) < 5:
+              raise SystemExit("Handoff must contain at least five qualifying clips; no upper clip-count limit is imposed here.")
+          clip_count = len(raw_clips)
+          if manifest.get("selected_count") != clip_count:
+              raise SystemExit(
+                  f"selected_count ({manifest.get('selected_count')}) does not match clips list ({clip_count})."
+              )
+          # Validate every approved clip. expected_count is derived from the manifest,
+          # not hardcoded to five; the renderer still rejects invalid boundaries/metadata.
+          clips = validate_manifest(manifest, expected_count=clip_count)
           words = load_whisper_words(Path("transcript/transcript.json"))
           if len(words) < 100:
               raise SystemExit(f"Transcript unexpectedly short: {len(words)} words.")
@@ -91,14 +103,16 @@ jobs:
                   raise SystemExit(f"{clip['clip_id']}: clip end exceeds source duration.")
               if not any(w["end"] > start and w["start"] < end for w in words):
                   raise SystemExit(f"{clip['clip_id']}: no Whisper words overlap selected interval.")
-          print(f"PASS: {len(clips)} ChatGPT-approved clips; {len(words)} Whisper word timestamps.")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"clip_count={clip_count}\n")
+          print(f"PASS: {clip_count} ChatGPT-approved clips; {len(words)} Whisper word timestamps.")
           print("Source video ID:", source.get("video_id"), "| duration:", source_duration)
           PY
 
       - name: Build standalone CPU OpenShorts V2 renderer with libass captions
         run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
 
-      - name: Render approved clips with fixed preview settings
+      - name: Render all approved qualifying clips with fixed preview settings
         run: |
           set -euo pipefail
           mkdir -p rendered
@@ -111,8 +125,8 @@ jobs:
               --manifest openshorts-handoff.json \
               --source downloads/source-video.mp4 \
               --output rendered \
-              --expected-count 5 \
-              --clip-count 5 \
+              --expected-count "\${{ steps.manifest.outputs.clip_count }}" \
+              --clip-count "\${{ steps.manifest.outputs.clip_count }}" \
               --layout auto \
               --transcript transcript/transcript.json \
               --caption-style clean \
@@ -120,16 +134,27 @@ jobs:
               --hook on \
               --hook-position top \
               --hook-duration 3
-          python - <<'PY'
-          import json
+          EXPECTED_CLIP_COUNT="\${{ steps.manifest.outputs.clip_count }}" python - <<'PY'
+          import json, os
           from pathlib import Path
+          expected = int(os.environ["EXPECTED_CLIP_COUNT"])
           result = json.loads(Path("rendered/render-results.json").read_text(encoding="utf-8"))
-          assert result["status"] == "success"
-          assert result["rendered_count"] == 5
+          if result.get("status") != "success":
+              raise SystemExit(f"Renderer did not report success: {result.get('status')}")
+          if result.get("rendered_count") != expected or result.get("expected_count") != expected:
+              raise SystemExit(
+                  f"Renderer count mismatch: rendered={result.get('rendered_count')}, "
+                  f"expected={result.get('expected_count')}, handoff={expected}"
+              )
           files = sorted(Path("rendered").glob("*.mp4"))
-          assert len(files) == 5
-          assert all(p.stat().st_size > 20_000 for p in files)
-          print("FINAL DELIVERY: five validated 1080x1920 MP4 clips.")
+          if len(files) != expected:
+              raise SystemExit(f"Expected {expected} MP4 files, found {len(files)}.")
+          if any(p.stat().st_size <= 20_000 for p in files):
+              raise SystemExit("At least one rendered MP4 is empty or unexpectedly small.")
+          result_clips = result.get("clips", [])
+          if len(result_clips) != expected:
+              raise SystemExit(f"render-results.json lists {len(result_clips)} clips; expected {expected}.")
+          print(f"FINAL DELIVERY: {expected} validated 1080x1920 MP4 clips.")
           print("Settings:", result["layout"], result["caption_style"],
                 result["caption_position"], "hook:", result["hook_enabled"],
                 "position:", result["hook_position"], "duration:", result["hook_duration_seconds"])
