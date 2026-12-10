@@ -1,0 +1,183 @@
+name: Test Schedule & Chill URL Import — Double Coverage Clip 2
+
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/test-schedule-chill-url-import.yml"
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: schedule-chill-url-import-test
+  cancel-in-progress: false
+
+jobs:
+  test-url-import:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download existing approved render artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: openshorts-v2-chatgpt-approved-preview
+          path: preview
+          run-id: 48566047604
+          github-token: ${{ github.token }}
+
+      - name: Validate clip, create short-lived download link, and import through MCP
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, time
+          from pathlib import Path
+          import requests
+
+          # Validate the exact existing approved render (rank 2).
+          result = json.loads(Path("preview/rendered/render-results.json").read_text())
+          handoff = json.loads(Path("preview/openshorts-handoff.json").read_text())
+          if result.get("status") != "success" or result.get("rendered_count") != result.get("expected_count"):
+              raise SystemExit("Approved render manifest did not pass.")
+          if handoff.get("source", {}).get("name") != "Skip Bayless — Double Coverage interview":
+              raise SystemExit("Unexpected source artifact.")
+          clip = next((x for x in result.get("clips", []) if int(x.get("rank", 0)) == 2), None)
+          approved = next((x for x in handoff.get("clips", []) if int(x.get("rank", 0)) == 2), None)
+          if not clip or not approved or clip.get("clip_id") != approved.get("clip_id"):
+              raise SystemExit("Rank 2 render does not match approved handoff.")
+          video = Path("preview/rendered") / clip["file"]
+          if not video.is_file() or video.stat().st_size < 50000:
+              raise SystemExit("Existing rendered MP4 is missing or invalid.")
+          if clip.get("width") != 1080 or clip.get("height") != 1920 or clip.get("validation") != "passed":
+              raise SystemExit("Existing render did not pass 1080x1920 validation.")
+          print(f"[render] Validated existing rank-2 MP4: {video.name}, {video.stat().st_size:,} bytes.")
+
+          # Upload to temporary public storage, limited to one download and one-hour expiry.
+          temp = requests.post(
+              "https://tmp0.cc/api/v1/upload",
+              files={"file": (video.name, video.open("rb"), "video/mp4")},
+              data={"expires": "1h", "maxDownloads": "1", "note": "Temporary one-time media import for Schedule & Chill."},
+              timeout=(30, 600)
+          )
+          if not temp.ok:
+              raise SystemExit(f"[temporary-host] Upload failed HTTP {temp.status_code}: {temp.text[:800]}")
+          temp_data = temp.json()
+          if not temp_data.get("success") or not temp_data.get("fileId"):
+              raise SystemExit(f"[temporary-host] Unexpected response: {json.dumps(temp_data)[:800]}")
+          file_id = temp_data["fileId"]
+          print(f"[temporary-host] Uploaded temporary file ID {file_id}; configured for one download and 1-hour expiry.")
+
+          # Generate a one-time GET URL for Schedule & Chill to fetch.
+          signed = requests.post(
+              "https://tmp0.cc/api/v1/signed/generate",
+              json={"fileId": file_id, "ttl": 900, "oneTimeUse": True, "ipBinding": False},
+              timeout=(20, 60)
+          )
+          if not signed.ok:
+              raise SystemExit(f"[temporary-host] Signed-link creation failed HTTP {signed.status_code}: {signed.text[:800]}")
+          signed_data = signed.json()
+          fetch_url = signed_data.get("signedUrl")
+          if not fetch_url:
+              raise SystemExit(f"[temporary-host] No signed URL returned: {json.dumps(signed_data)[:800]}")
+          time.sleep(8)  # Allow the host's file scan to finish before the remote fetch.
+
+          # Speak MCP over the documented API-key endpoint using the existing secret.
+          key = os.environ.get("SCHEDULENCHILL_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("[mcp] SCHEDULENCHILL_API_KEY is missing.")
+          endpoint = "https://schedulenchill.com/mcp"
+          headers = {
+              "Authorization": f"Bearer {key}",
+              "Content-Type": "application/json",
+              "Accept": "application/json, text/event-stream",
+              "MCP-Protocol-Version": "2025-03-26"
+          }
+          session = requests.Session()
+          session_id = None
+
+          def rpc(payload):
+              global session_id
+              h = dict(headers)
+              if session_id:
+                  h["MCP-Session-Id"] = session_id
+              response = session.post(endpoint, headers=h, json=payload, timeout=(20, 180))
+              if response.status_code >= 400:
+                  raise RuntimeError(f"MCP HTTP {response.status_code}: {response.text[:1200]}")
+              sid = response.headers.get("MCP-Session-Id")
+              if sid:
+                  session_id = sid
+              body = response.text.strip()
+              if not body:
+                  return {}
+              if "text/event-stream" in response.headers.get("Content-Type", ""):
+                  data_lines = [line[5:].strip() for line in body.splitlines() if line.startswith("data:")]
+                  if not data_lines:
+                      raise RuntimeError(f"MCP returned no data event: {body[:1000]}")
+                  return json.loads(data_lines[-1])
+              return response.json()
+
+          initialized = rpc({
+              "jsonrpc": "2.0", "id": 1, "method": "initialize",
+              "params": {
+                  "protocolVersion": "2025-03-26",
+                  "capabilities": {},
+                  "clientInfo": {"name": "github-actions-url-import-test", "version": "1.0.0"}
+              }
+          })
+          if initialized.get("error"):
+              raise RuntimeError(f"MCP initialize error: {json.dumps(initialized['error'])[:1000]}")
+          notify_headers = dict(headers)
+          if session_id:
+              notify_headers["MCP-Session-Id"] = session_id
+          notify = session.post(endpoint, headers=notify_headers, json={
+              "jsonrpc": "2.0", "method": "notifications/initialized"
+          }, timeout=(20, 60))
+          if notify.status_code not in (200, 202, 204):
+              raise RuntimeError(f"MCP initialized notification failed HTTP {notify.status_code}: {notify.text[:800]}")
+
+          listing = rpc({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+          if listing.get("error"):
+              raise RuntimeError(f"MCP tools/list error: {json.dumps(listing['error'])[:1000]}")
+          tools = listing.get("result", {}).get("tools", [])
+          upload_tool = next((t for t in tools if t.get("name") == "upload_media"), None)
+          if not upload_tool:
+              raise RuntimeError("Schedule & Chill MCP endpoint did not expose upload_media.")
+          print("[mcp] Authenticated successfully; upload_media tool is available.")
+
+          called = rpc({
+              "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+              "params": {
+                  "name": "upload_media",
+                  "arguments": {
+                      "source": "url",
+                      "url": fetch_url,
+                      "filename": video.name,
+                      "alt_text": "Skip Bayless compares Bo Nix to Tim Tebow in the Double Coverage interview."
+                  }
+              }
+          })
+          if called.get("error"):
+              raise RuntimeError(f"upload_media RPC error: {json.dumps(called['error'])[:1500]}")
+          payload = called.get("result", {})
+          if payload.get("isError"):
+              raise RuntimeError(f"upload_media tool error: {json.dumps(payload)[:1500]}")
+          structured = payload.get("structuredContent", {})
+          media_id = structured.get("media_id") or structured.get("id")
+          if not media_id:
+              for item in payload.get("content", []):
+                  if item.get("type") == "text":
+                      try:
+                          parsed = json.loads(item["text"])
+                          media_id = parsed.get("media_id") or parsed.get("id")
+                          if media_id:
+                              break
+                      except Exception:
+                          pass
+          if not media_id:
+              raise RuntimeError(f"Tool returned without a verifiable media ID: {json.dumps(payload)[:1800]}")
+          print(f"[SUCCESS] Schedule & Chill imported the clip through MCP. media_id={media_id}")
+          print("[INFO] No YouTube post was created in this test; only the media import was tested.")
+          PY
