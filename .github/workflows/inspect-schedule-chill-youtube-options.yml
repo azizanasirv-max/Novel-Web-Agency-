@@ -1,0 +1,72 @@
+name: Inspect Schedule & Chill YouTube Post Options
+
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/inspect-schedule-chill-youtube-options.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  inspect-options:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect exact YouTube posting schema through Schedule & Chill MCP
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, requests
+          key = os.environ["SCHEDULENCHILL_API_KEY"].strip()
+          url = "https://schedulenchill.com/mcp"
+          headers = {
+              "Authorization": f"Bearer {key}",
+              "Content-Type": "application/json",
+              "Accept": "application/json, text/event-stream",
+              "MCP-Protocol-Version": "2025-03-26"
+          }
+          s = requests.Session()
+          sid = None
+          def rpc(payload):
+              h = dict(headers)
+              if sid: h["MCP-Session-Id"] = sid
+              r = s.post(url, headers=h, json=payload, timeout=45)
+              r.raise_for_status()
+              body = r.text.strip()
+              if "MCP-Session-Id" in r.headers:
+                  globals()["sid"] = r.headers["MCP-Session-Id"]
+              if "text/event-stream" in r.headers.get("Content-Type", ""):
+                  lines = [x[5:].strip() for x in body.splitlines() if x.startswith("data:")]
+                  return json.loads(lines[-1]) if lines else {}
+              return r.json() if body else {}
+          init = rpc({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"yt-options-inspector","version":"1.0"}}})
+          if init.get("error"): raise SystemExit(json.dumps(init["error"]))
+          h=dict(headers)
+          if sid: h["MCP-Session-Id"]=sid
+          s.post(url,headers=h,json={"jsonrpc":"2.0","method":"notifications/initialized"},timeout=30).raise_for_status()
+          tools=[]
+          cursor=None
+          n=2
+          while True:
+              params={"cursor":cursor} if cursor else {}
+              page=rpc({"jsonrpc":"2.0","id":n,"method":"tools/list","params":params})
+              if page.get("error"): raise SystemExit(json.dumps(page["error"]))
+              res=page.get("result",{})
+              tools.extend(res.get("tools",[]))
+              cursor=res.get("nextCursor")
+              if not cursor: break
+              n+=1
+          for name in ("get_capabilities","schedule_post","get_post"):
+              t=next((x for x in tools if x.get("name")==name),None)
+              if not t: raise SystemExit(f"Missing MCP tool: {name}")
+              print(f"[schema:{name}] "+json.dumps(t.get("inputSchema",{})))
+          caps=rpc({"jsonrpc":"2.0","id":n+1,"method":"tools/call","params":{"name":"get_capabilities","arguments":{"platform":"youtube"}}})
+          if caps.get("error"): raise SystemExit(json.dumps(caps["error"]))
+          result=caps.get("result",{})
+          if result.get("isError"): raise SystemExit(json.dumps(result)[:3000])
+          print("[youtube-capabilities] "+json.dumps(result)[:6000])
+          PY
