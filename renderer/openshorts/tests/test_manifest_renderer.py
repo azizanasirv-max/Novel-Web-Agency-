@@ -25,12 +25,23 @@ def manifest(count=5):
 
 
 class HandoffContractTests(unittest.TestCase):
-    def test_accepts_exactly_five_valid_clips(self):
-        self.assertEqual(len(validate_manifest(manifest(), 5)), 5)
+    def test_accepts_five_valid_clips(self):
+        self.assertEqual(len(validate_manifest(manifest(5), 5)), 5)
+
+    def test_accepts_more_than_five_valid_clips(self):
+        for count in (6, 8, 12):
+            with self.subTest(count=count):
+                self.assertEqual(len(validate_manifest(manifest(count), count)), count)
 
     def test_rejects_four_when_five_are_required(self):
         with self.assertRaisesRegex(ValueError, "Need exactly 5"):
             validate_manifest(manifest(4), 5)
+
+    def test_rejects_selected_count_mismatch(self):
+        value = manifest(6)
+        value["selected_count"] = 5
+        with self.assertRaisesRegex(ValueError, "Need exactly 6"):
+            validate_manifest(value, 6)
 
     def test_rejects_duplicate_clip_ids(self):
         value = manifest()
