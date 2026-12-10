@@ -1,0 +1,219 @@
+name: OpenShorts V2 — Configurable Preview Render
+
+on:
+  # A uniquely named approval file committed by the assistant starts one render.
+  # Ordinary code changes do not match this path filter.
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - "openshorts-approval/**"
+  workflow_dispatch:
+    inputs:
+      source_cache_run_id:
+        description: Run containing the existing source-video-cache artifact (no YouTube download)
+        required: true
+        type: string
+        default: "48106155319"
+      transcript_artifact_run_id:
+        description: Run containing the existing integrated-youtube-moment-discovery Whisper transcript artifact
+        required: true
+        type: string
+        default: "48186188991"
+      clip_count:
+        description: Number of highest-ranked approved clips to render
+        required: true
+        type: choice
+        options: ["1", "2", "3", "4", "5"]
+        default: "5"
+      layout:
+        description: Auto detects layouts including split; manual overrides are TRACK, WIDE or GENERAL
+        required: true
+        type: choice
+        options: ["auto", "TRACK", "WIDE", "GENERAL"]
+        default: "auto"
+      caption_style:
+        description: Burned-in synchronized caption style
+        required: true
+        type: choice
+        options: ["karaoke", "clean", "none"]
+        default: "karaoke"
+      caption_position:
+        description: Caption vertical position
+        required: true
+        type: choice
+        options: ["bottom", "center", "top"]
+        default: "bottom"
+      hook:
+        description: Show clip title as an opening hook banner
+        required: true
+        type: choice
+        options: ["on", "off"]
+        default: "on"
+      hook_position:
+        description: Opening hook banner position
+        required: true
+        type: choice
+        options: ["top", "bottom"]
+        default: "top"
+      hook_duration:
+        description: Opening hook display duration in seconds
+        required: true
+        type: choice
+        options: ["2", "3", "4", "5", "6", "7", "8", "9", "10"]
+        default: "3"
+
+  workflow_run:
+    workflows: ["Moment Engine — Source to OpenShorts Handoff"]
+    types: [completed]
+    branches: [reframe-v2-integration]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: openshorts-v2-configurable-render
+  cancel-in-progress: false
+
+jobs:
+  render-preview:
+    if: github.event_name != 'workflow_run' || (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-latest
+    env:
+      SOURCE_CACHE_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || (github.event_name == 'workflow_dispatch' && inputs.source_cache_run_id || '48106155319') }}
+      TRANSCRIPT_ARTIFACT_RUN_ID: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || (github.event_name == 'workflow_dispatch' && inputs.transcript_artifact_run_id || '48186188991') }}
+      CLIP_COUNT: ${{ github.event_name == 'workflow_dispatch' && inputs.clip_count || '5' }}
+      LAYOUT: ${{ github.event_name == 'workflow_dispatch' && inputs.layout || 'auto' }}
+      CAPTION_STYLE: ${{ github.event_name == 'workflow_dispatch' && inputs.caption_style || 'clean' }}
+      CAPTION_POSITION: ${{ github.event_name == 'workflow_dispatch' && inputs.caption_position || 'bottom' }}
+      HOOK: ${{ github.event_name == 'workflow_dispatch' && inputs.hook || 'on' }}
+      HOOK_POSITION: ${{ github.event_name == 'workflow_dispatch' && inputs.hook_position || 'top' }}
+      HOOK_DURATION: ${{ github.event_name == 'workflow_dispatch' && inputs.hook_duration || '3' }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout handoff and renderer
+        uses: actions/checkout@v4
+        with:
+          ref: reframe-v2-integration
+
+      - name: Set up Python for contract tests
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download existing cached source MP4 (no YouTube download)
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: downloads
+          run-id: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.source_cache_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download existing Whisper transcript artifact (no transcription)
+        uses: actions/download-artifact@v4
+        with:
+          name: integrated-youtube-moment-discovery
+          path: transcript-artifact
+          run-id: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.id || inputs.transcript_artifact_run_id }}
+          github-token: ${{ github.token }}
+
+
+      - name: Download generated Moment Engine handoff
+        if: github.event_name == 'workflow_run'
+        uses: actions/download-artifact@v4
+        with:
+          name: moment-engine-openshorts-handoff
+          path: handoff-artifact
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate inputs, handoff, cached source and transcript
+        run: |
+          set -euo pipefail
+          if [ -d handoff-artifact ]; then cp handoff-artifact/openshorts-handoff.json openshorts-handoff.json; fi
+          test -s openshorts-handoff.json
+          test -s downloads/source-video.mp4
+          test -s transcript-artifact/moment-transcript.json
+          mkdir -p transcript
+          cp transcript-artifact/moment-transcript.json transcript/moment-transcript.json
+          python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          from renderer.openshorts.manifest_renderer import validate_manifest
+          from renderer.openshorts.caption_renderer import load_whisper_words
+          manifest = json.loads(Path("openshorts-handoff.json").read_text(encoding="utf-8"))
+          clips = validate_manifest(manifest, expected_count=5)
+          words = load_whisper_words(Path("transcript/moment-transcript.json"))
+          assert all(c["boundary_validation"]["status"] == "pass" for c in clips)
+          assert len(words) >= 100
+          print(f"PASS: five approved clip boundaries and {len(words)} cached Whisper word timestamps.")
+          PY
+
+      - name: Build standalone CPU OpenShorts V2 renderer with libass captions
+        run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
+
+      - name: Render selected clips with chosen preview settings
+        run: |
+          set -euo pipefail
+          mkdir -p rendered
+          docker run --rm \
+            -e SCENE_ENGINE=pyscenedetect \
+            -e DETECT_STRIDE=4 \
+            -v "$PWD:/work" -w /work \
+            openshorts-v2-renderer:ci \
+            python renderer/openshorts/manifest_renderer.py \
+              --manifest openshorts-handoff.json \
+              --source downloads/source-video.mp4 \
+              --output rendered \
+              --expected-count 5 \
+              --clip-count "${{ env.CLIP_COUNT }}" \
+              --layout "${{ env.LAYOUT }}" \
+              --transcript transcript/moment-transcript.json \
+              --caption-style "${{ env.CAPTION_STYLE }}" \
+              --caption-position "${{ env.CAPTION_POSITION }}" \
+              --hook "${{ env.HOOK }}" \
+              --hook-position "${{ env.HOOK_POSITION }}" \
+              --hook-duration "${{ env.HOOK_DURATION }}"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result = json.loads(Path("rendered/render-results.json").read_text())
+          expected = int("${{ env.CLIP_COUNT }}")
+          assert result["status"] == "success"
+          assert result["rendered_count"] == expected
+          files = sorted(Path("rendered").glob("*.mp4"))
+          assert len(files) == expected
+          assert all(p.stat().st_size > 20_000 for p in files)
+          print(f"FINAL DELIVERY: {expected} validated MP4 preview clip(s)")
+          print("Settings:", result["layout"], result["caption_style"],
+                result["caption_position"], "hook:", result["hook_enabled"])
+          for item in result["clips"]:
+              print(item["rank"], item["file"], item["width"], "x", item["height"],
+                    item["rendered_duration_seconds"], "seconds",
+                    "caption words:", item["caption_words"],
+                    "hook:", item["hook_enabled"])
+          PY
+
+      - name: Upload rendered preview MP4s and settings
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshorts-v2-configurable-preview
+          path: |
+            rendered/*.mp4
+            rendered/render-results.json
+            openshorts-handoff.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload diagnostics if rendering fails
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshorts-v2-preview-failure-diagnostics
+          path: |
+            openshorts-handoff.json
+            rendered/
+          if-no-files-found: ignore
+          retention-days: 7
