@@ -1,0 +1,6 @@
+{
+  "video_url": "https://www.youtube.com/watch?v=BZbRKzmKcCQ",
+  "confirm_rights": true,
+  "requested_pipeline": "Moment Engine -> OpenShorts V2",
+  "reuse_artifact_run_id": null
+}
