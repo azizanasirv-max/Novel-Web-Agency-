@@ -1,0 +1,80 @@
+name: Schedule & Chill Account and Capability Check
+
+on:
+  push:
+    branches:
+      - clipping
+    paths:
+      - .github/workflows/schedule-chill-diagnostic.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  diagnostic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check Schedule & Chill account and capabilities
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SCHEDULENCHILL_API_KEY:-}" ]; then
+            echo "::error::SCHEDULENCHILL_API_KEY secret is missing or empty."
+            exit 1
+          fi
+
+          node <<'NODE'
+          const base = 'https://schedulenchill.com/api';
+          const headers = {
+            Authorization: `Bearer ${process.env.SCHEDULENCHILL_API_KEY}`,
+            Accept: 'application/json'
+          };
+
+          async function get(path) {
+            const response = await fetch(base + path, { headers });
+            const raw = await response.text();
+            let body;
+            try { body = JSON.parse(raw); }
+            catch { body = { non_json_response: raw.slice(0, 1000) }; }
+
+            console.log(`\n=== GET ${path} — HTTP ${response.status} ===`);
+            if (!response.ok) {
+              console.log(JSON.stringify(body, null, 2));
+              throw new Error(`${path} returned HTTP ${response.status}`);
+            }
+            console.log(JSON.stringify(body, null, 2));
+            return body;
+          }
+
+          (async () => {
+            const accounts = await get('/accounts');
+            const capabilities = await get('/capabilities');
+
+            const accountRows = Array.isArray(accounts)
+              ? accounts
+              : (accounts.data || accounts.accounts || []);
+            console.log('\n=== SUMMARY ===');
+            console.log(JSON.stringify({
+              connected_account_count: accountRows.length,
+              youtube_accounts: accountRows.filter(a =>
+                String(a.platform || '').toLowerCase() === 'youtube'
+              ).map(a => ({
+                id: a.id,
+                platform: a.platform,
+                account_name: a.account_name,
+                username: a.username,
+                is_active: a.is_active
+              })),
+              youtube_platform_capability: capabilities.platforms?.youtube
+                ?? capabilities.platforms?.find?.(p => p.id === 'youtube' || p.platform === 'youtube')
+                ?? 'Inspect full capabilities response above',
+              limits: capabilities.limits || 'No top-level limits object found; inspect full response above'
+            }, null, 2));
+          })().catch(error => {
+            console.error('Diagnostic failed:', error.message);
+            process.exit(1);
+          });
+          NODE
