@@ -40,7 +40,7 @@ jobs:
           if not isinstance(run_id, int) or run_id <= 0:
               raise SystemExit("approval.json must contain a positive integer source_whisper_run_id.")
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"source_whisper_run_id={run_id}\\n")
+              out.write(f"source_whisper_run_id={run_id}\n")
           print("Approved source/transcript artifact run:", run_id)
           PY
 
@@ -102,23 +102,23 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p rendered
-          docker run --rm \\
-            -e SCENE_ENGINE=pyscenedetect \\
-            -e DETECT_STRIDE=4 \\
-            -v "$PWD:/work" -w /work \\
-            openshorts-v2-renderer:ci \\
-            python renderer/openshorts/manifest_renderer.py \\
-              --manifest openshorts-handoff.json \\
-              --source downloads/source-video.mp4 \\
-              --output rendered \\
-              --expected-count 5 \\
-              --clip-count 5 \\
-              --layout auto \\
-              --transcript transcript/transcript.json \\
-              --caption-style clean \\
-              --caption-position bottom \\
-              --hook on \\
-              --hook-position top \\
+          docker run --rm \
+            -e SCENE_ENGINE=pyscenedetect \
+            -e DETECT_STRIDE=4 \
+            -v "$PWD:/work" -w /work \
+            openshorts-v2-renderer:ci \
+            python renderer/openshorts/manifest_renderer.py \
+              --manifest openshorts-handoff.json \
+              --source downloads/source-video.mp4 \
+              --output rendered \
+              --expected-count 5 \
+              --clip-count 5 \
+              --layout auto \
+              --transcript transcript/transcript.json \
+              --caption-style clean \
+              --caption-position bottom \
+              --hook on \
+              --hook-position top \
               --hook-duration 3
           python - <<'PY'
           import json
