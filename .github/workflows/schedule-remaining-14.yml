@@ -126,17 +126,35 @@ jobs:
           session=requests.Session(); sid=None
           def rpc(payload):
               global sid
-              h=dict(headers)
-              if sid:h["MCP-Session-Id"]=sid
-              r=session.post(endpoint,headers=h,json=payload,timeout=(30,240));r.raise_for_status()
-              if r.headers.get("MCP-Session-Id"):sid=r.headers["MCP-Session-Id"]
-              body=r.text.strip()
-              if not body:return {}
-              if "text/event-stream" in r.headers.get("Content-Type",""):
-                  lines=[x[5:].strip() for x in body.splitlines() if x.startswith("data:")]
-                  if not lines:raise RuntimeError("MCP returned an empty event stream.")
-                  return json.loads(lines[-1])
-              return r.json()
+              method=payload.get("method","")
+              tool_name=(payload.get("params") or {}).get("name","")
+              # Retry only read-only discovery/lookups. Never blindly retry upload_media
+              # or schedule_post because a timeout could hide a successful mutation.
+              safe=(method in ("initialize","tools/list","notifications/initialized") or
+                    (method=="tools/call" and tool_name in ("get_accounts","get_post","list_scheduled")))
+              attempts=4 if safe else 1
+              last=None
+              for attempt in range(1,attempts+1):
+                  h=dict(headers)
+                  if sid:h["MCP-Session-Id"]=sid
+                  try:
+                      r=session.post(endpoint,headers=h,json=payload,timeout=(30,240))
+                      r.raise_for_status()
+                      if r.headers.get("MCP-Session-Id"):sid=r.headers["MCP-Session-Id"]
+                      body=r.text.strip()
+                      if not body:return {}
+                      if "text/event-stream" in r.headers.get("Content-Type",""):
+                          lines=[x[5:].strip() for x in body.splitlines() if x.startswith("data:")]
+                          if not lines:raise RuntimeError("MCP returned an empty event stream.")
+                          return json.loads(lines[-1])
+                      return r.json()
+                  except requests.RequestException as exc:
+                      last=exc
+                      if attempt>=attempts:raise
+                      delay=5*attempt
+                      print(f"[SAFE_RPC_RETRY] {method}/{tool_name or 'init'} attempt {attempt}/{attempts}; waiting {delay}s")
+                      time.sleep(delay)
+              raise last
           def call(name,args,ident):
               x=rpc({"jsonrpc":"2.0","id":ident,"method":"tools/call","params":{"name":name,"arguments":args}})
               if x.get("error"):raise RuntimeError(name+" RPC: "+json.dumps(x["error"])[:1000])
