@@ -1,0 +1,87 @@
+name: Prepare 15 Approved Shorts for Scheduling
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/prepare-15-shorts-schedule.yml"
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: prepare-15-shorts-schedule
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download existing Core Boys render
+        uses: actions/download-artifact@v4
+        with:
+          name: openshorts-v2-chatgpt-approved-preview
+          path: core
+          run-id: 48565863199
+          github-token: ${{ github.token }}
+      - name: Download existing Double Coverage render
+        uses: actions/download-artifact@v4
+        with:
+          name: openshorts-v2-chatgpt-approved-preview
+          path: double
+          run-id: 48566047604
+          github-token: ${{ github.token }}
+      - name: Validate exact batches and inspect Schedule & Chill accounts
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          import requests
+          specs=[("Core Boys","core",6),("Double Coverage","double",9)]
+          for label,folder,count in specs:
+              root=Path(folder)
+              result=json.loads((root/"rendered/render-results.json").read_text())
+              handoff=json.loads((root/"openshorts-handoff.json").read_text())
+              if result.get("status")!="success" or result.get("rendered_count")!=count or result.get("expected_count")!=count:
+                  raise SystemExit(f"{label}: render manifest mismatch: "+json.dumps({k:result.get(k) for k in ["status","rendered_count","expected_count"]}))
+              clips=result.get("clips",[])
+              approved=handoff.get("clips",[])
+              if len(clips)!=count or len(approved)!=count:
+                  raise SystemExit(f"{label}: manifest/handoff clip count mismatch.")
+              print(f"[BATCH] {label}: {count} clips; source="+str(handoff.get("source",{}).get("name")))
+              for c in sorted(clips,key=lambda x:int(x.get("rank",0))):
+                  rank=int(c["rank"])
+                  h=next((x for x in approved if int(x.get("rank",0))==rank),None)
+                  p=root/"rendered"/c["file"]
+                  if not h or h.get("clip_id")!=c.get("clip_id") or not p.is_file() or p.stat().st_size<50000:
+                      raise SystemExit(f"{label} rank {rank}: approved MP4 validation failed.")
+                  if c.get("width")!=1080 or c.get("height")!=1920 or c.get("validation")!="passed":
+                      raise SystemExit(f"{label} rank {rank}: output dimensions/validation failed.")
+                  print("[CLIP] "+json.dumps({"rank":rank,"clip_id":c.get("clip_id"),"file":c.get("file"),"bytes":p.stat().st_size,"title":h.get("title"),"description":h.get("description"),"transcript":h.get("transcript"),"hook":h.get("hook"),"summary":h.get("summary"),"source":h.get("source"),"tags":h.get("tags")},ensure_ascii=False))
+          key=os.environ["SCHEDULENCHILL_API_KEY"].strip()
+          headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-03-26"}
+          s=requests.Session(); sid=None
+          def rpc(p):
+              global sid
+              hh=dict(headers)
+              if sid: hh["MCP-Session-Id"]=sid
+              r=s.post("https://schedulenchill.com/mcp",headers=hh,json=p,timeout=(20,120)); r.raise_for_status()
+              if r.headers.get("MCP-Session-Id"): sid=r.headers["MCP-Session-Id"]
+              body=r.text.strip()
+              if not body:return {}
+              if "text/event-stream" in r.headers.get("Content-Type",""):
+                  lines=[x[5:].strip() for x in body.splitlines() if x.startswith("data:")]
+                  return json.loads(lines[-1]) if lines else {}
+              return r.json()
+          init=rpc({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"approved-shorts-batch-inspector","version":"1.0"}}})
+          if init.get("error"): raise SystemExit(json.dumps(init["error"]))
+          hh=dict(headers)
+          if sid: hh["MCP-Session-Id"]=sid
+          s.post("https://schedulenchill.com/mcp",headers=hh,json={"jsonrpc":"2.0","method":"notifications/initialized"},timeout=30).raise_for_status()
+          for i,name in enumerate(["get_accounts","get_capabilities","get_queue_slots","list_scheduled"],2):
+              x=rpc({"jsonrpc":"2.0","id":i,"method":"tools/call","params":{"name":name,"arguments":{}}})
+              if x.get("error") or x.get("result",{}).get("isError"):
+                  print("[TOOL_ERROR "+name+"] "+json.dumps(x)[:3000])
+              else: print("[TOOL_RESULT "+name+"] "+json.dumps(x.get("result",{}),ensure_ascii=False)[:12000])
+          PY
