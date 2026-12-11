@@ -1,7 +1,6 @@
 name: Schedule Approved 15 Shorts
 on:
-  push:
-    branches: [reframe-v2-integration]
+  workflow_dispatch:
 permissions:
   actions: read
   contents: read
