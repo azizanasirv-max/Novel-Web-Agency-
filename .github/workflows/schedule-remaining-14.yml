@@ -64,35 +64,24 @@ jobs:
             "core_car":("Car Therapy? You Have Too Many Ticks","A funny Core Boys conversation about cars, habits, and the little things that can drive people crazy.","Core Boys, cars, comedy, streamers, entertainment, reaction, Shorts"),
             "core_crew_move":("Should the Whole Crew Move for Content?","The Core Boys debate whether an entire creator crew should relocate to make better content. What would you choose?","Core Boys, content creators, streamers, gaming, creator life, entertainment, Shorts")
           }
-          # US audience: schedule in America/New_York, not the operator's local timezone.
-          # Use two spaced peak windows per day; the final day has one remaining post.
-          start=datetime(2026,12,11,0,0,tzinfo=TZ)
-          # Rank 1 Double Coverage (Aqib Talib) is already scheduled as post 18056.
-          # Resume with the 14 remaining approved clips only.
-          order=[("Core Boys",1),("Double Coverage",2),("Core Boys",2),
-                 ("Double Coverage",3),("Core Boys",3),("Double Coverage",4),("Core Boys",4),
-                 ("Double Coverage",5),("Core Boys",5),("Double Coverage",6),("Core Boys",6),
-                 ("Double Coverage",7),("Double Coverage",8),("Double Coverage",9)]
-          slots={
-            4:(16,19), # Friday US Eastern
-            5:(11,19), # Saturday
-            6:(17,20), # Sunday
-            0:(17,20), # Monday
-            1:(17,20), # Tuesday
-            2:(17,20), # Wednesday
-            3:(17,20)  # Thursday
-          }
+          # Two Shorts per account per day, at 11:00 and 19:00 US Eastern.
+          # Start today if the first slot is still ahead; otherwise start tomorrow.
+          now=datetime.now(TZ)
+          first_day=now.date()
+          if now.hour>=11:
+              first_day=first_day+timedelta(days=1)
+          start=datetime.combine(first_day,datetime.min.time(),tzinfo=TZ)
           plan=[]
-          for idx,(label,rank) in enumerate(order):
-              # Keep original 15-post calendar positions: the first slot is already
-              # occupied by Double Coverage rank 1 / post 18056.
-              original_idx=idx+1
-              day=start+timedelta(days=original_idx//2)
-              hour=slots[day.weekday()][original_idx%2]
-              local=day.replace(hour=hour,minute=0,second=0,microsecond=0)
-              plan.append((label,rank,local))
-          if len(plan)!=14:
-              raise SystemExit("Internal schedule validation failed.")
+          for day_index in range(5):
+              day=start+timedelta(days=day_index)
+              for label,limit in [("Double Coverage",9),("Core Boys",6)]:
+                  for rank in (2*day_index+1,2*day_index+2):
+                      if rank<=limit:
+                          hour=11 if rank%2==1 else 19
+                          local=day.replace(hour=hour,minute=0,second=0,microsecond=0)
+                          plan.append((label,rank,local))
+          if len(plan)!=15:
+              raise SystemExit("Internal schedule validation failed: expected all 15 approved Shorts.")
 
           clips={}
           for label,spec in SPECS.items():
@@ -198,8 +187,16 @@ jobs:
               account=next((a for a in accounts if a.get("id")==aid),None)
               if not account or account.get("account_name")!=expected or account.get("platform")!="youtube" or not account.get("is_active"):
                   raise SystemExit("Account check failed: "+expected)
-          # No stale test-post cleanup: post_not_found is not a scheduling prerequisite.
-          # Schedule each clip using the explicitly validated account, media, and public options.
+          # Refuse to create replacements unless every prior post is confirmed cancelled.
+          # This prevents duplicates if the previous queue was not fully cleared.
+          old_post_ids=[18056,18059,18060,18061,18063,18064,18065,18066,18067,18068,18069,18070,18071,18072,18073]
+          for old_id in old_post_ids:
+              previous=call("get_post",{"post_id":old_id},seq);seq+=1
+              old_status=str(previous.get("status","")).lower()
+              if old_status not in ("cancelled","canceled","deleted"):
+                  raise SystemExit(f"Previous post {old_id} is not confirmed cancelled (status={old_status!r}); refusing to reschedule.")
+              print(f"[CANCEL_CONFIRMED] post_id={old_id} status={old_status}")
+          # Schedule all 15 approved clips with two posts per day per account.
           seq+=10
           for label,rank,local in plan:
               spec,items=clips[label];clip=items[rank];video=clip["path"]
@@ -298,5 +295,5 @@ jobs:
                       raise RuntimeError("Schedule time shifted unexpectedly for post "+str(post_id))
               print("[SCHEDULED] "+json.dumps({"post_id":post_id,"channel":label,"rank":rank,"title":clip["title"],"when_addis":when,"privacy":"public","tags":clip["tags"]},ensure_ascii=False))
               time.sleep(2)
-          print("[COMPLETE] 14 remaining public Shorts scheduled; the previously confirmed Aqib Talib post 18056 is preserved. Timezone America/New_York.")
+          print("[COMPLETE] All 15 approved public Shorts scheduled at two per account per day where inventory allows. Timezone America/New_York.")
           PY
