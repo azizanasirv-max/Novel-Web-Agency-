@@ -2,7 +2,6 @@ name: Schedule Approved 15 Shorts
 on:
   push:
     branches: [reframe-v2-integration]
-      - ".github/workflows/run-approved-15-shorts.trigger"
 permissions:
   actions: read
   contents: read
