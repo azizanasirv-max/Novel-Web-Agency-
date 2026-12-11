@@ -4,6 +4,7 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - ".github/workflows/schedule-approved-15-shorts.yml"
+      - ".github/workflows/run-approved-15-shorts.trigger"
 permissions:
   actions: read
   contents: read
