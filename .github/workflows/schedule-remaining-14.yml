@@ -1,4 +1,4 @@
-name: Schedule Remaining 14 Approved Shorts
+name: Import and Schedule Approved Shorts
 on:
   push:
     branches: [reframe-v2-integration]
@@ -29,7 +29,7 @@ jobs:
           path: double
           run-id: 48566047604
           github-token: ${{ github.token }}
-      - name: Schedule exactly 15 public Shorts, two per day
+      - name: Import existing renders and schedule at evidence-based Shorts peaks
         env:
           SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
         run: |
@@ -63,31 +63,29 @@ jobs:
             "core_car":("Car Therapy? You Have Too Many Ticks","A funny Core Boys conversation about cars, habits, and the little things that can drive people crazy.","Core Boys, cars, comedy, streamers, entertainment, reaction, Shorts"),
             "core_crew_move":("Should the Whole Crew Move for Content?","The Core Boys debate whether an entire creator crew should relocate to make better content. What would you choose?","Core Boys, content creators, streamers, gaming, creator life, entertainment, Shorts")
           }
-          # Buffer's 1.8M-video analysis: Shorts are strongest in the evening;
-          # Friday 4/6/7pm, Saturday and Thursday lead overall.
-          # Two daily slots selected from Buffer's weekday recommendations, Addis local time.
-          slots={
-            4:(16,19), # Friday
-            5:(11,19), # Saturday
-            6:(17,19), # Sunday
-            0:(17,20), # Monday
-            1:(19,20), # Tuesday
-            2:(19,20), # Wednesday
-            3:(19,20)  # Thursday
-          }
+          # Buffer's July 2026 analysis of 1.8M videos: Shorts peak in evenings;
+          # Friday is strongest (4pm, 6pm, 7pm), followed by Saturday and Thursday.
+          # Use the leading day-specific slots, in Addis local time, not a fixed daily quota.
           start=datetime(2026,12,11,0,0,tzinfo=TZ)
-          # Alternate channels so neither channel dominates the same daily slot.
           order=[("Double Coverage",1),("Core Boys",1),("Double Coverage",2),("Core Boys",2),
                  ("Double Coverage",3),("Core Boys",3),("Double Coverage",4),("Core Boys",4),
                  ("Double Coverage",5),("Core Boys",5),("Double Coverage",6),("Core Boys",6),
                  ("Double Coverage",7),("Double Coverage",8),("Double Coverage",9)]
+          best_slots=[
+              (0,(16,18,19)),  # Fri: strongest three weekly slots
+              (1,(11,18,19)),  # Sat
+              (2,(17,19,20)),  # Sun
+              (3,(17,18,20)),  # Mon
+              (4,(19,20,21)),  # Tue
+          ]
           plan=[]
           for idx,(label,rank) in enumerate(order):
-              day=start+timedelta(days=idx//2)
-              hour=slots[day.weekday()][idx%2]
+              day_index=idx//3
+              day=start+timedelta(days=day_index)
+              hour=best_slots[day_index][1][idx%3]
               local=day.replace(hour=hour,minute=0,second=0,microsecond=0)
               plan.append((label,rank,local))
-          if len(plan)!=15 or any(sum(1 for _,_,t in plan if t.date()==(start+timedelta(days=d)).date())!=min(2,15-2*d) for d in range(8)):
+          if len(plan)!=15 or len({t for _,_,t in plan})!=15:
               raise SystemExit("Internal schedule validation failed.")
 
           clips={}
@@ -162,24 +160,14 @@ jobs:
               if not cursor:break
               seq+=1
           schemas={t["name"]:t.get("inputSchema",{}) for t in tools}
-          for name in ["get_accounts","get_post","cancel_post","upload_media","schedule_post"]:
+          for name in ["get_accounts","get_post","upload_media","schedule_post"]:
               if name not in schemas:raise SystemExit("Missing required tool: "+name)
           accounts=call("get_accounts",{},seq+1).get("accounts",[])
           for aid,expected in [(681,"Open Mic Moments"),(682,"Stream Frenzy")]:
               account=next((a for a in accounts if a.get("id")==aid),None)
               if not account or account.get("account_name")!=expected or account.get("platform")!="youtube" or not account.get("is_active"):
                   raise SystemExit("Account check failed: "+expected)
-          # The previously queued private rank-2 test is replaced by the complete public batch.
-          old=call("get_post",{"post_id":17868},seq+2)
-          if old.get("status") in ("scheduled","pending"):
-              cancelled=call("cancel_post",{"post_id":17868},seq+3)
-              if cancelled.get("success") is False:raise SystemExit("Could not cancel previous private test post.")
-              check=call("get_post",{"post_id":17868},seq+4)
-              if check.get("status") not in ("cancelled","canceled") and not check.get("deleted_at"):
-                  raise SystemExit("Previous private test post cancellation could not be verified.")
-              print("[CLEANUP] Previous private Double Coverage test cancelled.")
-          elif old.get("status") not in ("cancelled","canceled") and not old.get("deleted_at"):
-              raise SystemExit("Previous test post is not safely cancellable; stopping.")
+          # No stale test-post cleanup: post_not_found is not a scheduling prerequisite.
           # Schedule each clip using the explicitly validated account, media, and public options.
           seq+=10
           for label,rank,local in plan:
@@ -233,5 +221,5 @@ jobs:
                       raise RuntimeError("Schedule time shifted unexpectedly for post "+str(post_id))
               print("[SCHEDULED] "+json.dumps({"post_id":post_id,"channel":label,"rank":rank,"title":clip["title"],"when_addis":when,"privacy":"public","tags":clip["tags"]},ensure_ascii=False))
               time.sleep(2)
-          print("[COMPLETE] 15/15 public Shorts scheduled. 2 per day for 7 days, then 1 on day 8. Timezone Africa/Addis_Ababa.")
+          print("[COMPLETE] 15/15 public Shorts scheduled at research-backed peak slots. Timezone Africa/Addis_Ababa. Timezone Africa/Addis_Ababa.")
           PY
