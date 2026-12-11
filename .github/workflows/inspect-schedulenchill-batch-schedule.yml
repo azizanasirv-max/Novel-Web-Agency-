@@ -1,0 +1,62 @@
+name: Inspect Schedule & Chill Batch Scheduling
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/inspect-schedulenchill-batch-schedule.yml"
+permissions:
+  contents: read
+concurrency:
+  group: inspect-schedulenchill-batch-schedule
+  cancel-in-progress: false
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Inspect connected YouTube accounts, limits, and scheduling schema
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, requests
+          key=os.environ["SCHEDULENCHILL_API_KEY"].strip()
+          endpoint="https://schedulenchill.com/mcp"
+          headers={"Authorization":f"Bearer {key}","Content-Type":"application/json","Accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-03-26"}
+          s=requests.Session(); sid=None
+          def rpc(p):
+              global sid
+              h=dict(headers)
+              if sid: h["MCP-Session-Id"]=sid
+              r=s.post(endpoint,headers=h,json=p,timeout=90); r.raise_for_status()
+              if r.headers.get("MCP-Session-Id"): sid=r.headers["MCP-Session-Id"]
+              body=r.text.strip()
+              if not body: return {}
+              if "text/event-stream" in r.headers.get("Content-Type",""):
+                  lines=[x[5:].strip() for x in body.splitlines() if x.startswith("data:")]
+                  return json.loads(lines[-1]) if lines else {}
+              return r.json()
+          init=rpc({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"batch-scheduler-inspector","version":"1.0"}}})
+          if init.get("error"): raise SystemExit(json.dumps(init["error"]))
+          h=dict(headers)
+          if sid: h["MCP-Session-Id"]=sid
+          s.post(endpoint,headers=h,json={"jsonrpc":"2.0","method":"notifications/initialized"},timeout=30).raise_for_status()
+          tools=[]; cursor=None; i=2
+          while True:
+              q={"cursor":cursor} if cursor else {}
+              x=rpc({"jsonrpc":"2.0","id":i,"method":"tools/list","params":q})
+              if x.get("error"): raise SystemExit(json.dumps(x["error"]))
+              page=x.get("result",{}); tools += page.get("tools",[])
+              cursor=page.get("nextCursor")
+              if not cursor: break
+              i+=1
+          for name in ["get_accounts","get_capabilities","get_queue_slots","schedule_post","upload_media","get_post","list_scheduled"]:
+              t=next((z for z in tools if z.get("name")==name),None)
+              print("[SCHEMA "+name+"] "+json.dumps((t or {}).get("inputSchema",{})))
+          for name in ["get_accounts","get_capabilities"]:
+              x=rpc({"jsonrpc":"2.0","id":i+1,"method":"tools/call","params":{"name":name,"arguments":{}}})
+              if x.get("error") or x.get("result",{}).get("isError"): raise SystemExit("Tool "+name+" failed: "+json.dumps(x)[:3000])
+              print("[RESULT "+name+"] "+json.dumps(x.get("result",{}))[:12000])
+              i+=1
+          PY
