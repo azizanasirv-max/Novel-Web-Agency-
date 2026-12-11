@@ -131,8 +131,9 @@ jobs:
               # Retry only read-only discovery/lookups. Never blindly retry upload_media
               # or schedule_post because a timeout could hide a successful mutation.
               safe=(method in ("initialize","tools/list","notifications/initialized") or
-                    (method=="tools/call" and tool_name in ("get_accounts","get_post","list_scheduled")))
-              attempts=4 if safe else 1
+                    (method=="tools/call" and tool_name not in ("upload_media","schedule_post","cancel_post")))
+              attempts=6 if safe else 1
+              if method=="tools/call": print(f"[MCP_CALL] {tool_name}; retry_safe={safe}")
               last=None
               for attempt in range(1,attempts+1):
                   h=dict(headers)
