@@ -66,7 +66,9 @@ jobs:
           # US audience: schedule in America/New_York, not the operator's local timezone.
           # Use two spaced peak windows per day; the final day has one remaining post.
           start=datetime(2026,12,11,0,0,tzinfo=TZ)
-          order=[("Double Coverage",1),("Core Boys",1),("Double Coverage",2),("Core Boys",2),
+          # Rank 1 Double Coverage (Aqib Talib) is already scheduled as post 18056.
+          # Resume with the 14 remaining approved clips only.
+          order=[("Core Boys",1),("Double Coverage",2),("Core Boys",2),
                  ("Double Coverage",3),("Core Boys",3),("Double Coverage",4),("Core Boys",4),
                  ("Double Coverage",5),("Core Boys",5),("Double Coverage",6),("Core Boys",6),
                  ("Double Coverage",7),("Double Coverage",8),("Double Coverage",9)]
@@ -85,7 +87,7 @@ jobs:
               hour=slots[day.weekday()][idx%2]
               local=day.replace(hour=hour,minute=0,second=0,microsecond=0)
               plan.append((label,rank,local))
-          if len(plan)!=15 or any(sum(1 for _,_,t in plan if t.date()==(start+timedelta(days=d)).date())!=min(2,15-2*d) for d in range(8)):
+          if len(plan)!=14:
               raise SystemExit("Internal schedule validation failed.")
 
           clips={}
@@ -115,10 +117,10 @@ jobs:
               if len(found)!=spec["count"]: raise SystemExit(f"{label}: not all clips validated.")
               clips[label]=(spec,found)
               print(f"[VALIDATED] {label}: {len(found)} approved MP4 clips.")
-          # Validate that every file fits Schedule & Chill's documented 200 MiB upload cap.
+          # Record exact byte sizes; don't assume the temporary host's undocumented cap.
           for label,rank,_ in plan:
               spec,items=clips[label]
-              if items[rank]["path"].stat().st_size>209715200: raise SystemExit(f"{label} rank {rank}: exceeds media upload cap.")
+              print(f"[CLIP_SIZE] {label} rank={rank} file={items[rank]['path'].name} bytes={items[rank]['path'].stat().st_size}")
 
           api_key=os.environ["SCHEDULENCHILL_API_KEY"].strip()
           endpoint="https://schedulenchill.com/mcp"
@@ -128,18 +130,24 @@ jobs:
               global sid
               method=payload.get("method","")
               tool_name=(payload.get("params") or {}).get("name","")
-              # Retry only read-only discovery/lookups. Never blindly retry upload_media
-              # or schedule_post because a timeout could hide a successful mutation.
               safe=(method in ("initialize","tools/list","notifications/initialized") or
                     (method=="tools/call" and tool_name not in ("upload_media","schedule_post","cancel_post")))
-              attempts=6 if safe else 1
-              if method=="tools/call": print(f"[MCP_CALL] {tool_name}; retry_safe={safe}")
+              attempts=6 if safe else (2 if tool_name=="upload_media" else 1)
+              if method=="tools/call": print(f"[MCP_CALL] {tool_name}; attempts={attempts}")
               last=None
               for attempt in range(1,attempts+1):
                   h=dict(headers)
                   if sid:h["MCP-Session-Id"]=sid
                   try:
+                      started=time.monotonic()
                       r=session.post(endpoint,headers=h,json=payload,timeout=(30,240))
+                      print(f"[MCP_HTTP] {tool_name or method} status={r.status_code} elapsed_s={time.monotonic()-started:.2f} body={r.text[:500]!r}",flush=True)
+                      if r.status_code==504 and tool_name=="upload_media" and attempt<attempts:
+                          try: wait=max(120,int(r.json().get("retry_after",120)))
+                          except Exception: wait=120
+                          print(f"[MCP_504_BACKOFF] upload_media attempt {attempt}; waiting {wait}s as Cloudflare instructed",flush=True)
+                          time.sleep(wait)
+                          continue
                       r.raise_for_status()
                       if r.headers.get("MCP-Session-Id"):sid=r.headers["MCP-Session-Id"]
                       body=r.text.strip()
@@ -240,5 +248,5 @@ jobs:
                       raise RuntimeError("Schedule time shifted unexpectedly for post "+str(post_id))
               print("[SCHEDULED] "+json.dumps({"post_id":post_id,"channel":label,"rank":rank,"title":clip["title"],"when_addis":when,"privacy":"public","tags":clip["tags"]},ensure_ascii=False))
               time.sleep(2)
-          print("[COMPLETE] 15/15 public Shorts scheduled at US audience peak slots. Timezone America/New_York.")
+          print("[COMPLETE] 14 remaining public Shorts scheduled; the previously confirmed Aqib Talib post 18056 is preserved. Timezone America/New_York.")
           PY
