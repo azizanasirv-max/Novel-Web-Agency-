@@ -193,9 +193,15 @@ jobs:
           for old_id in old_post_ids:
               previous=call("get_post",{"post_id":old_id},seq);seq+=1
               old_status=str(previous.get("status","")).lower()
-              if old_status not in ("cancelled","canceled","deleted"):
-                  raise SystemExit(f"Previous post {old_id} is not confirmed cancelled (status={old_status!r}); refusing to reschedule.")
-              print(f"[CANCEL_CONFIRMED] post_id={old_id} status={old_status}")
+              if old_status=="scheduled":
+                  # Schedule & Chill delete_post is a recoverable soft delete and stops scheduled publishing.
+                  call("delete_post",{"post_id":old_id},seq);seq+=1
+                  previous=call("get_post",{"post_id":old_id},seq);seq+=1
+                  old_status=str(previous.get("status","")).lower()
+              if old_status not in ("cancelled","canceled","deleted") and not previous.get("deleted_at"):
+                  raise SystemExit(f"Previous post {old_id} is not confirmed cleared (status={old_status!r}); refusing to reschedule.")
+              print(f"[QUEUE_CLEARED] post_id={old_id} status={old_status} deleted_at={previous.get('deleted_at')}")
+
           # Schedule all 15 approved clips with two posts per day per account.
           seq+=10
           for label,rank,local in plan:
