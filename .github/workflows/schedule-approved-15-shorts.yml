@@ -2,8 +2,6 @@ name: Schedule Approved 15 Shorts
 on:
   push:
     branches: [reframe-v2-integration]
-    paths:
-      - ".github/workflows/schedule-approved-15-shorts.yml"
       - ".github/workflows/run-approved-15-shorts.trigger"
 permissions:
   actions: read
@@ -185,11 +183,18 @@ jobs:
           seq+=10
           for label,rank,local in plan:
               spec,items=clips[label];clip=items[rank];video=clip["path"]
-              with video.open("rb") as f:
-                  temp=requests.post("https://tmp0.cc/api/v1/upload",files={"file":(video.name,f,"video/mp4")},data={"expires":"1h","maxDownloads":"1","note":"Temporary one-time Schedule & Chill import."},timeout=(30,600))
-              if not temp.ok:raise RuntimeError(f"Temporary transfer failed for {video.name}: HTTP {temp.status_code}")
-              temp_data=temp.json()
-              if not temp_data.get("success") or not temp_data.get("fileId"):raise RuntimeError("Temporary transfer returned no file ID.")
+              temp_data=None
+              for attempt in range(1,5):
+                  with video.open("rb") as f:
+                      temp=requests.post("https://tmp0.cc/api/v1/upload",files={"file":(video.name,f,"video/mp4")},data={"expires":"1h","maxDownloads":"1","note":"Temporary one-time Schedule & Chill import."},timeout=(30,600))
+                  if temp.ok:
+                      candidate=temp.json()
+                      if candidate.get("success") and candidate.get("fileId"):
+                          temp_data=candidate
+                          break
+                  print(f"[TEMP_RETRY] {video.name} attempt {attempt}/4 HTTP {temp.status_code}")
+                  time.sleep(8*attempt)
+              if not temp_data:raise RuntimeError(f"Temporary transfer failed after four attempts: {video.name}")
               signed=requests.post("https://tmp0.cc/api/v1/signed/generate",json={"fileId":temp_data["fileId"],"ttl":900,"oneTimeUse":True,"ipBinding":False},timeout=(20,60))
               if not signed.ok:raise RuntimeError("Temporary signed-link creation failed.")
               url=signed.json().get("signedUrl")
