@@ -1,0 +1,131 @@
+name: Diagnose Schedule & Chill media import
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/diagnose-schedulenchill.yml"
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: schedulenchill-diagnostic
+  cancel-in-progress: false
+jobs:
+  diagnose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Download existing approved Double Coverage render
+        uses: actions/download-artifact@v4
+        with:
+          name: openshorts-v2-chatgpt-approved-preview
+          path: double
+          run-id: 48566047604
+          github-token: ${{ github.token }}
+      - name: Probe temporary transfer and Schedule & Chill media import (no post creation)
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, time, requests
+          from pathlib import Path
+
+          root=Path("double")
+          result=json.loads((root/"rendered/render-results.json").read_text())
+          clips=result.get("clips",[])
+          clip=next(c for c in clips if int(c["rank"])==1)
+          video=root/"rendered"/clip["file"]
+          print(f"[DIAG_FILE] name={video.name} bytes={video.stat().st_size}", flush=True)
+
+          t0=time.monotonic()
+          with video.open("rb") as f:
+              temp=requests.post(
+                  "https://tmp0.cc/api/v1/upload",
+                  files={"file":(video.name,f,"video/mp4")},
+                  data={"expires":"1h","maxDownloads":"1","note":"Temporary diagnostic; no post will be created."},
+                  timeout=(30,600)
+              )
+          print(f"[TEMP_RESULT] status={temp.status_code} elapsed_s={time.monotonic()-t0:.2f} body={temp.text[:1200]!r}", flush=True)
+          temp.raise_for_status()
+          temp_data=temp.json()
+          if not temp_data.get("success") or not temp_data.get("fileId"):
+              raise RuntimeError("Temporary host response missing success/fileId.")
+          signed=requests.post(
+              "https://tmp0.cc/api/v1/signed/generate",
+              json={"fileId":temp_data["fileId"],"ttl":900,"oneTimeUse":True,"ipBinding":False},
+              timeout=(20,60)
+          )
+          print(f"[SIGNED_RESULT] status={signed.status_code} elapsed_s={signed.elapsed.total_seconds():.2f} body={signed.text[:800]!r}", flush=True)
+          signed.raise_for_status()
+          url=signed.json().get("signedUrl")
+          if not url: raise RuntimeError("Temporary host returned no signed URL.")
+
+          key=os.environ["SCHEDULENCHILL_API_KEY"].strip()
+          endpoint="https://schedulenchill.com/mcp"
+          headers={
+              "Authorization":"Bearer "+key,
+              "Content-Type":"application/json",
+              "Accept":"application/json, text/event-stream",
+              "MCP-Protocol-Version":"2025-03-26"
+          }
+          session=requests.Session()
+          sid=None
+          def rpc(payload, label):
+              global sid
+              h=dict(headers)
+              if sid: h["MCP-Session-Id"]=sid
+              started=time.monotonic()
+              try:
+                  r=session.post(endpoint,headers=h,json=payload,timeout=(30,240))
+                  elapsed=time.monotonic()-started
+                  print(f"[MCP_HTTP] stage={label} status={r.status_code} elapsed_s={elapsed:.2f} bytes={len(r.content)} content_type={r.headers.get('Content-Type','')}",flush=True)
+                  if not r.ok:
+                      print(f"[MCP_ERROR_BODY] stage={label} body={r.text[:1600]!r}",flush=True)
+                  r.raise_for_status()
+                  if r.headers.get("MCP-Session-Id"): sid=r.headers["MCP-Session-Id"]
+                  body=r.text.strip()
+                  if not body: return {}
+                  if "text/event-stream" in r.headers.get("Content-Type",""):
+                      data=[x[5:].strip() for x in body.splitlines() if x.startswith("data:")]
+                      if not data: raise RuntimeError(f"{label}: empty event stream")
+                      return json.loads(data[-1])
+                  return r.json()
+              except requests.RequestException as exc:
+                  response=getattr(exc,"response",None)
+                  if response is not None:
+                      print(f"[MCP_EXCEPTION] stage={label} type={type(exc).__name__} status={response.status_code} elapsed_s={time.monotonic()-started:.2f} body={response.text[:1600]!r}",flush=True)
+                  else:
+                      print(f"[MCP_EXCEPTION] stage={label} type={type(exc).__name__} detail={str(exc)[:1000]!r} elapsed_s={time.monotonic()-started:.2f}",flush=True)
+                  raise
+
+          init=rpc({
+              "jsonrpc":"2.0","id":1,"method":"initialize",
+              "params":{"protocolVersion":"2025-03-26","capabilities":{},
+                        "clientInfo":{"name":"schedulenchill-diagnostic","version":"1.0"}}
+          },"initialize")
+          if init.get("error"): raise RuntimeError("MCP initialize returned JSON-RPC error.")
+          h=dict(headers)
+          if sid: h["MCP-Session-Id"]=sid
+          n=session.post(endpoint,headers=h,json={"jsonrpc":"2.0","method":"notifications/initialized"},timeout=(20,30))
+          print(f"[MCP_HTTP] stage=initialized_notification status={n.status_code} elapsed_s={n.elapsed.total_seconds():.2f}",flush=True)
+          n.raise_for_status()
+          tools=rpc({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}},"tools/list")
+          available=[x.get("name") for x in tools.get("result",{}).get("tools",[])]
+          if "upload_media" not in available:
+              raise RuntimeError("upload_media tool not present in MCP tools/list.")
+          payload={
+              "jsonrpc":"2.0","id":3,"method":"tools/call",
+              "params":{"name":"upload_media","arguments":{
+                  "source":"url","url":url,"filename":video.name,
+                  "alt_text":"Diagnostic import only; no scheduled post will be created."
+              }}
+          }
+          out=rpc(payload,"tools/call:upload_media")
+          result=out.get("result",{})
+          if result.get("isError"):
+              print("[MCP_TOOL_ERROR] "+json.dumps(result,ensure_ascii=False)[:1600],flush=True)
+              raise RuntimeError("Schedule & Chill upload_media returned isError.")
+          print("[DIAG_COMPLETE] upload_media returned without HTTP error; no post was created.",flush=True)
+          print("[DIAG_RESULT] "+json.dumps(result,ensure_ascii=False)[:1800],flush=True)
+          PY
