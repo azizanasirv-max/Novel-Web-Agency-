@@ -1,0 +1,147 @@
+name: Resume Approved 15 Shorts
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/resume-approved-15-shorts.yml"
+      - ".github/workflows/run-approved-15-shorts.trigger"
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: approved-15-shorts-scheduling
+  cancel-in-progress: false
+jobs:
+  resume:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: openshorts-v2-chatgpt-approved-preview
+          path: core
+          run-id: 48565863199
+          github-token: ${{ github.token }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: openshorts-v2-chatgpt-approved-preview
+          path: double
+          run-id: 48566047604
+          github-token: ${{ github.token }}
+      - name: Resume scheduling without duplicating confirmed posts
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os, time, requests
+          from pathlib import Path
+          from datetime import datetime,timedelta
+          from zoneinfo import ZoneInfo
+          TZ=ZoneInfo("Africa/Addis_Ababa")
+          specs={"Double Coverage":{"folder":"double","account":681,"source":"Skip Bayless — Double Coverage interview","count":9,"category":"24"},"Core Boys":{"folder":"core","account":682,"source":"Core Boys — LA with the Core Boys","count":6,"category":"24"}}
+          copy={
+          "skip_aqib":("Aqib Talib Deserved More Respect","A discussion about Aqib Talib's impact on the NFL and why his career deserves more recognition. Watch this moment from Double Coverage.","Aqib Talib, Skip Bayless, NFL, football, cornerback, sports podcast, Double Coverage, NFL Shorts"),
+          "skip_bo_nix":("Skip Compares Bo Nix to Tim Tebow","Skip Bayless explains his comparison between Bo Nix and Tim Tebow. A quick NFL debate from Double Coverage.","Bo Nix, Tim Tebow, Skip Bayless, NFL, Denver Broncos, football, sports debate, Double Coverage"),
+          "skip_shedeur":("Skip Calls Shedeur's Draft Fall an Injustice","Skip reacts to Shedeur Sanders falling in the NFL Draft and explains why he believes the outcome was unfair. A heated football discussion.","Shedeur Sanders, NFL Draft, Skip Bayless, NFL, football, sports debate, Double Coverage"),
+          "skip_cowboys":("The Cowboys' Playoff Collapse","A look at the Dallas Cowboys' playoff struggles and the questions surrounding their postseason performances. Join the debate.","Dallas Cowboys, NFL playoffs, Skip Bayless, football, sports debate, Double Coverage"),
+          "skip_jerry_jimmy":("Jerry vs. Jimmy: Why the Dynasty Ended","Skip revisits Jerry Jones and Jimmy Johnson, and the split that changed the Dallas Cowboys dynasty.","Jerry Jones, Jimmy Johnson, Dallas Cowboys, NFL, football history, Skip Bayless, Double Coverage"),
+          "skip_micah":("Should Active Players Podcast?","Skip weighs in on whether professional athletes should host podcasts while they are still competing. What do you think?","Skip Bayless, NFL players, sports podcast, athlete media, football, Double Coverage"),
+          "skip_luka":("Do the Lakers Need LeBron?","A basketball debate about the Los Angeles Lakers, LeBron James, and what the team needs to compete.","Los Angeles Lakers, LeBron James, NBA, Skip Bayless, basketball debate, Double Coverage"),
+          "skip_to":("Terrell Owens: Talent vs. Team Conflict","A conversation about Terrell Owens, his talent, and the team conflicts that shaped his NFL career.","Terrell Owens, NFL, Skip Bayless, football history, sports podcast, Double Coverage"),
+          "skip_malachi":("Malachi Toney: College Football's Best?","Skip makes a bold case for Malachi Toney and his place among the top players in college football.","Malachi Toney, college football, CFB, Skip Bayless, football, sports debate, Double Coverage"),
+          "core_translate":("70+ Languages, in Real Time","The Core Boys explore real-time translation across more than 70 languages and what it could mean for everyday communication.","Core Boys, real time translation, AI tools, technology, multilingual, entertainment, Shorts"),
+          "core_vision":("Gemini Knows It's a Statue","The Core Boys put Gemini's visual recognition to the test with a statue. Watch the reaction and decide how well it understood the image.","Core Boys, Google Gemini, AI vision, technology, artificial intelligence, reaction, Shorts"),
+          "core_spanish":("Christmas Traditions, Two Cultures","The Core Boys compare Christmas traditions across cultures and share what makes each celebration different.","Core Boys, Christmas traditions, culture, Spanish, holiday traditions, entertainment, Shorts"),
+          "core_multilingual":("They Speak Different Languages—It Works","A multilingual moment that gets the Core Boys talking about how people communicate across different languages.","Core Boys, multilingual, languages, communication, entertainment, reaction, Shorts"),
+          "core_car":("Car Therapy? You Have Too Many Ticks","A funny Core Boys conversation about cars, habits, and the little things that can drive people crazy.","Core Boys, cars, comedy, streamers, entertainment, reaction, Shorts"),
+          "core_crew_move":("Should the Whole Crew Move for Content?","The Core Boys debate whether an entire creator crew should relocate to make better content. What would you choose?","Core Boys, content creators, streamers, gaming, creator life, entertainment, Shorts")}
+          slots={4:(16,19),5:(11,19),6:(17,19),0:(17,20),1:(19,20),2:(19,20),3:(19,20)}
+          start=datetime(2026,12,11,0,0,tzinfo=TZ)
+          order=[("Double Coverage",1),("Core Boys",1),("Double Coverage",2),("Core Boys",2),("Double Coverage",3),("Core Boys",3),("Double Coverage",4),("Core Boys",4),("Double Coverage",5),("Core Boys",5),("Double Coverage",6),("Core Boys",6),("Double Coverage",7),("Double Coverage",8),("Double Coverage",9)]
+          plan=[]
+          for i,(label,rank) in enumerate(order):
+              day=start+timedelta(days=i//2);plan.append((label,rank,day.replace(hour=slots[day.weekday()][i%2],minute=0,second=0,microsecond=0)))
+          clips={}
+          for label,spec in specs.items():
+              root=Path(spec["folder"]);res=json.loads((root/"rendered/render-results.json").read_text());handoff=json.loads((root/"openshorts-handoff.json").read_text())
+              if res.get("status")!="success" or res.get("rendered_count")!=spec["count"] or handoff.get("source",{}).get("name")!=spec["source"]:raise SystemExit(label+" artifact check failed")
+              approved=handoff.get("clips",[]);found={}
+              for c in res["clips"]:
+                  rank=int(c["rank"]);h=next((x for x in approved if int(x.get("rank",0))==rank),None);p=root/"rendered"/c["file"];cid=c["clip_id"]
+                  if not h or h.get("clip_id")!=cid or not p.is_file() or p.stat().st_size<50000 or c.get("validation")!="passed":raise SystemExit(label+" rank "+str(rank)+" validation failed")
+                  title,desc,tags=copy[cid];title=h.get("title") or title
+                  found[rank]={"path":p,"title":title.title() if title.isupper() else title,"description":desc,"tags":tags.split(", ")}
+              clips[label]=(spec,found)
+              print("[VALIDATED] "+label+" "+str(len(found)))
+          key=os.environ["SCHEDULENCHILL_API_KEY"].strip();endpoint="https://schedulenchill.com/mcp"
+          headers={"Authorization":"Bearer "+key,"Content-Type":"application/json","Accept":"application/json, text/event-stream","MCP-Protocol-Version":"2025-03-26"};sess=requests.Session();sid=None
+          def rpc(p):
+              global sid
+              h=dict(headers)
+              if sid:h["MCP-Session-Id"]=sid
+              r=sess.post(endpoint,headers=h,json=p,timeout=(30,240));r.raise_for_status()
+              if r.headers.get("MCP-Session-Id"):sid=r.headers["MCP-Session-Id"]
+              if "text/event-stream" in r.headers.get("Content-Type",""):
+                  lines=[z[5:].strip() for z in r.text.splitlines() if z.startswith("data:")]
+                  if not lines:raise RuntimeError("Empty MCP response")
+                  return json.loads(lines[-1])
+              return r.json()
+          def call(name,args,n):
+              x=rpc({"jsonrpc":"2.0","id":n,"method":"tools/call","params":{"name":name,"arguments":args}})
+              if x.get("error") or x.get("result",{}).get("isError"):raise RuntimeError(name+" failed: "+json.dumps(x)[:1200])
+              out=x.get("result",{})
+              for z in out.get("content",[]):
+                  if z.get("type")=="text":
+                      try:return json.loads(z["text"])
+                      except:pass
+              return out.get("structuredContent",{})
+          init=rpc({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"shorts-resume","version":"1"}}})
+          if init.get("error"):raise SystemExit("MCP init failed")
+          h=dict(headers)
+          if sid:h["MCP-Session-Id"]=sid
+          sess.post(endpoint,headers=h,json={"jsonrpc":"2.0","method":"notifications/initialized"},timeout=30).raise_for_status()
+          accounts=call("get_accounts",{},2).get("accounts",[])
+          for aid,name in [(681,"Open Mic Moments"),(682,"Stream Frenzy")]:
+              if not any(a.get("id")==aid and a.get("account_name")==name and a.get("is_active") for a in accounts):raise SystemExit("Account verification failed: "+name)
+          scheduled=call("list_scheduled",{"limit":50},3).get("posts",[])
+          # Include previously scheduled rank 1 post 18052 in duplicate protection.
+          existing=set()
+          for post in scheduled:
+              content=post.get("content_preview") or post.get("content") or ""
+              for label,(spec,items) in clips.items():
+                  if any(items[r]["title"].lower() in content.lower() for r in items):
+                      if any(a.get("account_id")==spec["account"] for a in post.get("accounts",[])): 
+                          for rank,item in items.items():
+                              if item["title"].lower() in content.lower():existing.add((label,rank))
+          print("[EXISTING] "+json.dumps(sorted(existing)))
+          n=10
+          for label,rank,local in plan:
+              if (label,rank) in existing:
+                  print("[SKIP_DUPLICATE] "+label+" "+str(rank));continue
+              spec,items=clips[label];clip=items[rank];p=clip["path"]
+              # Retry transient transfer failures only; don't create a post until a successful import.
+              temp_data=None
+              for attempt in range(1,5):
+                  with p.open("rb") as f:
+                      t=requests.post("https://tmp0.cc/api/v1/upload",files={"file":(p.name,f,"video/mp4")},data={"expires":"1h","maxDownloads":"1","note":"One-time media import"},timeout=(30,600))
+                  if t.ok:
+                      candidate=t.json()
+                      if candidate.get("success") and candidate.get("fileId"):temp_data=candidate;break
+                  print("[TEMP_RETRY] "+p.name+" attempt="+str(attempt)+" http="+str(t.status_code))
+                  time.sleep(8*attempt)
+              if not temp_data:raise RuntimeError("Temporary transfer failed after 4 attempts: "+p.name)
+              signed=requests.post("https://tmp0.cc/api/v1/signed/generate",json={"fileId":temp_data["fileId"],"ttl":900,"oneTimeUse":True,"ipBinding":False},timeout=(20,60))
+              if not signed.ok or not signed.json().get("signedUrl"):raise RuntimeError("Signed URL failed for "+p.name)
+              media=call("upload_media",{"source":"url","url":signed.json()["signedUrl"],"filename":p.name,"alt_text":clip["title"]+". "+clip["description"]},n);n+=1
+              mid=media.get("media_id") or media.get("id")
+              if not mid:raise RuntimeError("Media import failed: "+json.dumps(media)[:900])
+              args={"content":clip["title"]+"\n\n"+clip["description"]+"\n\n#Shorts","account_ids":[spec["account"]],"when":local.isoformat(timespec="seconds"),"media_ids":[int(mid)],"platform_options":[{"account_id":spec["account"],"options":{"title":clip["title"][:100],"description":clip["description"]+"\n\n#Shorts","tags":clip["tags"],"privacy":"public","category":spec["category"],"made_for_kids":"no","altered_content":"no"}}]}
+              post=call("schedule_post",args,n);n+=1;pid=post.get("post_id") or post.get("id") or (post.get("post") or {}).get("id")
+              if not pid:raise RuntimeError("schedule_post returned no post id "+json.dumps(post)[:900])
+              verified=call("get_post",{"post_id":int(pid)},n);n+=1
+              if verified.get("status") not in ("scheduled","pending"):raise RuntimeError("Post not scheduled: "+json.dumps(verified)[:900])
+              print("[SCHEDULED] "+json.dumps({"id":pid,"channel":label,"rank":rank,"title":clip["title"],"addis":local.isoformat(),"privacy":"public"},ensure_ascii=False))
+              existing.add((label,rank))
+          print("[DONE] "+str(len(existing))+" of 15 scheduled or already present.")
+          PY
