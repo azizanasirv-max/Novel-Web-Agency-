@@ -202,25 +202,69 @@ jobs:
           seq+=10
           for label,rank,local in plan:
               spec,items=clips[label];clip=items[rank];video=clip["path"]
-              temp_data=None
-              for attempt in range(1,5):
-                  with video.open("rb") as f:
-                      temp=requests.post("https://tmp0.cc/api/v1/upload",files={"file":(video.name,f,"video/mp4")},data={"expires":"1h","maxDownloads":"1","note":"Temporary one-time Schedule & Chill import."},timeout=(30,600))
-                  if temp.ok:
-                      candidate=temp.json()
-                      if candidate.get("success") and candidate.get("fileId"):
-                          temp_data=candidate
+              # Use Schedule & Chill's native resumable upload. This avoids the
+              # temporary-host 413 limit and the slow server-side URL downloader.
+              import hashlib, subprocess
+              digest=hashlib.sha256(video.read_bytes()).hexdigest()
+              initialized=call("upload_media",{
+                  "source":"local","filename":video.name,"mime_type":"video/mp4",
+                  "size_bytes":video.stat().st_size,"sha256":digest,
+                  "alt_text":clip["title"]+". "+clip["description"]
+              },seq);seq+=1
+              # MCP wrapper returns the tool JSON nested in content[0].text.
+              if "content" in initialized and initialized["content"]:
+                  upload_info=json.loads(initialized["content"][0]["text"])
+              else:
+                  upload_info=initialized
+              upload_id=upload_info.get("upload_id")
+              chunk_endpoint=upload_info.get("chunk_endpoint")
+              complete_endpoint=upload_info.get("complete_endpoint")
+              status_endpoint=upload_info.get("status_endpoint")
+              chunk_size=int(upload_info.get("chunk_size",0))
+              if not all([upload_id,chunk_endpoint,complete_endpoint,status_endpoint,chunk_size]):
+                  raise RuntimeError("Resumable upload session response incomplete: "+json.dumps(upload_info)[:1000])
+              # Extract a poster frame; the API requires one for video completion.
+              poster=video.with_suffix(".poster.jpg")
+              subprocess.run(["ffmpeg","-y","-ss","1","-i",str(video),"-frames:v","1","-vf","scale='min(720,iw)':-2","-q:v","3",str(poster)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+              if not poster.is_file() or poster.stat().st_size>2*1024*1024:
+                  raise RuntimeError("Could not create a valid video poster frame.")
+              total=video.stat().st_size
+              with video.open("rb") as vf:
+                  while True:
+                      # Server status is authoritative after any lost chunk response.
+                      state=requests.get(status_endpoint,timeout=(20,60))
+                      state.raise_for_status()
+                      state_json=state.json()
+                      if state_json.get("media_id"):
+                          media_id=state_json["media_id"]
                           break
-                  print(f"[TEMP_RETRY] {video.name} attempt {attempt}/4 HTTP {temp.status_code}")
-                  time.sleep(8*attempt)
-              if not temp_data:raise RuntimeError(f"Temporary transfer failed after four attempts: {video.name}")
-              signed=requests.post("https://tmp0.cc/api/v1/signed/generate",json={"fileId":temp_data["fileId"],"ttl":900,"oneTimeUse":True,"ipBinding":False},timeout=(20,60))
-              if not signed.ok:raise RuntimeError("Temporary signed-link creation failed.")
-              url=signed.json().get("signedUrl")
-              if not url:raise RuntimeError("Temporary host returned no signed URL.")
-              imported=call("upload_media",{"source":"url","url":url,"filename":video.name,"alt_text":clip["title"]+". "+clip["description"]},seq);seq+=1
-              media_id=imported.get("media_id") or imported.get("id")
-              if not media_id:raise RuntimeError("Media import returned no media ID: "+json.dumps(imported)[:900])
+                      offset=int(state_json.get("received_bytes",0))
+                      if offset>=total:
+                          break
+                      vf.seek(offset)
+                      block=vf.read(min(chunk_size,total-offset))
+                      if not block: raise RuntimeError("Unexpected EOF during resumable upload.")
+                      sep="&" if "?" in chunk_endpoint else "?"
+                      target=chunk_endpoint+sep+"offset="+str(offset)
+                      patch=requests.patch(target,data=block,headers={"Content-Type":"application/octet-stream","Upload-Offset":str(offset)},timeout=(30,180))
+                      if not patch.ok:
+                          print(f"[CHUNK_RECONCILE] {video.name} offset={offset} HTTP {patch.status_code}; checking server offset",flush=True)
+                          time.sleep(3)
+                          continue
+                      received=int(patch.json().get("received_bytes",offset+len(block)))
+                      print(f"[CHUNK_OK] {video.name} received={received}/{total}",flush=True)
+              if not locals().get("media_id"):
+                  # Completion is idempotent; a repeat returns the same media record.
+                  with poster.open("rb") as pf:
+                      completed=requests.post(complete_endpoint,files={"poster":(poster.name,pf,"image/jpeg")},timeout=(30,180))
+                  completed.raise_for_status()
+                  finished=completed.json()
+                  media_id=finished.get("media_id") or finished.get("id")
+              if not media_id:
+                  state=requests.get(status_endpoint,timeout=(20,60));state.raise_for_status()
+                  media_id=state.json().get("media_id")
+              if not media_id: raise RuntimeError("Resumable upload did not finalize: "+json.dumps(finished if 'finished' in locals() else state.json())[:1200])
+              print(f"[MEDIA_READY] {video.name} media_id={media_id}",flush=True)
               content=clip["title"]+"\n\n"+clip["description"]+"\n\n#Shorts"
               when=local.isoformat(timespec="seconds")
               args={
