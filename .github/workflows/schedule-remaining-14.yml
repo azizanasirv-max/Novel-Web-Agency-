@@ -34,6 +34,7 @@ jobs:
           SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
         run: |
           set -euo pipefail
+          python -m pip install --disable-pip-version-check imageio-ffmpeg
           python - <<'PY'
           import json, os, time, requests
           from pathlib import Path
@@ -204,7 +205,9 @@ jobs:
               spec,items=clips[label];clip=items[rank];video=clip["path"]
               # Use Schedule & Chill's native resumable upload. This avoids the
               # temporary-host 413 limit and the slow server-side URL downloader.
-              import hashlib, subprocess
+              import hashlib, subprocess, imageio_ffmpeg
+              media_id=None
+              finished=None
               digest=hashlib.sha256(video.read_bytes()).hexdigest()
               initialized=call("upload_media",{
                   "source":"local","filename":video.name,"mime_type":"video/mp4",
@@ -225,7 +228,7 @@ jobs:
                   raise RuntimeError("Resumable upload session response incomplete: "+json.dumps(upload_info)[:1000])
               # Extract a poster frame; the API requires one for video completion.
               poster=video.with_suffix(".poster.jpg")
-              subprocess.run(["ffmpeg","-y","-ss","1","-i",str(video),"-frames:v","1","-vf","scale='min(720,iw)':-2","-q:v","3",str(poster)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+              subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(),"-y","-ss","1","-i",str(video),"-frames:v","1","-vf","scale='min(720,iw)':-2","-q:v","3",str(poster)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
               if not poster.is_file() or poster.stat().st_size>2*1024*1024:
                   raise RuntimeError("Could not create a valid video poster frame.")
               total=video.stat().st_size
@@ -253,7 +256,7 @@ jobs:
                           continue
                       received=int(patch.json().get("received_bytes",offset+len(block)))
                       print(f"[CHUNK_OK] {video.name} received={received}/{total}",flush=True)
-              if not locals().get("media_id"):
+              if not media_id:
                   # Completion is idempotent; a repeat returns the same media record.
                   with poster.open("rb") as pf:
                       completed=requests.post(complete_endpoint,files={"poster":(poster.name,pf,"image/jpeg")},timeout=(30,180))
