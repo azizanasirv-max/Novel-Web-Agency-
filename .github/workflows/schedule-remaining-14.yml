@@ -83,8 +83,11 @@ jobs:
           }
           plan=[]
           for idx,(label,rank) in enumerate(order):
-              day=start+timedelta(days=idx//2)
-              hour=slots[day.weekday()][idx%2]
+              # Keep original 15-post calendar positions: the first slot is already
+              # occupied by Double Coverage rank 1 / post 18056.
+              original_idx=idx+1
+              day=start+timedelta(days=original_idx//2)
+              hour=slots[day.weekday()][original_idx%2]
               local=day.replace(hour=hour,minute=0,second=0,microsecond=0)
               plan.append((label,rank,local))
           if len(plan)!=14:
