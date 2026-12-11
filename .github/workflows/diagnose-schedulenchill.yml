@@ -130,11 +130,14 @@ jobs:
               print("[MCP_SCHEMA] "+name+" "+json.dumps(schema),flush=True)
           if "upload_media" not in available:
               raise RuntimeError("upload_media tool not present after all MCP tools/list pages.")
+          import hashlib
+          digest=hashlib.sha256(video.read_bytes()).hexdigest()
           payload={
               "jsonrpc":"2.0","id":request_id+1,"method":"tools/call",
               "params":{"name":"upload_media","arguments":{
-                  "source":"url","url":url,"filename":video.name,
-                  "alt_text":"Diagnostic import only; no scheduled post will be created."
+                  "source":"local","filename":video.name,"mime_type":"video/mp4",
+                  "size_bytes":video.stat().st_size,"sha256":digest,
+                  "alt_text":"Diagnostic resumable upload session only; no post will be created."
               }}
           }
           out=rpc(payload,"tools/call:upload_media")
@@ -142,6 +145,6 @@ jobs:
           if result.get("isError"):
               print("[MCP_TOOL_ERROR] "+json.dumps(result,ensure_ascii=False)[:1600],flush=True)
               raise RuntimeError("Schedule & Chill upload_media returned isError.")
-          print("[DIAG_COMPLETE] upload_media returned without HTTP error; no post was created.",flush=True)
+          print("[DIAG_COMPLETE] local upload_media session initialized without HTTP error; no post was created.",flush=True)
           print("[DIAG_RESULT] "+json.dumps(result,ensure_ascii=False)[:1800],flush=True)
           PY
