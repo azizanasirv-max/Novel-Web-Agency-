@@ -40,7 +40,7 @@ jobs:
           from datetime import datetime, timedelta
           from zoneinfo import ZoneInfo
 
-          TZ=ZoneInfo("Africa/Addis_Ababa")
+          TZ=ZoneInfo("America/New_York")
           SPECS={
             "Double Coverage":{"folder":"double","account":681,"source":"Skip Bayless — Double Coverage interview","count":9,"category":"24"},
             "Core Boys":{"folder":"core","account":682,"source":"Core Boys — LA with the Core Boys","count":6,"category":"24"}
@@ -63,21 +63,21 @@ jobs:
             "core_car":("Car Therapy? You Have Too Many Ticks","A funny Core Boys conversation about cars, habits, and the little things that can drive people crazy.","Core Boys, cars, comedy, streamers, entertainment, reaction, Shorts"),
             "core_crew_move":("Should the Whole Crew Move for Content?","The Core Boys debate whether an entire creator crew should relocate to make better content. What would you choose?","Core Boys, content creators, streamers, gaming, creator life, entertainment, Shorts")
           }
-          # Evidence-led weekday timing, Addis local time; two posts daily,
-          # with the final day containing the 15th and last post.
+          # US audience: schedule in America/New_York, not the operator's local timezone.
+          # Use two spaced peak windows per day; the final day has one remaining post.
           start=datetime(2026,12,11,0,0,tzinfo=TZ)
           order=[("Double Coverage",1),("Core Boys",1),("Double Coverage",2),("Core Boys",2),
                  ("Double Coverage",3),("Core Boys",3),("Double Coverage",4),("Core Boys",4),
                  ("Double Coverage",5),("Core Boys",5),("Double Coverage",6),("Core Boys",6),
                  ("Double Coverage",7),("Double Coverage",8),("Double Coverage",9)]
           slots={
-            4:(16,19), # Friday
+            4:(16,19), # Friday US Eastern
             5:(11,19), # Saturday
-            6:(17,19), # Sunday
+            6:(17,20), # Sunday
             0:(17,20), # Monday
-            1:(19,20), # Tuesday
-            2:(19,20), # Wednesday
-            3:(19,20)  # Thursday
+            1:(17,20), # Tuesday
+            2:(17,20), # Wednesday
+            3:(17,20)  # Thursday
           }
           plan=[]
           for idx,(label,rank) in enumerate(order):
@@ -221,5 +221,5 @@ jobs:
                       raise RuntimeError("Schedule time shifted unexpectedly for post "+str(post_id))
               print("[SCHEDULED] "+json.dumps({"post_id":post_id,"channel":label,"rank":rank,"title":clip["title"],"when_addis":when,"privacy":"public","tags":clip["tags"]},ensure_ascii=False))
               time.sleep(2)
-          print("[COMPLETE] 15/15 public Shorts scheduled at research-backed peak slots. Timezone Africa/Addis_Ababa. Timezone Africa/Addis_Ababa.")
+          print("[COMPLETE] 15/15 public Shorts scheduled at US audience peak slots. Timezone America/New_York.")
           PY
