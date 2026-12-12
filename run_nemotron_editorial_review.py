@@ -152,10 +152,10 @@ def request_review(source_key, meta, words):
     }
     body = {
         "model": MODEL,
-        "reasoning_effort": "low",
+        "reasoning_effort": "none",  # NVIDIA docs: disables reasoning tokens so content is returned within max_tokens
         "temperature": 0.2,
         "top_p": 0.9,
-        "max_tokens": 16384,
+        "max_tokens": 8192,
         "messages": [
             {"role": "system", "content": SYSTEM},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False, separators=(",", ":"))},
