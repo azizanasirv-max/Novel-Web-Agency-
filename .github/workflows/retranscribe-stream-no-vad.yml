@@ -1,0 +1,68 @@
+name: Re-transcribe Cached Stream Source Without VAD
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - "workflow-requests/retranscribe-stream-no-vad.json"
+permissions:
+  actions: read
+  contents: read
+jobs:
+  retranscribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: reframe-v2-integration
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: moment-engine/requirements-transcription.txt
+      - name: Install FFmpeg and Whisper
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install -r moment-engine/requirements-transcription.txt
+      - name: Validate request
+        id: req
+        run: |
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          d=json.loads(Path("workflow-requests/retranscribe-stream-no-vad.json").read_text())
+          if d.get("confirm_rights") is not True: raise SystemExit("Permission confirmation required")
+          rid=d.get("source_whisper_run_id")
+          if not isinstance(rid,int) or rid<=0: raise SystemExit("Invalid source run id")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f: f.write(f"run_id={rid}\\n")
+          PY
+      - name: Download cached MP4
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: downloads
+          run-id: ${{ steps.req.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Extract audio and transcribe without VAD
+        run: |
+          set -euo pipefail
+          test -s downloads/source-video.mp4
+          mkdir -p audio transcript
+          ffmpeg -hide_banner -loglevel error -y -i downloads/source-video.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le audio/source-audio.wav
+          python moment-engine/transcribe.py --audio audio/source-audio.wav --output transcript/transcript.json --model large-v3-turbo --cpu-threads 4 --beam-size 5 --no-vad
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path("transcript/transcript.json").read_text())
+          print("model:",d["model"],"vad_filter:",d["vad_filter"],"words:",d["word_count"],"segments:",d["segment_count"],"duration:",d["duration_seconds"])
+          if not d.get("words"): raise SystemExit("No words recovered")
+          PY
+      - name: Upload no-VAD transcript
+        uses: actions/upload-artifact@v4
+        with:
+          name: whisper-transcript-no-vad
+          path: transcript/transcript.json
+          if-no-files-found: error
+          retention-days: 14
