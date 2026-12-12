@@ -66,8 +66,8 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
             raise ValueError(f"Clip {clip_id}: invalid source timestamps") from exc
         if start < 0 or end <= start or abs((end - start) - duration) > 0.15:
             raise ValueError(f"Clip {clip_id}: inconsistent source interval/duration")
-        if not 8.0 <= duration <= 90.0:
-            raise ValueError(f"Clip {clip_id}: duration outside validated 8-90s range")
+        if not 30.0 <= duration <= 50.0:
+            raise ValueError(f"Clip {clip_id}: duration outside the 30-50s Shorts target range")
         if clip.get("boundary_validation", {}).get("status") != "pass":
             raise ValueError(f"Clip {clip_id}: deterministic boundary validation did not pass")
         render = clip.get("render", {})
