@@ -35,7 +35,14 @@ class EditorialParserTests(unittest.TestCase):
             parse_editorial_text(bad)
 
     def test_overlapping_clips_rejected(self):
-        bad = (FIXTURE.replace("START_SECONDS: 95.00", "START_SECONDS: 40.00")\n                   .replace("END_SECONDS: 136.00", "END_SECONDS: 81.00")\n                   .replace("EVIDENCE_1_TIME: 95.00", "EVIDENCE_1_TIME: 45.00")\n                   .replace("EVIDENCE_2_TIME: 116.00", "EVIDENCE_2_TIME: 60.00")\n                   .replace("EVIDENCE_3_TIME: 131.00", "EVIDENCE_3_TIME: 75.00"))
+        bad = (
+            FIXTURE
+            .replace("START_SECONDS: 95.00", "START_SECONDS: 40.00")
+            .replace("END_SECONDS: 136.00", "END_SECONDS: 81.00")
+            .replace("EVIDENCE_1_TIME: 95.00", "EVIDENCE_1_TIME: 45.00")
+            .replace("EVIDENCE_2_TIME: 116.00", "EVIDENCE_2_TIME: 60.00")
+            .replace("EVIDENCE_3_TIME: 131.00", "EVIDENCE_3_TIME: 75.00")
+        )
         with self.assertRaisesRegex(ParseError, "overlap"):
             parse_editorial_text(bad)
 
