@@ -6,7 +6,6 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - "openshorts-approval/approval.json"
-      - ".github/workflows/openshorts-handoff-render.yml"
 
 permissions:
   actions: read
