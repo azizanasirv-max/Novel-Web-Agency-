@@ -283,8 +283,24 @@ jobs:
                   raise SystemExit(f"{source_key}: model returned wrong source_key.")
               if parsed.get("source_video_id") != meta["video_id"]:
                   raise SystemExit(f"{source_key}: model returned wrong source video ID.")
-              if parsed.get("transcript_review", {}).get("timestamped_word_count") != len(words):
-                  raise SystemExit(f"{source_key}: model did not report the exact full transcript word count.")
+              review = parsed.get("transcript_review")
+              reported_word_count = None
+              if isinstance(review, dict):
+                  reported_word_count = review.get("timestamped_word_count")
+              elif isinstance(review, str):
+                  # Nemotron sometimes emits this field as prose instead of a nested object.
+                  match = re.search(
+                      r"\\b(?:received|reviewed)\\s+(\\d+)\\s+timestamped words\\b",
+                      review,
+                      flags=re.IGNORECASE
+                  )
+                  if match:
+                      reported_word_count = int(match.group(1))
+              if reported_word_count != len(words):
+                  raise SystemExit(
+                      f"{source_key}: transcript word-count declaration mismatch; "
+                      f"expected {len(words)}, received {reported_word_count!r}."
+                  )
               clips = parsed.get("clips", [])
               if len(clips) != 2:
                   raise SystemExit(f"{source_key}: expected 2 clips, model returned {len(clips)}.")
