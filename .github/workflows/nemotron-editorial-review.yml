@@ -1,6 +1,10 @@
 name: NVIDIA Nemotron — Full Transcript Editorial Review
 
 on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - ".github/workflows/nemotron-editorial-review.yml"
   workflow_dispatch:
     inputs:
       streaming_run_id:
@@ -12,10 +16,6 @@ on:
         description: "GitHub Actions run ID containing the podcast Whisper transcript"
         required: true
         default: "48981161813"
-        type: string
-      model_id:
-        description: "Exact NVIDIA NIM model ID to use"
-        required: true
         type: string
 
 permissions:
@@ -32,7 +32,7 @@ jobs:
     timeout-minutes: 30
     env:
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-      NVIDIA_MODEL_ID: ${{ github.event.inputs.model_id }}
+      NVIDIA_MODEL_ID: nvidia/nemotron-3.5-super-vl-120b-a12b
       STREAMING_RUN_ID: ${{ github.event.inputs.streaming_run_id || '48981140702' }}
       PODCAST_RUN_ID: ${{ github.event.inputs.podcast_run_id || '48981161813' }}
     steps:
@@ -176,8 +176,10 @@ jobs:
               }
               body = {
                   "model": MODEL,
-                  "temperature": 0.15,
-                  "max_tokens": 12000,
+                  "reasoning_effort": "high",
+                  "temperature": 0.6,
+                  "top_p": 0.95,
+                  "max_tokens": 16384,
                   "messages": [
                       {"role": "system", "content": SYSTEM},
                       {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False, separators=(",", ":"))}
