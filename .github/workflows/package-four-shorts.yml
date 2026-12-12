@@ -1,0 +1,90 @@
+name: Package Four Shorts for Manual Download
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - ".github/workflows/package-four-shorts.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download the two existing rendered-clip archives
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p input
+          curl -fL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/16420239815/zip" -o input/double-coverage.zip
+          curl -fL -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/16420265163/zip" -o input/core-boys.zip
+          unzip -t input/double-coverage.zip
+          unzip -t input/core-boys.zip
+
+      - name: Extract and quality-preserving compress the four requested clips
+        run: |
+          set -euo pipefail
+          mkdir -p selected output
+          python3 - <<'PY'
+          import zipfile, shutil, pathlib
+          sources = {
+              "double-coverage.zip": ["skip_aqib.mp4", "skip_bo_nix.mp4"],
+              "core-boys.zip": ["core_translate.mp4", "core_vision.mp4"],
+          }
+          for archive, names in sources.items():
+              with zipfile.ZipFile(pathlib.Path("input") / archive) as z:
+                  for name in names:
+                      matches = [n for n in z.namelist() if n.endswith("/" + name) or n == name]
+                      if len(matches) != 1:
+                          raise SystemExit(f"Expected exactly one {name} in {archive}; found {matches}")
+                      target = pathlib.Path("selected") / name
+                      with z.open(matches[0]) as src, target.open("wb") as dst:
+                          shutil.copyfileobj(src, dst)
+                      print(f"Extracted {name}: {target.stat().st_size} bytes")
+          if len(list(pathlib.Path("selected").glob("*.mp4"))) != 4:
+              raise SystemExit("Safety check failed: output must contain exactly four MP4 files")
+          PY
+          for f in selected/*.mp4; do
+            base="$(basename "$f")"
+            ffmpeg -hide_banner -loglevel error -y -i "$f" \
+              -map 0:v:0 -map 0:a? -c:v libx264 -preset slow -crf 21 \
+              -pix_fmt yuv420p -c:a aac -b:a 192k -movflags +faststart \
+              "output/$base"
+          done
+          python3 - <<'PY'
+          import pathlib, subprocess, json
+          files=sorted(pathlib.Path("output").glob("*.mp4"))
+          if len(files)!=4: raise SystemExit(f"Expected four compressed clips, got {len(files)}")
+          for p in files:
+              r=subprocess.run(["ffprobe","-v","error","-select_streams","v:0","-show_entries","stream=width,height,codec_name","-of","json",str(p)],capture_output=True,text=True,check=True)
+              stream=json.loads(r.stdout)["streams"][0]
+              if stream.get("width") != 1080 or stream.get("height") != 1920:
+                  raise SystemExit(f"Unexpected resolution for {p.name}: {stream}")
+              print(f"{p.name}: {p.stat().st_size/1e6:.1f} MB, {stream['width']}x{stream['height']}, {stream['codec_name']}")
+          PY
+
+      - name: Create one ZIP containing exactly the four clips
+        run: |
+          set -euo pipefail
+          cd output
+          zip -9 ../four-shorts-manual-download.zip *.mp4
+          cd ..
+          unzip -l four-shorts-manual-download.zip
+          test "$(unzip -Z1 four-shorts-manual-download.zip | grep -c '\.mp4$')" -eq 4
+
+      - name: Upload the finished ZIP as a downloadable workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: four-shorts-manual-download
+          path: four-shorts-manual-download.zip
+          if-no-files-found: error
+          retention-days: 7
