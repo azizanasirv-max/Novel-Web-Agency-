@@ -13,10 +13,10 @@ on:
         required: true
         default: "48981161813"
         type: string
-  push:
-    branches: [reframe-v2-integration]
-    paths:
-      - ".github/workflows/nemotron-editorial-review.yml"
+      model_id:
+        description: "Exact NVIDIA NIM model ID to use"
+        required: true
+        type: string
 
 permissions:
   actions: read
@@ -31,10 +31,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
-      OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+      NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+      NVIDIA_MODEL_ID: ${{ github.event.inputs.model_id }}
       STREAMING_RUN_ID: ${{ github.event.inputs.streaming_run_id || '48981140702' }}
       PODCAST_RUN_ID: ${{ github.event.inputs.podcast_run_id || '48981161813' }}
-      MODEL_ID: nvidia/nemotron-3.5-super-vl:free
     steps:
       - name: Checkout review workflow
         uses: actions/checkout@v4
@@ -43,8 +43,8 @@ jobs:
 
       - name: Validate API credential
         run: |
-          if [ -z "${OPENROUTER_API_KEY:-}" ]; then
-            echo "::error::Missing GitHub Actions secret OPENROUTER_API_KEY. Add the OpenRouter API key in repository Settings > Secrets and variables > Actions."
+          if [ -z "${NVIDIA_API_KEY:-}" ]; then
+            echo "::error::Missing GitHub Actions secret NVIDIA_API_KEY. Add the NVIDIA NIM API key in repository Settings > Secrets and variables > Actions."
             exit 1
           fi
 
@@ -64,16 +64,17 @@ jobs:
           run-id: ${{ env.PODCAST_RUN_ID }}
           github-token: ${{ github.token }}
 
-      - name: Submit both full timestamped transcripts to NVIDIA Nemotron through OpenRouter
+      - name: Submit both full timestamped transcripts to NVIDIA Nemotron
         env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL_ID: ${{ inputs.model_id }}
         run: |
           set -euo pipefail
           python - <<'PY'
           import json, os, pathlib, sys, time, urllib.request, urllib.error
 
-          MODEL = os.environ["MODEL_ID"]
-          API_KEY = os.environ["OPENROUTER_API_KEY"]
+          MODEL = os.environ["NVIDIA_MODEL_ID"]
+          API_KEY = os.environ["NVIDIA_API_KEY"]
           OUT = pathlib.Path("review-output")
           OUT.mkdir(exist_ok=True)
 
@@ -183,13 +184,11 @@ jobs:
                   ]
               }
               req = urllib.request.Request(
-                  "https://openrouter.ai/api/v1/chat/completions",
+                  "https://integrate.api.nvidia.com/v1/chat/completions",
                   data=json.dumps(body).encode("utf-8"),
                   headers={
                       "Authorization": f"Bearer {API_KEY}",
                       "Content-Type": "application/json",
-                      "HTTP-Referer": "https://github.com/azizanasirv-max/Novel-Web-Agency-",
-                      "X-Title": "Nemotron Full Transcript Editorial Review"
                   },
                   method="POST"
               )
@@ -201,7 +200,7 @@ jobs:
                   except urllib.error.HTTPError as e:
                       detail = e.read().decode("utf-8", "replace")
                       if attempt == 2:
-                          raise SystemExit(f"OpenRouter API failed for {source_key}: HTTP {e.code}: {detail[:3000]}")
+                          raise SystemExit(f"NVIDIA NIM API failed for {source_key}: HTTP {e.code}: {detail[:3000]}")
                       time.sleep(8 * (attempt + 1))
                   except Exception as e:
                       if attempt == 2:
