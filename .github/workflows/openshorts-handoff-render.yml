@@ -6,6 +6,7 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - "openshorts-approval/approval.json"
+      - ".github/workflows/openshorts-handoff-render.yml"
 
 permissions:
   actions: read
@@ -102,16 +103,28 @@ jobs:
                   raise SystemExit(f"{clip['clip_id']}: clip end exceeds source duration.")
               if not any(w["end"] > start and w["start"] < end for w in words):
                   raise SystemExit(f"{clip['clip_id']}: no Whisper words overlap selected interval.")
+          # Keep the four-clip approval package intact, but render only its rank-1
+          # selection for this requested A/B comparison.
+          if clips[0]["clip_id"] != "skip_aqib" or clips[0]["rank"] != 1:
+              raise SystemExit("The first approved selection is not the expected rank-1 skip_aqib clip.")
+          render_manifest = dict(manifest)
+          render_manifest["clips"] = [clips[0]]
+          render_manifest["selected_count"] = 1
+          Path("openshorts-render-only.json").write_text(
+              json.dumps(render_manifest, indent=2) + "\\n", encoding="utf-8"
+          )
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"clip_count={clip_count}\n")
-          print(f"PASS: {clip_count} ChatGPT-approved clips; {len(words)} Whisper word timestamps.")
+              out.write("render_count=1\n")
+          print(f"PASS: validated all {clip_count} approved clips; rendering rank 1 only: {clips[0]['clip_id']}.")
+          print(f"Whisper word timestamps: {len(words)}.")
           print("Source video ID:", source.get("video_id"), "| duration:", source_duration)
           PY
 
       - name: Build standalone CPU OpenShorts V2 renderer with libass captions
         run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
 
-      - name: Render all approved qualifying clips with fixed preview settings
+      - name: Render only rank-1 skip_aqib with fixed preview settings
         run: |
           set -euo pipefail
           mkdir -p rendered
@@ -123,11 +136,11 @@ jobs:
             -v "$PWD:/work" -w /work \
             openshorts-v2-renderer:ci \
             python renderer/openshorts/manifest_renderer.py \
-              --manifest openshorts-handoff.json \
+              --manifest openshorts-render-only.json \
               --source downloads/source-video.mp4 \
               --output rendered \
-              --expected-count "${{ steps.manifest.outputs.clip_count }}" \
-              --clip-count "${{ steps.manifest.outputs.clip_count }}" \
+              --expected-count "1" \
+              --clip-count "1" \
               --layout auto \
               --transcript transcript/transcript.json \
               --caption-style clean \
@@ -135,7 +148,7 @@ jobs:
               --hook on \
               --hook-position top \
               --hook-duration 3
-          EXPECTED_CLIP_COUNT="${{ steps.manifest.outputs.clip_count }}" python - <<'PY'
+          EXPECTED_CLIP_COUNT="1" python - <<'PY'
           import json, os
           from pathlib import Path
           expected = int(os.environ["EXPECTED_CLIP_COUNT"])
@@ -165,15 +178,16 @@ jobs:
                     "caption words:", item["caption_words"])
           PY
 
-      - name: Upload rendered preview MP4s and settings
+      - name: Upload the single edited Aqib Talib MP4 and render metadata
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: openshorts-v2-chatgpt-approved-preview
+          name: openshorts-v2-skip-aqib-edited
           path: |
             rendered/*.mp4
             rendered/render-results.json
             openshorts-handoff.json
+            openshorts-render-only.json
             openshorts-approval/approval.json
           if-no-files-found: error
           retention-days: 14
