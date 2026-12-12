@@ -1,8 +1,27 @@
 {
-  "source_whisper_run_id": 48465189141,
-  "source_video_id": "7bFpPH4TXZE",
-  "source_name": "Skip Bayless — Double Coverage interview",
-  "approved_clip_count": 4,
-  "approval_method": "ChatGPT editorial handoff — four-clip 30-50s test",
-  "test_batch": "four-clips-30-50s-v2"
+  "schema_version": "1.0",
+  "batch_id": "2026-12-12-streaming-podcast-editorial-batch",
+  "source_count": 2,
+  "package_size": 2,
+  "require_even_clip_count_per_source": false,
+  "sources": [
+    {
+      "source_key": "streaming",
+      "source_name": "Jynxzi — robot race stream",
+      "source_url": "https://youtu.be/K1U1ATUIqtA",
+      "source_video_id": "K1U1ATUIqtA",
+      "source_whisper_run_id": 48981140702,
+      "source_duration_seconds": 881.964,
+      "transcript_word_count": 263
+    },
+    {
+      "source_key": "podcast",
+      "source_name": "Podcast — Dubai entrepreneur interviews about faith and business",
+      "source_url": "https://youtu.be/6nNTw8kUz4s",
+      "source_video_id": "6nNTw8kUz4s",
+      "source_whisper_run_id": 48981161813,
+      "source_duration_seconds": 1431.278,
+      "transcript_word_count": 6276
+    }
+  ]
 }
