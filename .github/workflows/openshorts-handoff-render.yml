@@ -91,7 +91,9 @@ jobs:
           approval = json.loads(Path("openshorts-approval/approval.json").read_text(encoding="utf-8"))
           for key in ("streaming", "podcast"):
               root = Path("inputs") / key
-              source_dir = root / "cache" / "downloads"
+              # Artifact files are stored relative to the upload root, so
+              # download-artifact extracts these files directly into root/cache/.
+              source_dir = root / "cache"
               video = source_dir / "source-video.mp4"
               cache_manifest = source_dir / "source-cache-manifest.json"
               transcript = root / "transcript-artifact" / "transcript" / "transcript.json"
