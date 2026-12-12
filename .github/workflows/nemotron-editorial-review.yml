@@ -35,8 +35,8 @@ jobs:
     env:
       NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY || secrets.NVIDIA_NIM_API_KEY || secrets.NVIDIA_API_TOKEN || secrets.NVIDIA_TOKEN || secrets.NVIDIA_KEY }}
       NVIDIA_MODEL_ID: nvidia/nemotron-3.5-super-vl-120b-a12b
-      STREAMING_RUN_ID: ${{ inputs.streaming_run_id }}
-      PODCAST_RUN_ID: ${{ inputs.podcast_run_id }}
+      STREAMING_RUN_ID: ${{ inputs.streaming_run_id || '48981140702' }}
+      PODCAST_RUN_ID: ${{ inputs.podcast_run_id || '48981161813' }}
     steps:
       - name: Checkout integration branch
         uses: actions/checkout@v4
