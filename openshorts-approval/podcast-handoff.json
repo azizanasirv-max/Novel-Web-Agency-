@@ -1,0 +1,93 @@
+{
+  "schema_version": "1.0",
+  "component": "moment-engine-to-openshorts-handoff",
+  "status": "ready",
+  "source_video": "downloads/source-video.mp4",
+  "source_duration_seconds": 1431.278,
+  "selection_limit": 3,
+  "selected_count": 3,
+  "editorial_authority": "Manual editorial selection from Whisper transcript and word-level timestamps; selected for narrative coherence, practical insight and complete opening/ending.",
+  "transcription_source": {
+    "provider": "Whisper",
+    "artifact_run_id": 48981161813,
+    "word_count": 6276,
+    "language": "en"
+  },
+  "clips": [
+    {
+      "clip_id": "rejection_waterpark_story",
+      "rank": 1,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1206.99,
+      "source_end_seconds": 1240.41,
+      "duration_seconds": 33.42,
+      "title": "He Was Rejected 617 Times Before Building a Water Park",
+      "opening_quote": "Did you ever face rejection? Oh, my first year in business, I was rejected 617 times.",
+      "ending_quote": "And then I think 14 years later, now we're the biggest one in the world.",
+      "editorial_reason": "A specific rejection statistic leads into the origin story of the water-park business and a clear payoff: it became the biggest in the world.",
+      "final_score": 0,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "Whisper word timestamps and manual transcript review",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Starts at a complete interviewer question and ends after the entrepreneur completes the 14-year growth payoff."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "negotiation_mindset",
+      "rank": 2,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1258.71,
+      "source_end_seconds": 1305.11,
+      "duration_seconds": 46.4,
+      "title": "The Negotiation Rule: Listen More, Speak Less",
+      "opening_quote": "How about when it comes to negotiation? You've got a tough deal on the line.",
+      "ending_quote": "Mind over matter. So that's what I did.",
+      "editorial_reason": "Practical negotiation advice develops into a story about ignoring discouragement and controlling one's response, with a complete takeaway.",
+      "final_score": 0,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "Whisper word timestamps and manual transcript review",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Starts with a complete interviewer question and ends after the speaker completes the mind-over-matter point."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "faith_prayer_work_charity",
+      "rank": 3,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1355.31,
+      "source_end_seconds": 1391.15,
+      "duration_seconds": 35.84,
+      "title": "Faith, Prayer, Hard Work and Giving Back",
+      "opening_quote": "Do you believe in God? Of course.",
+      "ending_quote": "So I think giving back is the biggest way to scale.",
+      "editorial_reason": "The interviewee discusses belief in God, prayer, a Quran reference, effort and charitable giving. This aligns with the requested content standards and ends with a clear message about helping others.",
+      "final_score": 0,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "Whisper word timestamps and manual transcript review",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Starts at the complete faith question and ends after the interviewee completes the point about giving back."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    }
+  ]
+}
