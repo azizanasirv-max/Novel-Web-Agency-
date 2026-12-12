@@ -111,7 +111,7 @@ jobs:
           render_manifest["clips"] = [clips[0]]
           render_manifest["selected_count"] = 1
           Path("openshorts-render-only.json").write_text(
-              json.dumps(render_manifest, indent=2) + "\\n", encoding="utf-8"
+              json.dumps(render_manifest, indent=2) + "\n", encoding="utf-8"
           )
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"clip_count={clip_count}\n")
