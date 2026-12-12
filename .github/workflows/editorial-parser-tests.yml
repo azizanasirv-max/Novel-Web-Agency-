@@ -1,4 +1,5 @@
 name: Editorial text converter tests
+# Isolated parser-only checks; no model API or video download.
 
 on:
   push:
