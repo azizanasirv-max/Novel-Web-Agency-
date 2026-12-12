@@ -118,6 +118,8 @@ jobs:
           docker run --rm \
             -e SCENE_ENGINE=pyscenedetect \
             -e DETECT_STRIDE=4 \
+            -e PUNCH_IN=1 \
+            -e PUNCH_IN_ZOOM=1.08 \
             -v "$PWD:/work" -w /work \
             openshorts-v2-renderer:ci \
             python renderer/openshorts/manifest_renderer.py \
