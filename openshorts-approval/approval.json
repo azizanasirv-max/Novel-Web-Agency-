@@ -23,5 +23,7 @@
       "source_duration_seconds": 1431.278,
       "transcript_word_count": 6276
     }
-  ]
+  ],
+  "render_attempt": 2,
+  "render_note": "Retry after correcting source artifact extraction paths in workflow commit dce6b53cabbc5e682d5c4a830385ed368230c74f"
 }
