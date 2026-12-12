@@ -11,21 +11,21 @@
   "selection_method": "ChatGPT editorial selection from the complete Whisper transcript and word-level timestamps.",
   "selection_policy": "All distinct, strong, self-contained moments selected; minimum five; no fixed maximum; no filler.",
   "audio_policy": "Preserve original speech audio; no added music.",
-  "selected_count": 9,
+  "selected_count": 4,
   "clips": [
     {
       "clip_id": "skip_aqib",
       "rank": 1,
       "title": "AKIB TALIB DESERVED MORE RESPECT",
       "source_start_seconds": 881.92,
-      "source_end_seconds": 964.48,
-      "duration_seconds": 82.56,
-      "editorial_reason": "Skip explains why he rates Aqib Talib as an elite travelling cover corner and describes his football IQ; closes on the anticipation skill.",
+      "source_end_seconds": 927.98,
+      "duration_seconds": 46.06,
+      "editorial_reason": "Skip explains Aqib Talib's value as a travelling cover corner and praises his football IQ and anticipation.",
       "boundary_validation": {
         "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+        "method": "Whisper word timestamps and manual transcript review",
+        "opening": "Starts at a complete spoken phrase.",
+        "ending": "Ends at a complete spoken sentence or thought."
       },
       "render": {
         "engine": "OpenShorts Reframe V2",
@@ -36,15 +36,15 @@
       "clip_id": "skip_bo_nix",
       "rank": 2,
       "title": "SKIP COMPARES BO NIX TO TIM TEBOW",
-      "source_start_seconds": 1357.6,
-      "source_end_seconds": 1442.68,
-      "duration_seconds": 85.08,
-      "editorial_reason": "A memorable comparison of Bo Nix's late-game performances, supported by examples; closes with the host conceding the point.",
+      "source_start_seconds": 1357.64,
+      "source_end_seconds": 1399.6,
+      "duration_seconds": 41.96,
+      "editorial_reason": "A clear Bo Nix and Tim Tebow comparison, ending with the explanation of his late-game strengths.",
       "boundary_validation": {
         "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+        "method": "Whisper word timestamps and manual transcript review",
+        "opening": "Starts at a complete spoken phrase.",
+        "ending": "Ends at a complete spoken sentence or thought."
       },
       "render": {
         "engine": "OpenShorts Reframe V2",
@@ -54,54 +54,16 @@
     {
       "clip_id": "skip_shedeur",
       "rank": 3,
-      "title": "SKIP CALLS SHEDEUR'S DRAFT FALL AN INJUSTICE",
-      "source_start_seconds": 1820.4,
-      "source_end_seconds": 1903.32,
-      "duration_seconds": 82.92,
-      "editorial_reason": "Skip argues Shedeur Sanders was unfairly undervalued and gives context about Cleveland's supporting cast; finishes with the offensive-line and receiver rankings.",
+      "title": "WHY SKIP BELIEVES SHEDEUR WAS UNDERRATED",
+      "source_start_seconds": 1849.62,
+      "source_end_seconds": 1897.22,
+      "duration_seconds": 47.6,
+      "editorial_reason": "Skip discusses the Browns' camp evaluation and explains Shedeur's aggressive approach and poor supporting cast.",
       "boundary_validation": {
         "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
-      },
-      "render": {
-        "engine": "OpenShorts Reframe V2",
-        "aspect_ratio": "9:16"
-      }
-    },
-    {
-      "clip_id": "skip_cowboys",
-      "rank": 4,
-      "title": "THE COWBOYS' PLAYOFF COLLAPSE",
-      "source_start_seconds": 2091.9,
-      "source_end_seconds": 2173.36,
-      "duration_seconds": 81.46,
-      "editorial_reason": "A sharp account of the Cowboys' playoff loss to Green Bay and its consequences for Mike McCarthy; ends on the fallout inside the team.",
-      "boundary_validation": {
-        "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
-      },
-      "render": {
-        "engine": "OpenShorts Reframe V2",
-        "aspect_ratio": "9:16"
-      }
-    },
-    {
-      "clip_id": "skip_jerry_jimmy",
-      "rank": 5,
-      "title": "JERRY VS. JIMMY: WHY THE DYNASTY ENDED",
-      "source_start_seconds": 2647.6,
-      "source_end_seconds": 2719.8,
-      "duration_seconds": 72.2,
-      "editorial_reason": "Skip recounts the power struggle between Jerry Jones and Jimmy Johnson and its effect on the Cowboys; ends by connecting the split to the long championship drought.",
-      "boundary_validation": {
-        "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+        "method": "Whisper word timestamps and manual transcript review",
+        "opening": "Starts at a complete spoken phrase.",
+        "ending": "Ends at a complete spoken sentence or thought."
       },
       "render": {
         "engine": "OpenShorts Reframe V2",
@@ -110,74 +72,17 @@
     },
     {
       "clip_id": "skip_micah",
-      "rank": 6,
-      "title": "SKIP: ACTIVE PLAYERS SHOULDN'T PODCAST",
-      "source_start_seconds": 3048.06,
-      "source_end_seconds": 3122.7,
-      "duration_seconds": 74.64,
-      "editorial_reason": "Skip criticizes Micah Parsons' podcast commentary and its effect on teammates; ends with his view that Parsons wants celebrity.",
+      "rank": 4,
+      "title": "SKIP SAYS ACTIVE PLAYERS SHOULDN'T PODCAST",
+      "source_start_seconds": 3058.24,
+      "source_end_seconds": 3108.06,
+      "duration_seconds": 49.82,
+      "editorial_reason": "A focused criticism of Micah Parsons' podcast comments, including the response from DeMarcus Lawrence.",
       "boundary_validation": {
         "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
-      },
-      "render": {
-        "engine": "OpenShorts Reframe V2",
-        "aspect_ratio": "9:16"
-      }
-    },
-    {
-      "clip_id": "skip_luka",
-      "rank": 7,
-      "title": "DO THE LAKERS NEED LEBRON?",
-      "source_start_seconds": 3335.3,
-      "source_end_seconds": 3421.17,
-      "duration_seconds": 85.87,
-      "editorial_reason": "Skip discusses the Lakers' new look, Luka's scoring and the tension of sharing the spotlight with LeBron; ends with their generational passing ability.",
-      "boundary_validation": {
-        "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
-      },
-      "render": {
-        "engine": "OpenShorts Reframe V2",
-        "aspect_ratio": "9:16"
-      }
-    },
-    {
-      "clip_id": "skip_to",
-      "rank": 8,
-      "title": "TERRELL OWENS: TALENT VS. TEAM CONFLICT",
-      "source_start_seconds": 4065.03,
-      "source_end_seconds": 4133.81,
-      "duration_seconds": 68.78,
-      "editorial_reason": "Skip explains his 'team obliterator' criticism of Terrell Owens with examples from San Francisco and Philadelphia; ends with the Dallas Cowboys chapter.",
-      "boundary_validation": {
-        "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
-      },
-      "render": {
-        "engine": "OpenShorts Reframe V2",
-        "aspect_ratio": "9:16"
-      }
-    },
-    {
-      "clip_id": "skip_malachi",
-      "rank": 9,
-      "title": "MALACHI TONEY IS THE BEST PLAYER IN COLLEGE FOOTBALL",
-      "source_start_seconds": 4538.03,
-      "source_end_seconds": 4604.99,
-      "duration_seconds": 66.96,
-      "editorial_reason": "A focused breakdown of Malachi Toney's receiving, blocking and versatility, ending on Skip's strong overall assessment.",
-      "boundary_validation": {
-        "status": "pass",
-        "method": "full transcript review and Whisper word timestamps",
-        "opening": "Complete spoken phrase or natural conversational entry.",
-        "ending": "Complete spoken thought, with end aligned to the final word timestamp."
+        "method": "Whisper word timestamps and manual transcript review",
+        "opening": "Starts at a complete spoken phrase.",
+        "ending": "Ends at a complete spoken sentence or thought."
       },
       "render": {
         "engine": "OpenShorts Reframe V2",
