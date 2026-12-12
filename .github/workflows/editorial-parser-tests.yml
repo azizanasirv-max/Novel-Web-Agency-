@@ -1,0 +1,30 @@
+name: Editorial text converter tests
+
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - "editorial_text_to_json.py"
+      - "tests/**"
+      - ".github/workflows/editorial-parser-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  parser-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Run standard-library unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Convert the sample and validate JSON
+        run: |
+          python editorial_text_to_json.py --input tests/fixtures/editorial_sample.txt --output /tmp/editorial_sample.json
+          python -m json.tool /tmp/editorial_sample.json > /dev/null
+          echo "Sample conversion and JSON syntax validation passed."
