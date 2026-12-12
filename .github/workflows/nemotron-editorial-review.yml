@@ -71,7 +71,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import json, os, pathlib, sys, time, urllib.request, urllib.error
+          import json, os, pathlib, re, sys, time, urllib.request, urllib.error
 
           MODEL = os.environ["NVIDIA_MODEL_ID"]
           API_KEY = os.environ["NVIDIA_API_KEY"]
@@ -290,7 +290,7 @@ jobs:
               elif isinstance(review, str):
                   # Nemotron sometimes emits this field as prose instead of a nested object.
                   match = re.search(
-                      r"\\b(?:received|reviewed)\\s+(\\d+)\\s+timestamped words\\b",
+                      r"\b(?:received|reviewed)\s+(\d+)\s+timestamped words\b",
                       review,
                       flags=re.IGNORECASE
                   )
