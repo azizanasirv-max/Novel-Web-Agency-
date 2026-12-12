@@ -105,6 +105,7 @@ jobs:
                   raise SystemExit(f"{clip['clip_id']}: no Whisper words overlap selected interval.")
           # Keep the four-clip approval package intact, but render only its rank-1
           # selection for this requested A/B comparison.
+          # Retry is triggered by this workflow-file update after manifest JSON fix.
           if clips[0]["clip_id"] != "skip_aqib" or clips[0]["rank"] != 1:
               raise SystemExit("The first approved selection is not the expected rank-1 skip_aqib clip.")
           render_manifest = dict(manifest)
