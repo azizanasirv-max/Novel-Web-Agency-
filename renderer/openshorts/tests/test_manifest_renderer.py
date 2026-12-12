@@ -2,14 +2,14 @@ import unittest
 from renderer.openshorts.manifest_renderer import validate_manifest
 
 
-def clip(rank, clip_id=None):
+def clip(rank, clip_id=None, duration=40.0):
     start = 10.0 * rank
     return {
         "clip_id": clip_id or f"clip_{rank:02d}",
         "rank": rank,
         "source_start_seconds": start,
-        "source_end_seconds": start + 20.0,
-        "duration_seconds": 20.0,
+        "source_end_seconds": start + duration,
+        "duration_seconds": duration,
         "boundary_validation": {"status": "pass"},
         "render": {"engine": "OpenShorts Reframe V2", "aspect_ratio": "9:16"},
     }
@@ -32,6 +32,25 @@ class HandoffContractTests(unittest.TestCase):
         for count in (6, 8, 12):
             with self.subTest(count=count):
                 self.assertEqual(len(validate_manifest(manifest(count), count)), count)
+
+    def test_accepts_exact_duration_boundaries(self):
+        for duration in (30.0, 50.0):
+            with self.subTest(duration=duration):
+                value = manifest(1)
+                value["clips"][0] = clip(1, duration=duration)
+                self.assertEqual(len(validate_manifest(value, 1)), 1)
+
+    def test_rejects_clips_shorter_than_30_seconds(self):
+        value = manifest(1)
+        value["clips"][0] = clip(1, duration=29.99)
+        with self.assertRaisesRegex(ValueError, "30-50s"):
+            validate_manifest(value, 1)
+
+    def test_rejects_clips_longer_than_50_seconds(self):
+        value = manifest(1)
+        value["clips"][0] = clip(1, duration=50.01)
+        with self.assertRaisesRegex(ValueError, "30-50s"):
+            validate_manifest(value, 1)
 
     def test_rejects_four_when_five_are_required(self):
         with self.assertRaisesRegex(ValueError, "Need exactly 5"):
