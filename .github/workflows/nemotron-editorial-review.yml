@@ -1,6 +1,12 @@
 name: NVIDIA Nemotron — Full Transcript Editorial Review
 
 on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - "run_nemotron_editorial_review.py"
+      - "editorial_text_to_json.py"
+      - ".github/workflows/nemotron-editorial-review.yml"
   workflow_dispatch:
     inputs:
       streaming_run_id:
