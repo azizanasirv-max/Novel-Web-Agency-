@@ -176,45 +176,109 @@ jobs:
               }
               body = {
                   "model": MODEL,
-                  "reasoning_effort": "high",
+                  "reasoning_effort": "low",
                   "temperature": 0.6,
                   "top_p": 0.95,
-                  "max_tokens": 16384,
+                  "max_tokens": 32768,
                   "messages": [
                       {"role": "system", "content": SYSTEM},
                       {"role": "user", "content": json.dumps(user_payload, ensure_ascii=False, separators=(",", ":"))}
                   ]
               }
-              req = urllib.request.Request(
-                  "https://integrate.api.nvidia.com/v1/chat/completions",
-                  data=json.dumps(body).encode("utf-8"),
-                  headers={
-                      "Authorization": f"Bearer {API_KEY}",
-                      "Content-Type": "application/json",
-                  },
-                  method="POST"
-              )
-              for attempt in range(3):
+              endpoint = "https://integrate.api.nvidia.com/v1/chat/completions"
+              last_error = None
+              parsed = None
+              envelope = None
+              text = ""
+
+              for attempt in range(1, 4):
+                  req = urllib.request.Request(
+                      endpoint,
+                      data=json.dumps(body).encode("utf-8"),
+                      headers={
+                          "Authorization": f"Bearer {API_KEY}",
+                          "Content-Type": "application/json",
+                      },
+                      method="POST"
+                  )
                   try:
-                      with urllib.request.urlopen(req, timeout=240) as response:
-                          raw = response.read().decode("utf-8")
+                      with urllib.request.urlopen(req, timeout=300) as response:
+                          raw = response.read().decode("utf-8", "replace")
+                      raw_path = OUT / f"{source_key}-response-attempt-{attempt}.json"
+                      raw_path.write_text(raw, encoding="utf-8")
+
+                      try:
+                          envelope = json.loads(raw)
+                      except Exception as exc:
+                          raise ValueError(f"API returned non-JSON response: {exc}") from exc
+
+                      choices = envelope.get("choices") or []
+                      if not choices:
+                          raise ValueError("API response contained no choices.")
+                      choice_obj = choices[0]
+                      message = choice_obj.get("message") or {}
+                      content = message.get("content")
+                      if isinstance(content, list):
+                          content = "".join(
+                              part.get("text", "") for part in content
+                              if isinstance(part, dict)
+                          )
+                      text = str(content or "").strip()
+
+                      diagnostic = {
+                          "source_key": source_key,
+                          "attempt": attempt,
+                          "model_requested": MODEL,
+                          "model_returned": envelope.get("model"),
+                          "finish_reason": choice_obj.get("finish_reason"),
+                          "usage": envelope.get("usage"),
+                          "message_keys": sorted(message.keys()),
+                          "content_type": type(content).__name__ if content is not None else "null",
+                          "content_length": len(text),
+                          "refusal": message.get("refusal")
+                      }
+                      (OUT / f"{source_key}-diagnostics-attempt-{attempt}.json").write_text(
+                          json.dumps(diagnostic, indent=2) + "\n", encoding="utf-8"
+                      )
+
+                      if not text:
+                          raise ValueError(
+                              f"Empty assistant content; finish_reason={choice_obj.get('finish_reason')!r}, "
+                              f"usage={envelope.get('usage')!r}, message_keys={sorted(message.keys())!r}"
+                          )
+                      (OUT / f"{source_key}-nemotron-raw-attempt-{attempt}.txt").write_text(
+                          text + "\n", encoding="utf-8"
+                      )
+                      try:
+                          parsed = json.loads(text)
+                      except json.JSONDecodeError as exc:
+                          raise ValueError(
+                              f"Assistant content was not valid JSON at line {exc.lineno}, "
+                              f"column {exc.colno}: {exc.msg}"
+                          ) from exc
                       break
-                  except urllib.error.HTTPError as e:
-                      detail = e.read().decode("utf-8", "replace")
-                      if attempt == 2:
-                          raise SystemExit(f"NVIDIA NIM API failed for {source_key}: HTTP {e.code}: {detail[:3000]}")
-                      time.sleep(8 * (attempt + 1))
-                  except Exception as e:
-                      if attempt == 2:
-                          raise
-                      time.sleep(8 * (attempt + 1))
-              envelope = json.loads(raw)
-              choice = envelope["choices"][0]["message"]["content"]
-              if isinstance(choice, list):
-                  choice = "".join(x.get("text", "") for x in choice if isinstance(x, dict))
-              text = str(choice).strip()
-              # Strictly parse JSON; no silently repairing malformed model output.
-              parsed = json.loads(text)
+
+                  except urllib.error.HTTPError as exc:
+                      detail = exc.read().decode("utf-8", "replace")
+                      (OUT / f"{source_key}-http-error-attempt-{attempt}.txt").write_text(
+                          f"HTTP {exc.code}\n{detail[:12000]}\n", encoding="utf-8"
+                      )
+                      last_error = RuntimeError(
+                          f"NVIDIA API HTTP {exc.code}: {detail[:1500]}"
+                      )
+                  except Exception as exc:
+                      last_error = exc
+
+                  if attempt < 3:
+                      print(f"{source_key}: model attempt {attempt} did not produce valid JSON: {last_error}")
+                      time.sleep(8 * attempt)
+
+              if parsed is None:
+                  raise SystemExit(
+                      f"{source_key}: all 3 model attempts failed. Raw API responses and diagnostics "
+                      f"are retained in the workflow artifact. Last error: {last_error}"
+                  )
+
               if parsed.get("source_key") != source_key:
                   raise SystemExit(f"{source_key}: model returned wrong source_key.")
               if parsed.get("source_video_id") != meta["video_id"]:
@@ -223,7 +287,7 @@ jobs:
                   raise SystemExit(f"{source_key}: model did not report the exact full transcript word count.")
               clips = parsed.get("clips", [])
               if len(clips) != 2:
-                  raise SystemExit(f"{source_key}: expected 2 clips, model returned {len(clips)}. Raw response retained for diagnosis.")
+                  raise SystemExit(f"{source_key}: expected 2 clips, model returned {len(clips)}.")
               for clip in clips:
                   start, end = float(clip["source_start_seconds"]), float(clip["source_end_seconds"])
                   duration = end - start
@@ -235,17 +299,17 @@ jobs:
                       raise SystemExit(f"{source_key}: invalid clip rank.")
               if clips[0]["rank"] != 1 or clips[1]["rank"] != 2:
                   raise SystemExit(f"{source_key}: clips must be ordered rank 1 then 2.")
-              (OUT / f"{source_key}-nemotron-raw.txt").write_text(text + "\n", encoding="utf-8")
+
               (OUT / f"{source_key}-nemotron-review.json").write_text(
                   json.dumps(parsed, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
               )
-              usage = envelope.get("usage", {})
+              usage = (envelope or {}).get("usage", {})
               return {
                   "source_key": source_key,
                   "video_id": meta["video_id"],
                   "transcript_word_count": len(words),
                   "returned_clips": len(clips),
-                  "model": envelope.get("model", MODEL),
+                  "model": (envelope or {}).get("model", MODEL),
                   "usage": usage,
                   "review_file": f"{source_key}-nemotron-review.json"
               }
