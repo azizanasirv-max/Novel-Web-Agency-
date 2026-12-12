@@ -1,0 +1,43 @@
+{
+  "schema_version": "1.0",
+  "component": "moment-engine-to-openshorts-handoff",
+  "status": "ready",
+  "source_video": "downloads/source-video.mp4",
+  "source_duration_seconds": 881.964,
+  "selection_limit": 1,
+  "selected_count": 1,
+  "editorial_authority": "Manual editorial selection from Whisper transcript and word-level timestamps; streaming visual continuity remains provisional until preview review.",
+  "transcription_source": {
+    "provider": "Whisper",
+    "artifact_run_id": 48981140702,
+    "word_count": 263,
+    "language": "en"
+  },
+  "clips": [
+    {
+      "clip_id": "robot_race_victory",
+      "rank": 1,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 679.88,
+      "source_end_seconds": 722.02,
+      "duration_seconds": 42.14,
+      "title": "He Races the Fastest Robot in the World",
+      "opening_quote": "Did I not robot in the world, baby?",
+      "ending_quote": "I told y'all.",
+      "editorial_reason": "The transcript brackets a robot-race payoff: an apparent race interval followed by the streamer celebrating that he won. The long transcript gap likely contains the race action; visual continuity must be checked in the rendered preview.",
+      "final_score": 0,
+      "boundary_validation": {
+        "status": "pass",
+        "method": "Whisper word timestamps and manual transcript review",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Opening transcription confidence is low and the interval contains a long speech gap. Treat spoken wording and visual continuity as provisional until preview inspection."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    }
+  ]
+}
