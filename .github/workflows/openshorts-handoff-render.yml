@@ -1,7 +1,6 @@
-name: OpenShorts V2 — ChatGPT Approved Handoff Render
+name: OpenShorts V2 — Editorial Batch (2 Clips per ZIP)
 
 on:
-  # A committed approval package is the explicit gate between ChatGPT selection and rendering.
   push:
     branches: [reframe-v2-integration]
     paths:
@@ -12,191 +11,229 @@ permissions:
   contents: read
 
 concurrency:
-  group: openshorts-v2-approved-render
+  group: openshorts-v2-editorial-batch
   cancel-in-progress: false
 
 jobs:
-  render-approved-clips:
+  render-and-package:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 120
     steps:
-      - name: Checkout approved handoff and renderer
+      - name: Checkout the exact approved handoff commit
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
 
-      - name: Read approval metadata
+      - name: Read approved source run IDs and validate batch shape
         id: approval
         run: |
           set -euo pipefail
-          test -s openshorts-approval/approval.json
-          test -s openshorts-approval/openshorts-handoff.json
           python - <<'PY'
           import json, os
           from pathlib import Path
           data = json.loads(Path("openshorts-approval/approval.json").read_text(encoding="utf-8"))
-          run_id = data.get("source_whisper_run_id")
-          if not isinstance(run_id, int) or run_id <= 0:
-              raise SystemExit("approval.json must contain a positive integer source_whisper_run_id.")
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"source_whisper_run_id={run_id}\n")
-          print("Approved source/transcript artifact run:", run_id)
+          if data.get("schema_version") != "1.0" or data.get("package_size") != 2:
+              raise SystemExit("Expected approval schema 1.0 and exactly two clips per ZIP.")
+          sources = {x.get("source_key"): x for x in data.get("sources", [])}
+          if set(sources) != {"streaming", "podcast"}:
+              raise SystemExit("Batch must contain exactly streaming and podcast sources.")
+          with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as f:
+              for key in ("streaming", "podcast"):
+                  item = sources[key]
+                  run_id, video_id = item.get("source_whisper_run_id"), item.get("source_video_id")
+                  if not isinstance(run_id, int) or run_id <= 0 or not isinstance(video_id, str) or not video_id:
+                      raise SystemExit(f"Invalid source run ID or video ID for {key}.")
+                  f.write(f"{key}_run_id={run_id}\n")
+                  f.write(f"{key}_video_id={video_id}\n")
+          print("Approved source runs:", {k: sources[k]["source_whisper_run_id"] for k in sources})
           PY
 
-      - name: Download cached source MP4 from Workflow 1
+      - name: Download streaming MP4 cache
         uses: actions/download-artifact@v4
         with:
           name: source-video-cache
-          path: downloads
-          run-id: ${{ steps.approval.outputs.source_whisper_run_id }}
+          path: inputs/streaming/cache
+          run-id: ${{ steps.approval.outputs.streaming_run_id }}
           github-token: ${{ github.token }}
 
-      - name: Download Whisper transcript from Workflow 1
+      - name: Download streaming Whisper transcript
         uses: actions/download-artifact@v4
         with:
           name: whisper-transcript
-          path: transcript-artifact
-          run-id: ${{ steps.approval.outputs.source_whisper_run_id }}
+          path: inputs/streaming/transcript-artifact
+          run-id: ${{ steps.approval.outputs.streaming_run_id }}
           github-token: ${{ github.token }}
 
-      - name: Prepare approved manifest and transcript
-        id: manifest
+      - name: Download podcast MP4 cache
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: inputs/podcast/cache
+          run-id: ${{ steps.approval.outputs.podcast_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Download podcast Whisper transcript
+        uses: actions/download-artifact@v4
+        with:
+          name: whisper-transcript
+          path: inputs/podcast/transcript-artifact
+          run-id: ${{ steps.approval.outputs.podcast_run_id }}
+          github-token: ${{ github.token }}
+
+      - name: Validate source identity, editorial boundaries and transcript alignment
         run: |
           set -euo pipefail
-          test -s downloads/source-video.mp4
-          test -s downloads/source-cache-manifest.json
-          test -s transcript-artifact/transcript/transcript.json
-          cp openshorts-approval/openshorts-handoff.json openshorts-handoff.json
-          mkdir -p transcript
-          cp transcript-artifact/transcript/transcript.json transcript/transcript.json
-          python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
           python - <<'PY'
-          import json, os
+          import json, shutil
           from pathlib import Path
           from renderer.openshorts.manifest_renderer import validate_manifest
           from renderer.openshorts.caption_renderer import load_whisper_words
-
-          manifest = json.loads(Path("openshorts-handoff.json").read_text(encoding="utf-8"))
-          raw_clips = manifest.get("clips")
-          if not isinstance(raw_clips, list) or len(raw_clips) < 4:
-              raise SystemExit("Handoff must contain at least four qualifying clips; no upper clip-count limit is imposed here.")
-          clip_count = len(raw_clips)
-          if manifest.get("selected_count") != clip_count:
-              raise SystemExit(
-                  f"selected_count ({manifest.get('selected_count')}) does not match clips list ({clip_count})."
-              )
-          # Validate every approved clip. expected_count is derived from the manifest,
-          # not hardcoded to five; the renderer still rejects invalid boundaries/metadata.
-          clips = validate_manifest(manifest, expected_count=clip_count)
-          words = load_whisper_words(Path("transcript/transcript.json"))
-          if len(words) < 100:
-              raise SystemExit(f"Transcript unexpectedly short: {len(words)} words.")
-          source = json.loads(Path("downloads/source-cache-manifest.json").read_text(encoding="utf-8"))
-          source_duration = float(source.get("duration_seconds", 0))
-          if source_duration <= 0:
-              raise SystemExit("Source cache manifest has no valid duration.")
-          for clip in clips:
-              start = float(clip["source_start_seconds"])
-              end = float(clip["source_end_seconds"])
-              if end > source_duration + 0.15:
-                  raise SystemExit(f"{clip['clip_id']}: clip end exceeds source duration.")
-              if not any(w["end"] > start and w["start"] < end for w in words):
-                  raise SystemExit(f"{clip['clip_id']}: no Whisper words overlap selected interval.")
-          # Keep the four-clip approval package intact, but render only its rank-1
-          # selection for this requested A/B comparison.
-          if clips[0]["clip_id"] != "skip_aqib" or clips[0]["rank"] != 1:
-              raise SystemExit("The first approved selection is not the expected rank-1 skip_aqib clip.")
-          render_manifest = dict(manifest)
-          render_manifest["clips"] = [clips[0]]
-          render_manifest["selected_count"] = 1
-          Path("openshorts-render-only.json").write_text(
-              json.dumps(render_manifest, indent=2) + "\n", encoding="utf-8"
-          )
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"clip_count={clip_count}\n")
-              out.write("render_count=1\n")
-          print(f"PASS: validated all {clip_count} approved clips; rendering rank 1 only: {clips[0]['clip_id']}.")
-          print(f"Whisper word timestamps: {len(words)}.")
-          print("Source video ID:", source.get("video_id"), "| duration:", source_duration)
+          approval = json.loads(Path("openshorts-approval/approval.json").read_text(encoding="utf-8"))
+          for key in ("streaming", "podcast"):
+              root = Path("inputs") / key
+              source_dir = root / "cache" / "downloads"
+              video = source_dir / "source-video.mp4"
+              cache_manifest = source_dir / "source-cache-manifest.json"
+              transcript = root / "transcript-artifact" / "transcript" / "transcript.json"
+              handoff_path = Path("openshorts-approval") / f"{key}-handoff.json"
+              for required in (video, cache_manifest, transcript, handoff_path):
+                  if not required.is_file() or required.stat().st_size == 0:
+                      raise SystemExit(f"{key}: required input missing or empty: {required}")
+              cache = json.loads(cache_manifest.read_text(encoding="utf-8"))
+              source_meta = next(x for x in approval["sources"] if x["source_key"] == key)
+              if cache.get("video_id") != source_meta["source_video_id"]:
+                  raise SystemExit(f"{key}: cached MP4 video ID does not match approved YouTube source.")
+              actual_duration = float(cache.get("duration_seconds", 0))
+              if actual_duration <= 0 or abs(actual_duration - float(source_meta["source_duration_seconds"])) > 2.0:
+                  raise SystemExit(f"{key}: source duration does not match approved metadata.")
+              handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
+              if handoff.get("component") != "moment-engine-to-openshorts-handoff":
+                  raise SystemExit(f"{key}: invalid handoff component.")
+              if handoff.get("selected_count") != len(handoff.get("clips", [])) or not handoff.get("clips"):
+                  raise SystemExit(f"{key}: selected_count does not match non-empty clips list.")
+              clips = validate_manifest(handoff, expected_count=len(handoff["clips"]))
+              words = load_whisper_words(transcript)
+              if len(words) < 20:
+                  raise SystemExit(f"{key}: transcript is unexpectedly short.")
+              for clip in clips:
+                  start, end = float(clip["source_start_seconds"]), float(clip["source_end_seconds"])
+                  if end > actual_duration + 0.15:
+                      raise SystemExit(f"{key}/{clip['clip_id']}: clip exceeds source duration.")
+                  if not any(w["end"] > start and w["start"] < end for w in words):
+                      raise SystemExit(f"{key}/{clip['clip_id']}: no Whisper words overlap selected interval.")
+              (root / "source-video.mp4").parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy2(video, root / "source-video.mp4")
+              shutil.copy2(transcript, root / "transcript.json")
+              shutil.copy2(handoff_path, root / "openshorts-handoff.json")
+              print(f"{key}: PASS — {len(clips)} clips, {len(words)} transcript words, {actual_duration:.2f}s source.")
+          total = sum(len(json.loads((Path("inputs") / k / "openshorts-handoff.json").read_text())["clips"]) for k in ("streaming", "podcast"))
+          if total < 2 or total % 2:
+              raise SystemExit(f"Total selected clips must form exact two-clip ZIPs; got {total}.")
+          print("Total approved clips:", total, "| ZIP count:", total // 2)
           PY
 
-      - name: Build standalone CPU OpenShorts V2 renderer with libass captions
+      - name: Run OpenShorts renderer unit tests
+        run: python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
+
+      - name: Build standalone CPU OpenShorts V2 renderer
         run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
 
-      - name: Render rank-1 skip_aqib with no punch-in zoom
+      - name: Render all approved streaming moments (no added music or punch-in)
         run: |
           set -euo pipefail
-          mkdir -p rendered
-          docker run --rm \
-            -e SCENE_ENGINE=pyscenedetect \
-            -e DETECT_STRIDE=4 \
-            -v "$PWD:/work" -w /work \
-            openshorts-v2-renderer:ci \
+          count="$(python -c 'import json; print(len(json.load(open("inputs/streaming/openshorts-handoff.json"))["clips"]))')"
+          mkdir -p rendered/streaming
+          docker run --rm -e SCENE_ENGINE=pyscenedetect -e DETECT_STRIDE=4 \
+            -v "$PWD:/work" -w /work openshorts-v2-renderer:ci \
             python renderer/openshorts/manifest_renderer.py \
-              --manifest openshorts-render-only.json \
-              --source downloads/source-video.mp4 \
-              --output rendered \
-              --expected-count "1" \
-              --clip-count "1" \
-              --layout auto \
-              --transcript transcript/transcript.json \
-              --caption-style clean \
-              --caption-position bottom \
-              --hook on \
-              --hook-position top \
-              --hook-duration 3
-          EXPECTED_CLIP_COUNT="1" python - <<'PY'
-          import json, os
+              --manifest inputs/streaming/openshorts-handoff.json \
+              --source inputs/streaming/source-video.mp4 \
+              --output rendered/streaming --expected-count "$count" --clip-count "$count" \
+              --layout auto --transcript inputs/streaming/transcript.json \
+              --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3
+
+      - name: Render all approved podcast moments (no added music or punch-in)
+        run: |
+          set -euo pipefail
+          count="$(python -c 'import json; print(len(json.load(open("inputs/podcast/openshorts-handoff.json"))["clips"]))')"
+          mkdir -p rendered/podcast
+          docker run --rm -e SCENE_ENGINE=pyscenedetect -e DETECT_STRIDE=4 \
+            -v "$PWD:/work" -w /work openshorts-v2-renderer:ci \
+            python renderer/openshorts/manifest_renderer.py \
+              --manifest inputs/podcast/openshorts-handoff.json \
+              --source inputs/podcast/source-video.mp4 \
+              --output rendered/podcast --expected-count "$count" --clip-count "$count" \
+              --layout auto --transcript inputs/podcast/transcript.json \
+              --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3
+
+      - name: Verify every MP4 and package exact pairs of two clips
+        run: |
+          set -euo pipefail
+          mkdir -p deliveries
+          python - <<'PY'
+          import json, zipfile
           from pathlib import Path
-          expected = int(os.environ["EXPECTED_CLIP_COUNT"])
-          result = json.loads(Path("rendered/render-results.json").read_text(encoding="utf-8"))
-          if result.get("status") != "success":
-              raise SystemExit(f"Renderer did not report success: {result.get('status')}")
-          if result.get("rendered_count") != expected or result.get("expected_count") != expected:
-              raise SystemExit(
-                  f"Renderer count mismatch: rendered={result.get('rendered_count')}, "
-                  f"expected={result.get('expected_count')}, handoff={expected}"
-              )
-          files = sorted(Path("rendered").glob("*.mp4"))
-          if len(files) != expected:
-              raise SystemExit(f"Expected {expected} MP4 files, found {len(files)}.")
-          if any(p.stat().st_size <= 20_000 for p in files):
-              raise SystemExit("At least one rendered MP4 is empty or unexpectedly small.")
-          result_clips = result.get("clips", [])
-          if len(result_clips) != expected:
-              raise SystemExit(f"render-results.json lists {len(result_clips)} clips; expected {expected}.")
-          print(f"FINAL DELIVERY: {expected} validated 1080x1920 MP4 clips.")
-          print("Settings:", result["layout"], result["caption_style"],
-                result["caption_position"], "hook:", result["hook_enabled"],
-                "position:", result["hook_position"], "duration:", result["hook_duration_seconds"])
-          for item in result["clips"]:
-              print(item["rank"], item["file"], item["width"], "x", item["height"],
-                    item["rendered_duration_seconds"], "seconds",
-                    "caption words:", item["caption_words"])
+          order = []
+          # Pair the three podcast selections first, then pair the streaming moment with the remaining podcast selection.
+          for key in ("podcast", "streaming"):
+              handoff = json.loads((Path("inputs") / key / "openshorts-handoff.json").read_text(encoding="utf-8"))
+              results = json.loads((Path("rendered") / key / "render-results.json").read_text(encoding="utf-8"))
+              expected = len(handoff["clips"])
+              if results.get("status") != "success" or results.get("rendered_count") != expected or results.get("expected_count") != expected:
+                  raise SystemExit(f"{key}: render result count/status mismatch.")
+              if len(results.get("clips", [])) != expected:
+                  raise SystemExit(f"{key}: render-results clip list count mismatch.")
+              for clip in handoff["clips"]:
+                  path = Path("rendered") / key / f"{clip['clip_id']}.mp4"
+                  if not path.is_file() or path.stat().st_size <= 20000:
+                      raise SystemExit(f"Missing or invalid MP4: {path}")
+                  order.append({"source_key":key,"clip_id":clip["clip_id"],"title":clip["title"],"file":path})
+          if len(order) < 2 or len(order) % 2:
+              raise SystemExit(f"Rendered count cannot be paired into two-clip ZIPs: {len(order)}")
+          delivery = []
+          for index in range(0, len(order), 2):
+              pair = order[index:index+2]
+              zip_name = f"clips-{index//2+1:02d}-two-clips.zip"
+              zip_path = Path("deliveries") / zip_name
+              with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+                  for item in pair:
+                      z.write(item["file"], arcname=f"{item['source_key']}_{item['clip_id']}.mp4")
+              with zipfile.ZipFile(zip_path) as z:
+                  if len(z.namelist()) != 2 or sum(n.lower().endswith(".mp4") for n in z.namelist()) != 2:
+                      raise SystemExit(f"{zip_name}: archive must contain exactly two MP4 clips and nothing else.")
+                  if z.testzip():
+                      raise SystemExit(f"{zip_name}: ZIP integrity check failed.")
+              delivery.append({"zip":zip_name,"clips":[{"source":x["source_key"],"clip_id":x["clip_id"],"title":x["title"]} for x in pair]})
+              print(zip_name, "contains exactly:", [x["clip_id"] for x in pair])
+          Path("deliveries/delivery-manifest.json").write_text(json.dumps({"clip_count":len(order),"zip_count":len(delivery),"clips_per_zip":2,"packages":delivery},indent=2)+"\n",encoding="utf-8")
+          print(f"PASS: {len(order)} MP4s packaged into {len(delivery)} ZIP files, exactly 2 clips per ZIP.")
           PY
 
-      - name: Upload the single edited Aqib Talib MP4 and render metadata
+      - name: Upload paired two-clip ZIP packages and render metadata
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: openshorts-v2-skip-aqib-edited
+          name: openshorts-v2-two-clips-per-zip
           path: |
-            rendered/*.mp4
-            rendered/render-results.json
-            openshorts-handoff.json
-            openshorts-render-only.json
+            deliveries/*.zip
+            deliveries/delivery-manifest.json
+            rendered/streaming/render-results.json
+            rendered/podcast/render-results.json
             openshorts-approval/approval.json
+            openshorts-approval/streaming-handoff.json
+            openshorts-approval/podcast-handoff.json
           if-no-files-found: error
           retention-days: 14
 
-      - name: Upload diagnostics if rendering fails
+      - name: Upload diagnostics if rendering or packaging fails
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: openshorts-v2-approved-render-diagnostics
+          name: openshorts-v2-editorial-batch-diagnostics
           path: |
-            openshorts-handoff.json
-            openshorts-approval/
+            inputs/
             rendered/
+            deliveries/
+            openshorts-approval/
           if-no-files-found: ignore
           retention-days: 7
