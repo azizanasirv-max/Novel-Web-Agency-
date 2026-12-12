@@ -1,0 +1,234 @@
+name: Publish Four Shorts Now (Schedule & Chill)
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - ".github/workflows/publish-four-now.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: schedule-chill-publish-four-now
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Publish the four already-scheduled Shorts and verify YouTube delivery
+        env:
+          SCHEDULENCHILL_API_KEY: ${{ secrets.SCHEDULENCHILL_API_KEY }}
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check requests
+          python - <<'PY'
+          import json, os, time, requests
+
+          ENDPOINT = "https://schedulenchill.com/mcp"
+          TARGETS = [
+              (18078, 681, "Double Coverage", "Aqib Talib Deserved More Respect"),
+              (18079, 681, "Double Coverage", "Skip Compares Bo Nix to Tim Tebow"),
+              (18080, 682, "Core Boys", "70+ Languages, in Real Time"),
+              (18081, 682, "Core Boys", "Gemini Knows It's a Statue"),
+          ]
+          key = os.environ.get("SCHEDULENCHILL_API_KEY", "").strip()
+          if not key:
+              raise SystemExit("Missing GitHub secret SCHEDULENCHILL_API_KEY.")
+
+          base_headers = {
+              "Authorization": "Bearer " + key,
+              "Content-Type": "application/json",
+              "Accept": "application/json, text/event-stream",
+              "MCP-Protocol-Version": "2025-03-26",
+          }
+          session = requests.Session()
+          session_id = None
+          request_id = 1
+
+          def rpc(payload):
+              global session_id
+              headers = dict(base_headers)
+              if session_id:
+                  headers["MCP-Session-Id"] = session_id
+              response = session.post(ENDPOINT, headers=headers, json=payload, timeout=(25, 90))
+              response.raise_for_status()
+              if response.headers.get("MCP-Session-Id"):
+                  session_id = response.headers["MCP-Session-Id"]
+              body = response.text.strip()
+              if not body:
+                  return {}
+              if "text/event-stream" in response.headers.get("Content-Type", ""):
+                  data_lines = [line[5:].strip() for line in body.splitlines() if line.startswith("data:")]
+                  if not data_lines:
+                      raise RuntimeError("Schedule & Chill returned an empty event stream.")
+                  return json.loads(data_lines[-1])
+              return response.json()
+
+          def unwrap(result):
+              payload = result.get("result", {})
+              if result.get("error"):
+                  raise RuntimeError("MCP error: " + json.dumps(result["error"])[:1200])
+              if payload.get("isError"):
+                  raise RuntimeError("Tool error: " + json.dumps(payload)[:1600])
+              for item in payload.get("content", []):
+                  if item.get("type") == "text":
+                      try:
+                          return json.loads(item["text"])
+                      except Exception:
+                          pass
+              return payload.get("structuredContent", {})
+
+          def call(name, args):
+              global request_id
+              result = rpc({
+                  "jsonrpc": "2.0",
+                  "id": request_id,
+                  "method": "tools/call",
+                  "params": {"name": name, "arguments": args},
+              })
+              request_id += 1
+              return unwrap(result)
+
+          initialized = rpc({
+              "jsonrpc": "2.0",
+              "id": request_id,
+              "method": "initialize",
+              "params": {
+                  "protocolVersion": "2025-03-26",
+                  "capabilities": {},
+                  "clientInfo": {"name": "github-actions-publish-four", "version": "1.0"},
+              },
+          })
+          request_id += 1
+          if initialized.get("error"):
+              raise SystemExit("Schedule & Chill MCP initialization failed.")
+          headers = dict(base_headers)
+          if session_id:
+              headers["MCP-Session-Id"] = session_id
+          session.post(
+              ENDPOINT,
+              headers=headers,
+              json={"jsonrpc": "2.0", "method": "notifications/initialized"},
+              timeout=25,
+          ).raise_for_status()
+
+          tools_result = rpc({
+              "jsonrpc": "2.0",
+              "id": request_id,
+              "method": "tools/list",
+              "params": {},
+          })
+          request_id += 1
+          available = {
+              tool["name"]
+              for tool in tools_result.get("result", {}).get("tools", [])
+          }
+          for required in ("get_accounts", "get_post", "publish_now", "retry_post"):
+              if required not in available:
+                  raise SystemExit("Required Schedule & Chill tool unavailable: " + required)
+
+          accounts_result = call("get_accounts", {})
+          accounts = accounts_result.get("accounts", [])
+          expected_accounts = {
+              681: "Open Mic Moments",
+              682: "Stream Frenzy",
+          }
+          for account_id, expected_name in expected_accounts.items():
+              account = next((a for a in accounts if a.get("id") == account_id), None)
+              if (
+                  not account
+                  or account.get("account_name") != expected_name
+                  or account.get("platform") != "youtube"
+                  or not account.get("is_active")
+              ):
+                  raise SystemExit(
+                      f"Account preflight failed for {expected_name} (id {account_id})."
+                  )
+          print("[ACCOUNTS_OK] Both expected YouTube accounts are active.")
+
+          # Read and validate all four posts before sending any publish request.
+          states = {}
+          for post_id, account_id, channel_name, title in TARGETS:
+              post = call("get_post", {"post_id": post_id})
+              if not post or post.get("deleted_at"):
+                  raise SystemExit(f"Post {post_id} is missing or deleted.")
+              if post.get("status") not in ("scheduled", "published", "failed"):
+                  raise SystemExit(
+                      f"Post {post_id} has unexpected state {post.get('status')!r}; refusing."
+                  )
+              records = [
+                  item for item in (post.get("per_account") or [])
+                  if item.get("account_id") == account_id
+              ]
+              if len(records) != 1:
+                  raise SystemExit(
+                      f"Post {post_id} is not attached exactly once to account {account_id}."
+                  )
+              channel = records[0]
+              approval = str(channel.get("approval", "")).lower().replace(" ", "_")
+              if approval in ("pending", "required", "rejected", "denied"):
+                  raise SystemExit(
+                      f"Post {post_id} approval state is {approval}; will not bypass approval."
+                  )
+              actual_status = str(channel.get("status", "")).lower()
+              outcome = str(post.get("outcome", post.get("status", ""))).lower()
+              states[post_id] = (actual_status, outcome, channel_name, title)
+              print(
+                  f"[PREFLIGHT] id={post_id} channel={channel_name} title={title!r} "
+                  f"post_status={post.get('status')} outcome={outcome} "
+                  f"channel_status={actual_status} approval={approval or 'not specified'}"
+              )
+
+          # Publish immediately; never recreate or alter any of the other queued posts.
+          for post_id, account_id, channel_name, title in TARGETS:
+              status, outcome, _, _ = states[post_id]
+              if status == "published" or outcome == "published":
+                  print(f"[ALREADY_PUBLISHED] {post_id}; no duplicate publish request.")
+              elif status == "publishing":
+                  print(f"[ALREADY_PUBLISHING] {post_id}; waiting for current attempt.")
+              elif status == "failed" or outcome in ("failed", "partial"):
+                  result = call("retry_post", {"post_id": post_id})
+                  print(f"[RETRY_REQUESTED] id={post_id} result={json.dumps(result)[:1200]}")
+              else:
+                  result = call("publish_now", {"post_id": post_id})
+                  print(f"[PUBLISH_NOW_REQUESTED] id={post_id} channel={channel_name} result={json.dumps(result)[:1200]}")
+
+          # Per-account status is authoritative. Poll until all four are terminal.
+          deadline = time.time() + 720
+          final = {}
+          while time.time() < deadline:
+              unfinished = []
+              for post_id, account_id, channel_name, title in TARGETS:
+                  post = call("get_post", {"post_id": post_id})
+                  record = next(
+                      (item for item in (post.get("per_account") or [])
+                       if item.get("account_id") == account_id),
+                      {},
+                  )
+                  status = str(record.get("status", "unknown")).lower()
+                  url = record.get("platform_url")
+                  error = record.get("error_message") or post.get("error_message")
+                  final[post_id] = (status, channel_name, title, url, error)
+                  print(
+                      f"[VERIFY] id={post_id} channel={channel_name} status={status} "
+                      f"url={url or 'none'} error={error or 'none'}"
+                  )
+                  if status in ("pending", "publishing", "unknown", ""):
+                      unfinished.append(post_id)
+              if not unfinished:
+                  break
+              time.sleep(15)
+
+          published = [pid for pid, value in final.items() if value[0] == "published"]
+          failed = [pid for pid, value in final.items() if value[0] in ("failed", "blocked")]
+          pending = [pid for pid, value in final.items() if value[0] not in ("published", "failed", "blocked")]
+          print(f"[FINAL] published={published} failed={failed} still_pending={pending}")
+          if len(published) != 4 or failed or pending:
+              raise SystemExit("Not all four Shorts are confirmed published. Inspect [VERIFY] errors.")
+          print("[SUCCESS] All four Shorts are confirmed published to YouTube.")
+          PY
