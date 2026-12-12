@@ -105,7 +105,6 @@ jobs:
                   raise SystemExit(f"{clip['clip_id']}: no Whisper words overlap selected interval.")
           # Keep the four-clip approval package intact, but render only its rank-1
           # selection for this requested A/B comparison.
-          # Retry is triggered by this workflow-file update after manifest JSON fix.
           if clips[0]["clip_id"] != "skip_aqib" or clips[0]["rank"] != 1:
               raise SystemExit("The first approved selection is not the expected rank-1 skip_aqib clip.")
           render_manifest = dict(manifest)
@@ -125,15 +124,13 @@ jobs:
       - name: Build standalone CPU OpenShorts V2 renderer with libass captions
         run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
 
-      - name: Render only rank-1 skip_aqib with fixed preview settings
+      - name: Render rank-1 skip_aqib with no punch-in zoom
         run: |
           set -euo pipefail
           mkdir -p rendered
           docker run --rm \
             -e SCENE_ENGINE=pyscenedetect \
             -e DETECT_STRIDE=4 \
-            -e PUNCH_IN=1 \
-            -e PUNCH_IN_ZOOM=1.08 \
             -v "$PWD:/work" -w /work \
             openshorts-v2-renderer:ci \
             python renderer/openshorts/manifest_renderer.py \
