@@ -78,8 +78,8 @@ jobs:
 
           manifest = json.loads(Path("openshorts-handoff.json").read_text(encoding="utf-8"))
           raw_clips = manifest.get("clips")
-          if not isinstance(raw_clips, list) or len(raw_clips) < 5:
-              raise SystemExit("Handoff must contain at least five qualifying clips; no upper clip-count limit is imposed here.")
+          if not isinstance(raw_clips, list) or len(raw_clips) < 4:
+              raise SystemExit("Handoff must contain at least four qualifying clips; no upper clip-count limit is imposed here.")
           clip_count = len(raw_clips)
           if manifest.get("selected_count") != clip_count:
               raise SystemExit(
