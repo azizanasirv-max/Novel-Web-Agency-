@@ -66,8 +66,20 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
             raise ValueError(f"Clip {clip_id}: invalid source timestamps") from exc
         if start < 0 or end <= start or abs((end - start) - duration) > 0.15:
             raise ValueError(f"Clip {clip_id}: inconsistent source interval/duration")
-        if not 30.0 <= duration <= 50.0:
-            raise ValueError(f"Clip {clip_id}: duration outside the 30-50s Shorts target range")
+        profile = clip.get("editorial_profile", manifest.get("editorial_profile", "shorts"))
+        limits = {
+            "shorts": (30.0, 50.0),
+            "podcast": (30.0, 59.0),
+            "action": (1.0, 120.0),
+        }
+        if profile not in limits:
+            raise ValueError(f"Clip {clip_id}: unsupported editorial_profile {profile!r}")
+        minimum, maximum = limits[profile]
+        if not minimum <= duration <= maximum:
+            raise ValueError(
+                f"Clip {clip_id}: duration outside the {profile} range "
+                f"{minimum:g}-{maximum:g}s"
+            )
         if clip.get("boundary_validation", {}).get("status") != "pass":
             raise ValueError(f"Clip {clip_id}: deterministic boundary validation did not pass")
         render = clip.get("render", {})
@@ -147,8 +159,8 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-ss", f"{start:.3f}", "-i", str(source_path),
                 "-t", f"{duration:.3f}", "-map", "0:v:0", "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
                 "-movflags", "+faststart", str(segment),
             ])
             if not segment.is_file() or segment.stat().st_size < 20_000:
@@ -202,8 +214,8 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                         "-i", str(final_path),
                         "-vf", f"subtitles=filename={ass_path}:fontsdir=/usr/share/fonts/truetype/dejavu",
                         "-map", "0:v:0", "-map", "0:a?",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "18",
-                        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+                        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
                         "-movflags", "+faststart", str(captioned_path),
                     ])
                     if not captioned_path.is_file() or captioned_path.stat().st_size < 20_000:
