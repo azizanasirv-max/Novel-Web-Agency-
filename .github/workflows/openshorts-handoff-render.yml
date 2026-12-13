@@ -158,7 +158,7 @@ jobs:
               --output rendered/streaming --expected-count "$count" --clip-count "$count" \
               --layout auto --transcript inputs/streaming/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
-              --video-crf 20 --video-preset medium --audio-bitrate 128k
+              --video-crf 21 --video-preset medium --audio-bitrate 128k
 
       - name: Render all approved podcast moments (no added music or punch-in)
         run: |
@@ -173,7 +173,7 @@ jobs:
               --output rendered/podcast --expected-count "$count" --clip-count "$count" \
               --layout auto --transcript inputs/podcast/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
-              --video-crf 20 --video-preset medium --audio-bitrate 128k
+              --video-crf 21 --video-preset medium --audio-bitrate 128k
 
       - name: Verify every MP4 and package exact pairs of two clips
         run: |
@@ -183,7 +183,7 @@ jobs:
           import json, zipfile
           from pathlib import Path
           order = []
-          # Pair the three podcast selections first, then pair the streaming moment with the remaining podcast selection.
+          # Pair the two podcast selections together, then pair the two streaming moments together.
           for key in ("podcast", "streaming"):
               handoff = json.loads((Path("inputs") / key / "openshorts-handoff.json").read_text(encoding="utf-8"))
               results = json.loads((Path("rendered") / key / "render-results.json").read_text(encoding="utf-8"))
