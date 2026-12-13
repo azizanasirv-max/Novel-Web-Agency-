@@ -2,6 +2,7 @@ import unittest
 import sys
 from unittest.mock import patch
 from renderer.openshorts.manifest_renderer import validate_manifest, build_source_caption_filter
+from renderer.openshorts.caption_renderer import build_ass
 
 
 def clip(rank, clip_id=None, duration=40.0):
@@ -165,6 +166,19 @@ class SourceCaptionCleanupTests(unittest.TestCase):
         self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "delogo-bottom")
         self.assertEqual(render.call_args.kwargs["source_caption_band_height"], 0.16)
         self.assertEqual(render.call_args.kwargs["source_caption_band_top"], 0.78)
+
+
+    def test_bottom_replacement_captions_are_lifted_from_frame_edge(self):
+        words = [{"text": "Only", "start": 0.0, "end": 0.2}, {"text": "our", "start": 0.2, "end": 0.4}, {"text": "captions", "start": 0.4, "end": 0.8}]
+        ass = build_ass(words, caption_position="bottom", hook_enabled=False)
+        caption_style = next(line for line in ass.splitlines() if line.startswith("Style: Caption,"))
+        self.assertTrue(caption_style.endswith(",260,1"))
+
+    def test_center_replacement_caption_margin_remains_balanced(self):
+        words = [{"text": "Our", "start": 0.0, "end": 0.2}, {"text": "captions", "start": 0.2, "end": 0.5}]
+        ass = build_ass(words, caption_position="center", hook_enabled=False)
+        caption_style = next(line for line in ass.splitlines() if line.startswith("Style: Caption,"))
+        self.assertTrue(caption_style.endswith(",180,1"))
 
 if __name__ == "__main__":
     unittest.main()
