@@ -4,40 +4,33 @@
   "status": "ready",
   "source_video": "downloads/source-video.mp4",
   "source_duration_seconds": 881.964,
-  "selection_limit": 1,
-  "selected_count": 1,
-  "editorial_authority": "Manual editorial selection from Whisper transcript and word-level timestamps; streaming visual continuity remains provisional until preview review.",
-  "transcription_source": {
-    "provider": "Whisper",
-    "artifact_run_id": 48981140702,
-    "word_count": 263,
-    "language": "en"
-  },
+  "editorial_profile": "action",
+  "selection_limit": 2,
+  "selected_count": 2,
+  "editorial_authority": "Manual editorial selection from existing Whisper transcript, exact word-level timestamps, and sampled video frames; complete opening and ending required.",
+  "transcription_source": {"provider":"Whisper","artifact_run_id":48981140702,"word_count":263,"language":"en"},
   "clips": [
     {
-      "clip_id": "robot_race_victory",
-      "rank": 1,
-      "source_video": "downloads/source-video.mp4",
-      "source_start_seconds": 679.88,
-      "source_end_seconds": 722.02,
-      "duration_seconds": 42.14,
-      "title": "He Races the Fastest Robot in the World",
-      "opening_quote": "Did I not robot in the world, baby?",
-      "ending_quote": "I told y'all.",
-      "editorial_reason": "The transcript brackets a robot-race payoff: an apparent race interval followed by the streamer celebrating that he won. The long transcript gap likely contains the race action; visual continuity must be checked in the rendered preview.",
-      "final_score": 0,
-      "boundary_validation": {
-        "status": "pass",
-        "method": "Whisper word timestamps and manual transcript review",
-        "opening_complete": true,
-        "ending_complete": true,
-        "notes": "Opening transcription confidence is low and the interval contains a long speech gap. Treat spoken wording and visual continuity as provisional until preview inspection."
-      },
-      "render": {
-        "engine": "OpenShorts Reframe V2",
-        "aspect_ratio": "9:16",
-        "input_is_source_segment": true
-      }
+      "clip_id":"robot_race_hype","rank":1,"source_video":"downloads/source-video.mp4",
+      "source_start_seconds":47.68,"source_end_seconds":60.24,"duration_seconds":12.56,"editorial_profile":"action",
+      "title":"IShowSpeed: It Be Usain Bolt Time",
+      "opening_quote":"It be Usain Bolt time.","ending_quote":"All right, Ted, are y'all ready?",
+      "transcript_excerpt":"It be Usain Bolt time. Oh, my God. Oh, my God. Okay, Ted. All right, Ted, are y'all ready? All right, Ted, are y'all ready?",
+      "editorial_reason":"Compact high-energy setup: Speed reacts to the robot and calls out the race before the event begins. Sampled frames show Speed, the robot and the crowd together.",
+      "final_score":0,
+      "boundary_validation":{"status":"pass","method":"Manual transcript review with exact Whisper word-level timestamp alignment","opening_complete":true,"ending_complete":true,"notes":"Starts and ends on exact Whisper word boundaries. This is a teaser/setup moment, not the race itself."},
+      "render":{"engine":"OpenShorts Reframe V2","aspect_ratio":"9:16","input_is_source_segment":true}
+    },
+    {
+      "clip_id":"robot_race_victory_celebration","rank":2,"source_video":"downloads/source-video.mp4",
+      "source_start_seconds":717.32,"source_end_seconds":760.05,"duration_seconds":42.73,"editorial_profile":"action",
+      "title":"IShowSpeed Celebrates Beating the Robot",
+      "opening_quote":"Let's go, bro. I won out.","ending_quote":"I appreciate that.",
+      "transcript_excerpt":"Let's go, bro. I won out. See, oh god, I won. Let's get it, bro. I told y'all. I love you bro. I appreciate that.",
+      "editorial_reason":"The transcript contains Speed's victory declaration and thanks to a fan; sampled frames show the medal, Speed celebrating and interacting with the crowd. This is the post-race payoff, not the race footage itself.",
+      "final_score":0,
+      "boundary_validation":{"status":"pass","method":"Manual transcript review with exact Whisper word-level timestamp alignment","opening_complete":true,"ending_complete":true,"notes":"Sparse speech but opening and ending are word-aligned; sampled frames support the post-race celebration context."},
+      "render":{"engine":"OpenShorts Reframe V2","aspect_ratio":"9:16","input_is_source_segment":true}
     }
   ]
 }
