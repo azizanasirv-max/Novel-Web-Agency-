@@ -109,9 +109,11 @@ class HandoffContractTests(unittest.TestCase):
 
 
 class SourceCaptionCleanupTests(unittest.TestCase):
-    def test_default_delogo_filter_targets_configured_bottom_band(self):
-        value = build_source_caption_filter("delogo-bottom", 0.16, 0.78, 1920, 1080)
-        self.assertEqual(value, "delogo=x=0:y=842:w=1920:h=172:show=0")
+    def test_default_blur_filter_targets_configured_bottom_band(self):
+        value = build_source_caption_filter("blur-bottom", 0.16, 0.78, 1920, 1080)
+        self.assertIn("boxblur=40:20", value)
+        self.assertIn("crop=iw:172:0:842", value)
+        self.assertIn("overlay=0:842", value)
 
     def test_none_disables_source_cleanup(self):
         self.assertIsNone(build_source_caption_filter("none", 0.16, 0.78, 1920, 1080))
@@ -163,7 +165,7 @@ class SourceCaptionCleanupTests(unittest.TestCase):
             with patch("renderer.openshorts.manifest_renderer.render_manifest") as render:
                 from renderer.openshorts.manifest_renderer import main
                 self.assertEqual(main(), 0)
-        self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "delogo-bottom")
+        self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "blur-bottom")
         self.assertEqual(render.call_args.kwargs["source_caption_band_height"], 0.16)
         self.assertEqual(render.call_args.kwargs["source_caption_band_top"], 0.78)
 

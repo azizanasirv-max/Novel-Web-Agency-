@@ -195,13 +195,13 @@ jobs:
               expected = len(handoff["clips"])
               if results.get("status") != "success" or results.get("rendered_count") != expected or results.get("expected_count") != expected:
                   raise SystemExit(f"{key}: render result count/status mismatch.")
-              if results.get("source_caption_cleanup") != "delogo-bottom":
-                  raise SystemExit(f"{key}: source 16:9 captions were not cleaned before reframing.")
+              if results.get("source_caption_cleanup") != "blur-bottom":
+                  raise SystemExit(f"{key}: universal strong lower-band blur was not applied before reframing.")
               if len(results.get("clips", [])) != expected:
                   raise SystemExit(f"{key}: render-results clip list count mismatch.")
               for rendered_clip in results["clips"]:
-                  if rendered_clip.get("source_caption_cleanup") != "delogo-bottom":
-                      raise SystemExit(f"{key}/{rendered_clip.get('clip_id')}: missing source-caption cleanup metadata.")
+                  if rendered_clip.get("source_caption_cleanup") != "blur-bottom":
+                      raise SystemExit(f"{key}/{rendered_clip.get('clip_id')}: missing universal blur metadata.")
                   if rendered_clip.get("caption_style") != "clean" or rendered_clip.get("caption_position") != "bottom":
                       raise SystemExit(f"{key}/{rendered_clip.get('clip_id')}: replacement captions are not configured.")
               for clip in handoff["clips"]:
