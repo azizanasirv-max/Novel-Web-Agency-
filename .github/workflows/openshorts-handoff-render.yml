@@ -1,6 +1,7 @@
 name: OpenShorts V2 — Editorial Batch (2 Clips per ZIP)
 
 on:
+  workflow_dispatch:
   push:
     branches: [reframe-v2-integration]
     paths:
