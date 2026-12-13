@@ -1,5 +1,5 @@
 import unittest
-from renderer.openshorts.manifest_renderer import validate_manifest
+from renderer.openshorts.manifest_renderer import validate_manifest, build_source_caption_filter
 
 
 def clip(rank, clip_id=None, duration=40.0):
@@ -103,6 +103,32 @@ class HandoffContractTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "incompatible render metadata"):
             validate_manifest(value, 5)
 
+
+
+class SourceCaptionCleanupTests(unittest.TestCase):
+    def test_default_delogo_filter_targets_configured_bottom_band(self):
+        value = build_source_caption_filter("delogo-bottom", 0.16, 0.78, 1920, 1080)
+        self.assertEqual(value, "delogo=x=0:y=842:w=1920:h=172:show=0")
+
+    def test_none_disables_source_cleanup(self):
+        self.assertIsNone(build_source_caption_filter("none", 0.16, 0.78, 1920, 1080))
+
+    def test_blur_fallback_is_localized_to_band(self):
+        value = build_source_caption_filter("blur-bottom", 0.16, 0.78, 1920, 1080)
+        self.assertIn("crop=iw:172:0:842", value)
+        self.assertIn("overlay=0:842", value)
+
+    def test_rejects_band_that_could_cover_too_much_picture(self):
+        with self.assertRaisesRegex(ValueError, "band height"):
+            build_source_caption_filter("delogo-bottom", 0.30, 0.70, 1920, 1080)
+
+    def test_rejects_band_outside_frame(self):
+        with self.assertRaisesRegex(ValueError, "band top"):
+            build_source_caption_filter("delogo-bottom", 0.20, 0.90, 1920, 1080)
+
+    def test_requires_real_source_dimensions(self):
+        with self.assertRaisesRegex(ValueError, "frame dimensions"):
+            build_source_caption_filter("delogo-bottom", 0.16, 0.78, None, 1080)
 
 if __name__ == "__main__":
     unittest.main()
