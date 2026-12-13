@@ -20,21 +20,53 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Download the existing cached MP4 (no YouTube download)
-        uses: actions/download-artifact@v4
-        with:
-          name: source-video-cache
-          path: cached-source
-          run-id: 48981140702
-          github-token: \${{ github.token }}
+      - name: Download existing artifacts through GitHub REST API (built-in token only)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p cached-source cached-transcript downloads
 
-      - name: Download the matching existing Whisper transcript
-        uses: actions/download-artifact@v4
-        with:
-          name: whisper-transcript
-          path: cached-transcript
-          run-id: 48981140702
-          github-token: \${{ github.token }}
+          download_artifact() {
+            local artifact_id="$1"
+            local output_zip="$2"
+            local expected_name="$3"
+            local headers location
+
+            echo "[ARTIFACT] Requesting $expected_name (ID $artifact_id) from the existing source run."
+            headers="$(mktemp)"
+            curl --fail --silent --show-error \
+              --dump-header "$headers" --output /dev/null \
+              --header "Authorization: Bearer $GH_TOKEN" \
+              --header "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/${GITHUB_REPOSITORY}/actions/artifacts/$artifact_id/zip"
+
+            location="$(awk 'BEGIN{IGNORECASE=1} /^location:/ {sub(/^[^:]*:[[:space:]]*/, ""); sub(/\r$/, ""); print}' "$headers" | tail -n 1)"
+            rm -f "$headers"
+            if [ -z "$location" ]; then
+              echo "::error::GitHub did not return an artifact download redirect for $expected_name."
+              exit 1
+            fi
+
+            # The redirect is a short-lived signed download URL; no GitHub token is sent to it.
+            curl --fail --location --silent --show-error "$location" --output "$output_zip"
+            unzip -tq "$output_zip"
+            echo "[ARTIFACT] Downloaded and ZIP-validated $expected_name ($(stat -c%s "$output_zip") bytes)."
+          }
+
+          # First validate the small transcript artifact, then fetch the 625 MB MP4.
+          download_artifact "16619079542" "downloads/whisper-transcript.zip" "whisper-transcript"
+          unzip -q "downloads/whisper-transcript.zip" -d cached-transcript
+          TRANSCRIPT="$(find cached-transcript -type f -name 'transcript.json' -print -quit)"
+          test -n "$TRANSCRIPT" && test -s "$TRANSCRIPT"
+          echo "[ARTIFACT] Existing Whisper transcript is present and non-empty."
+
+          download_artifact "16619960603" "downloads/source-video-cache.zip" "source-video-cache"
+          unzip -q "downloads/source-video-cache.zip" -d cached-source
+          VIDEO="$(find cached-source -type f -name 'source-video.mp4' -print -quit)"
+          test -n "$VIDEO" && test -s "$VIDEO"
+          echo "[ARTIFACT] Existing cached MP4 is present and non-empty."
+          echo "[ARTIFACT] Both prior-run inputs are ready; no new token or secret was added."
 
       - name: Install FFmpeg and image-sheet dependency
         run: |
@@ -46,7 +78,7 @@ jobs:
 
       - name: Validate cached inputs and run Kimi visual moment selection
         env:
-          NVIDIA_API_KEY: \${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           NVIDIA_MODEL: moonshotai/kimi-k3.1-pro
         run: |
           set -euo pipefail
@@ -87,8 +119,6 @@ jobs:
           print(f"[INPUT] Video duration: {duration:.3f}s; transcript segments: {len(segments)}")
           print("[INPUT] No YouTube download and no transcription step will run.")
 
-          # Sample the complete video every 3 seconds. Each 120-second window is
-          # represented by one timestamp-labelled contact sheet for Kimi.
           frames_dir = out / "frames"
           frames_dir.mkdir(parents=True, exist_ok=True)
           subprocess.run([
@@ -101,8 +131,6 @@ jobs:
               raise SystemExit("FFmpeg extracted no visual frames.")
           print(f"[FRAMES] Extracted {len(frame_paths)} frames at approximately 3-second intervals.")
 
-          # Frames are indexed from the first source frame at t=0, then every 3s.
-          # Eight 120s windows cover this 14m42s source without retranscoding it.
           window_seconds = 120.0
           candidates = []
           window_reports = []
@@ -113,10 +141,7 @@ jobs:
               for seg in segments:
                   ss, ee = float(seg.get("start", 0)), float(seg.get("end", 0))
                   if ee >= start - 8 and ss <= end + 8:
-                      rows.append({
-                          "start": round(ss, 2), "end": round(ee, 2),
-                          "text": str(seg.get("text", ""))[:1200]
-                      })
+                      rows.append({"start": round(ss, 2), "end": round(ee, 2), "text": str(seg.get("text", ""))[:1200]})
               return rows
 
           def make_sheet(items, batch_index):
@@ -154,8 +179,7 @@ jobs:
                   ],
                   "required_json": {
                       "moments": [{
-                          "start_seconds": "number",
-                          "end_seconds": "number",
+                          "start_seconds": "number", "end_seconds": "number",
                           "visual_evidence": "what the frames visibly support",
                           "transcript_evidence": "relevant exact transcript phrase or empty string",
                           "editorial_reason": "why this is a strong clip",
@@ -175,8 +199,7 @@ jobs:
                           {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}}
                       ]}
                   ],
-                  "temperature": 0.1,
-                  "max_tokens": 2200,
+                  "temperature": 0.1, "max_tokens": 2200,
                   "response_format": {"type": "json_object"}
               }
               request = urllib.request.Request(
@@ -206,30 +229,21 @@ jobs:
 
           for batch_index, window_start in enumerate(range(0, math.ceil(duration), int(window_seconds)), 1):
               window_end = min(duration, window_start + window_seconds)
-              selected = []
-              for frame_index, frame_path in enumerate(frame_paths):
-                  ts = frame_index * 3.0
-                  if window_start <= ts < window_end:
-                      selected.append((ts, frame_path))
+              selected = [(i * 3.0, p) for i, p in enumerate(frame_paths) if window_start <= i * 3.0 < window_end]
               if not selected:
                   continue
               sheet = make_sheet(selected, batch_index)
               speech = transcript_for_window(window_start, window_end)
               print(f"[WINDOW {batch_index}] {window_start:.0f}-{window_end:.0f}s | {len(selected)} frames | {len(speech)} transcript segments", flush=True)
               analysis, usage = call_kimi(sheet, float(window_start), float(window_end), speech)
-              rows = analysis.get("moments", [])
               window_reports.append({
-                  "window_start_seconds": window_start,
-                  "window_end_seconds": window_end,
-                  "frame_count": len(selected),
-                  "transcript_segment_count": len(speech),
-                  "analysis": analysis,
-                  "usage": usage
+                  "window_start_seconds": window_start, "window_end_seconds": window_end,
+                  "frame_count": len(selected), "transcript_segment_count": len(speech),
+                  "analysis": analysis, "usage": usage
               })
-              for row in rows:
+              for row in analysis.get("moments", []):
                   try:
-                      s = float(row["start_seconds"])
-                      e = float(row["end_seconds"])
+                      s, e = float(row["start_seconds"]), float(row["end_seconds"])
                       confidence = float(row.get("confidence", 0))
                   except (KeyError, TypeError, ValueError):
                       continue
@@ -238,8 +252,7 @@ jobs:
                   if s < window_start - 3 or e > window_end + 3:
                       continue
                   candidates.append({
-                      "start_seconds": round(s, 3),
-                      "end_seconds": round(e, 3),
+                      "start_seconds": round(s, 3), "end_seconds": round(e, 3),
                       "duration_seconds": round(e - s, 3),
                       "visual_evidence": str(row.get("visual_evidence", "")),
                       "transcript_evidence": str(row.get("transcript_evidence", "")),
@@ -250,15 +263,11 @@ jobs:
                       "boundary_validation": "timestamp range valid; word-boundary review pending"
                   })
 
-          # Validate speech boundaries against the existing word-level Whisper data.
           words = []
           for seg in segments:
               for word in seg.get("words", []) or []:
                   try:
-                      words.append({
-                          "start": float(word["start"]), "end": float(word["end"]),
-                          "text": str(word.get("text", ""))
-                      })
+                      words.append({"start": float(word["start"]), "end": float(word["end"]), "text": str(word.get("text", ""))})
                   except (KeyError, TypeError, ValueError):
                       pass
           words.sort(key=lambda w: w["start"])
@@ -285,7 +294,6 @@ jobs:
                   "visual timestamp range validated; no transcript boundary adjustment applicable"
               )
 
-          # Remove near-duplicate selections while preserving the stronger candidate.
           candidates.sort(key=lambda x: (x["confidence"], x["duration_seconds"]), reverse=True)
           deduped = []
           for item in candidates:
@@ -301,20 +309,13 @@ jobs:
           deduped.sort(key=lambda x: x["start_seconds"])
 
           result = {
-              "schema_version": "1.0",
-              "provider": "NVIDIA NIM",
-              "model": model,
-              "source_video": video.name,
-              "source_duration_seconds": round(duration, 3),
-              "transcript_model": transcript.get("model"),
-              "transcript_word_count": transcript.get("word_count"),
-              "sampling_interval_seconds": 3,
-              "window_seconds": window_seconds,
-              "frames_extracted": len(frame_paths),
-              "windows_analyzed": len(window_reports),
+              "schema_version": "1.0", "provider": "NVIDIA NIM", "model": model,
+              "source_video": video.name, "source_duration_seconds": round(duration, 3),
+              "transcript_model": transcript.get("model"), "transcript_word_count": transcript.get("word_count"),
+              "sampling_interval_seconds": 3, "window_seconds": window_seconds,
+              "frames_extracted": len(frame_paths), "windows_analyzed": len(window_reports),
               "candidate_count_before_deduplication": len(candidates),
-              "selected_moment_count": len(deduped),
-              "selected_moments": deduped,
+              "selected_moment_count": len(deduped), "selected_moments": deduped,
               "window_reports": window_reports,
               "limitations": [
                   "Kimi saw timestamp-labelled still frames, not continuous video.",
@@ -322,8 +323,7 @@ jobs:
                   "Transcript word timestamps validate speech boundaries but do not independently prove visual action."
               ]
           }
-          (out / "kimi-real-video-moment-analysis.json").write_text(
-              json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+          (out / "kimi-real-video-moment-analysis.json").write_text(json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
           (out / "run-summary.txt").write_text(
               f"duration={duration:.3f}s\nframes={len(frame_paths)}\nwindows={len(window_reports)}\n"
               f"candidates={len(candidates)}\nselected={len(deduped)}\n", encoding="utf-8")
@@ -331,8 +331,7 @@ jobs:
           print(f"[RESULT] {len(deduped)} distinct timestamp-valid moment candidates selected.")
           for item in deduped:
               print(f"[MOMENT] {item['start_seconds']:.2f}-{item['end_seconds']:.2f}s "
-                    f"({item['duration_seconds']:.1f}s) {item['moment_type']} "
-                    f"confidence={item['confidence']:.2f}")
+                    f"({item['duration_seconds']:.1f}s) {item['moment_type']} confidence={item['confidence']:.2f}")
           PY
 
       - name: Upload real-video selection and visual evidence
