@@ -1,4 +1,6 @@
 import unittest
+import sys
+from unittest.mock import patch
 from renderer.openshorts.manifest_renderer import validate_manifest, build_source_caption_filter
 
 
@@ -129,6 +131,40 @@ class SourceCaptionCleanupTests(unittest.TestCase):
     def test_requires_real_source_dimensions(self):
         with self.assertRaisesRegex(ValueError, "frame dimensions"):
             build_source_caption_filter("delogo-bottom", 0.16, 0.78, None, 1080)
+
+
+    def test_cli_forwards_source_caption_cleanup_settings(self):
+        argv = [
+            "manifest_renderer.py",
+            "--manifest", "handoff.json",
+            "--source", "source.mp4",
+            "--output", "rendered",
+            "--source-caption-cleanup", "blur-bottom",
+            "--source-caption-band-height", "0.18",
+            "--source-caption-band-top", "0.76",
+        ]
+        with patch.object(sys, "argv", argv):
+            with patch("renderer.openshorts.manifest_renderer.render_manifest") as render:
+                from renderer.openshorts.manifest_renderer import main
+                self.assertEqual(main(), 0)
+        self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "blur-bottom")
+        self.assertEqual(render.call_args.kwargs["source_caption_band_height"], 0.18)
+        self.assertEqual(render.call_args.kwargs["source_caption_band_top"], 0.76)
+
+    def test_default_cleanup_is_enabled_for_source_video(self):
+        argv = [
+            "manifest_renderer.py",
+            "--manifest", "handoff.json",
+            "--source", "source.mp4",
+            "--output", "rendered",
+        ]
+        with patch.object(sys, "argv", argv):
+            with patch("renderer.openshorts.manifest_renderer.render_manifest") as render:
+                from renderer.openshorts.manifest_renderer import main
+                self.assertEqual(main(), 0)
+        self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "delogo-bottom")
+        self.assertEqual(render.call_args.kwargs["source_caption_band_height"], 0.16)
+        self.assertEqual(render.call_args.kwargs["source_caption_band_top"], 0.78)
 
 if __name__ == "__main__":
     unittest.main()
