@@ -6,7 +6,7 @@ on:
     branches:
       - reframe-v2-integration
     paths:
-      - .github/workflows/whisper-artifact-inputs.yml
+      - .github/workflows/whisper-artifact-inputs.yml\n      - moment-engine/glm_transcript_selector.py
 
 permissions:
   actions: read
