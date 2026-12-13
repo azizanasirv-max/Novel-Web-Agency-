@@ -67,6 +67,72 @@ export default {
   async fetch(request: Request, env: any, ctx: any): Promise<Response> {
     const url = new URL(request.url);
     const pathname = url.pathname;
+
+    // NVIDIA API proxy: the API key is a Worker secret and never reaches the browser.
+    if (pathname === '/api/nvidia/models' || pathname === '/api/nvidia/chat') {
+      const allowedOrigin = 'https://azizanasirv-max.github.io';
+      const origin = request.headers.get('Origin') || '';
+      const cors = {
+        'Access-Control-Allow-Origin': allowedOrigin,
+        'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+        'Access-Control-Allow-Headers': 'Content-Type',
+        'Vary': 'Origin',
+        'Cache-Control': 'no-store'
+      };
+      if (origin !== allowedOrigin) return Response.json({ error: 'Origin not allowed' }, { status: 403 });
+      if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+      if (!env?.NVIDIA_API_KEY) return Response.json({ error: 'NVIDIA API is not configured on the server.' }, { status: 503, headers: cors });
+
+      const now = Date.now();
+      const ip = request.headers.get('CF-Connecting-IP') || 'unknown';
+      const buckets = (globalThis as any).__nvidiaBuckets || ((globalThis as any).__nvidiaBuckets = new Map());
+      const bucket = buckets.get(ip);
+      if (!bucket || now - bucket.started >= 60000) buckets.set(ip, { started: now, count: 1 });
+      else if (bucket.count >= 12) return Response.json({ error: 'Rate limit reached. Wait one minute.' }, { status: 429, headers: cors });
+      else bucket.count++;
+      if (buckets.size > 4000) for (const [key, value] of buckets) if (now - value.started > 120000) buckets.delete(key);
+
+      if (pathname.endsWith('/models')) {
+        if (request.method !== 'GET') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+        const upstream = await fetch('https://integrate.api.nvidia.com/v1/models', {
+          headers: { 'Authorization': 'Bearer ' + env.NVIDIA_API_KEY, 'Accept': 'application/json' }
+        });
+        const payload = await upstream.json().catch(() => ({}));
+        if (!upstream.ok) return Response.json({ error: 'NVIDIA model catalogue unavailable.' }, { status: 502, headers: cors });
+        const models = Array.isArray(payload?.data) ? payload.data.map((m: any) => ({ id: String(m.id || '') })).filter((m: any) => m.id) : [];
+        return Response.json({ data: models }, { headers: cors });
+      }
+
+      if (request.method !== 'POST') return Response.json({ error: 'Method not allowed' }, { status: 405, headers: cors });
+      const body = await request.json().catch(() => null) as any;
+      if (!body || typeof body.model !== 'string' || !Array.isArray(body.messages) || body.messages.length < 1 || body.messages.length > 24) {
+        return Response.json({ error: 'Invalid chat request.' }, { status: 400, headers: cors });
+      }
+      const messages = body.messages.map((m: any) => ({
+        role: ['system', 'user', 'assistant'].includes(m?.role) ? m.role : 'user',
+        content: typeof m?.content === 'string' ? m.content.slice(0, 12000) : ''
+      }));
+      if (messages.some((m: any) => !m.content.trim()) || messages.reduce((n: number, m: any) => n + m.content.length, 0) > 24000) {
+        return Response.json({ error: 'Message content is empty or too long.' }, { status: 400, headers: cors });
+      }
+      const upstream = await fetch('https://integrate.api.nvidia.com/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + env.NVIDIA_API_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model: body.model, messages,
+          temperature: typeof body.temperature === 'number' ? Math.max(0, Math.min(1, body.temperature)) : 0.7,
+          max_tokens: typeof body.max_tokens === 'number' ? Math.max(1, Math.min(2048, Math.floor(body.max_tokens))) : 1024,
+          stream: false
+        })
+      });
+      const payload = await upstream.json().catch(() => ({}));
+      if (!upstream.ok) {
+        const message = typeof payload?.error?.message === 'string' ? payload.error.message.slice(0, 400) : 'NVIDIA request failed.';
+        return Response.json({ error: message }, { status: upstream.status >= 500 ? 502 : upstream.status, headers: cors });
+      }
+      return Response.json(payload, { headers: cors });
+    }
+
     if (pathname.startsWith('/api/')) return app.fetch(request, env, ctx);
 
     if (pathname.startsWith('/media/')) {
