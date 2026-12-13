@@ -1,0 +1,86 @@
+name: Kimi K3.1 Pro Video URL Access Probe
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - .github/workflows/kimi-video-url-probe.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kimi-video-url-probe
+  cancel-in-progress: false
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Test NVIDIA Kimi endpoint with a public MP4 URL
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          python - <<'PY'
+          import json, os, sys, urllib.request, urllib.error
+
+          key = os.environ.get("NVIDIA_API_KEY")
+          if not key:
+              print("RESULT=NO_SECRET: NVIDIA_API_KEY is not configured for this repository/environment.")
+              sys.exit(2)
+
+          payload = {
+              "model": "moonshotai/kimi-k3.1-pro",
+              "messages": [{
+                  "role": "user",
+                  "content": [
+                      {
+                          "type": "video_url",
+                          "video_url": {
+                              "url": "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4"
+                          }
+                      },
+                      {
+                          "type": "text",
+                          "text": "Describe the visible moving subject and the setting in this video in one sentence. If you cannot access the video, say so explicitly."
+                      }
+                  ]
+              }],
+              "max_tokens": 256,
+              "stream": False
+          }
+
+          req = urllib.request.Request(
+              "https://integrate.api.nvidia.com/v1/chat/completions",
+              data=json.dumps(payload).encode(),
+              headers={
+                  "Authorization": "Bearer " + key,
+                  "Content-Type": "application/json",
+                  "Accept": "application/json"
+              },
+              method="POST"
+          )
+
+          try:
+              with urllib.request.urlopen(req, timeout=150) as response:
+                  body = json.loads(response.read().decode())
+                  text = body.get("choices", [{}])[0].get("message", {}).get("content", "")
+                  print("HTTP_STATUS=" + str(response.status))
+                  print("MODEL=" + str(body.get("model", "not-returned")))
+                  print("MODEL_RESPONSE=" + str(text)[:3000])
+                  if not text:
+                      print("RESULT=INCONCLUSIVE: API returned no message content.")
+                      sys.exit(3)
+                  print("RESULT=API_ACCEPTED_VIDEO_URL")
+          except urllib.error.HTTPError as e:
+              detail = e.read().decode(errors="replace")
+              print("HTTP_STATUS=" + str(e.code))
+              print("API_ERROR=" + detail[:3000])
+              print("RESULT=API_REJECTED_OR_FAILED")
+              sys.exit(1)
+          except Exception as e:
+              print("RESULT=TRANSPORT_ERROR: " + repr(e))
+              sys.exit(4)
+          PY
