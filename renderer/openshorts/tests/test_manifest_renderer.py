@@ -15,10 +15,11 @@ def clip(rank, clip_id=None, duration=40.0):
     }
 
 
-def manifest(count=5):
+def manifest(count=5, profile="shorts"):
     return {
         "schema_version": "1.0",
         "component": "moment-engine-to-openshorts-handoff",
+        "editorial_profile": profile,
         "selected_count": count,
         "clips": [clip(i) for i in range(1, count + 1)],
     }
@@ -73,6 +74,28 @@ class HandoffContractTests(unittest.TestCase):
         value["clips"][0]["boundary_validation"]["status"] = "review"
         with self.assertRaisesRegex(ValueError, "boundary validation"):
             validate_manifest(value, 5)
+
+    def test_accepts_action_clip_up_to_120_seconds(self):
+        value = manifest(1, profile="action")
+        value["clips"][0] = clip(1, duration=120.0)
+        self.assertEqual(len(validate_manifest(value, 1)), 1)
+
+    def test_rejects_action_clip_over_120_seconds(self):
+        value = manifest(1, profile="action")
+        value["clips"][0] = clip(1, duration=120.01)
+        with self.assertRaisesRegex(ValueError, "action range"):
+            validate_manifest(value, 1)
+
+    def test_accepts_podcast_clip_up_to_59_seconds(self):
+        value = manifest(1, profile="podcast")
+        value["clips"][0] = clip(1, duration=59.0)
+        self.assertEqual(len(validate_manifest(value, 1)), 1)
+
+    def test_rejects_podcast_clip_over_59_seconds(self):
+        value = manifest(1, profile="podcast")
+        value["clips"][0] = clip(1, duration=59.01)
+        with self.assertRaisesRegex(ValueError, "podcast range"):
+            validate_manifest(value, 1)
 
     def test_rejects_non_9_by_16_render_metadata(self):
         value = manifest()
