@@ -113,7 +113,12 @@ jobs:
                   raise SystemExit(f"{key}: invalid handoff component.")
               if handoff.get("selected_count") != len(handoff.get("clips", [])) or not handoff.get("clips"):
                   raise SystemExit(f"{key}: selected_count does not match non-empty clips list.")
+              expected_profile = "action" if key == "streaming" else "podcast"
+              if handoff.get("editorial_profile") != expected_profile:
+                  raise SystemExit(f"{key}: expected editorial_profile={expected_profile}.")
               clips = validate_manifest(handoff, expected_count=len(handoff["clips"]))
+              if key == "podcast" and len(clips) != 2:
+                  raise SystemExit("Podcast handoff must contain exactly two clips.")
               words = load_whisper_words(transcript)
               if len(words) < 20:
                   raise SystemExit(f"{key}: transcript is unexpectedly short.")
@@ -152,7 +157,8 @@ jobs:
               --source inputs/streaming/source-video.mp4 \
               --output rendered/streaming --expected-count "$count" --clip-count "$count" \
               --layout auto --transcript inputs/streaming/transcript.json \
-              --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3
+              --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
+              --video-crf 20 --video-preset medium --audio-bitrate 128k
 
       - name: Render all approved podcast moments (no added music or punch-in)
         run: |
@@ -166,7 +172,8 @@ jobs:
               --source inputs/podcast/source-video.mp4 \
               --output rendered/podcast --expected-count "$count" --clip-count "$count" \
               --layout auto --transcript inputs/podcast/transcript.json \
-              --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3
+              --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
+              --video-crf 20 --video-preset medium --audio-bitrate 128k
 
       - name: Verify every MP4 and package exact pairs of two clips
         run: |
