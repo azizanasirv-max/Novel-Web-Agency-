@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 API_URL = "https://integrate.api.nvidia.com/v1/chat/completions"
-MODEL = "nvidia/nemotron-3.5-lightning-30b-a3b"
+MODEL = os.environ.get("NVIDIA_MODEL", "z-ai/glm-5.3-flash")
 MAX_CANDIDATES = 12
 MAX_EDGE_EXTENSION = 12.0
 MAX_DURATION = 90.0
@@ -87,8 +87,8 @@ def _request(api_key: str, payload: dict[str, Any], timeout: int = 150) -> tuple
     body = {
         "model": MODEL,
         "messages": [{"role":"system","content":SYSTEM},{"role":"user","content":json.dumps(payload,ensure_ascii=False,separators=(",",":"))}],
-        "temperature": 0.1, "max_tokens": 900,
-        "chat_template_kwargs": {"enable_thinking": False},
+        "temperature": 0.1, "max_tokens": 2048,
+        "reasoning_effort": "low",
         "response_format": {"type":"json_object"}
     }
     req = urllib.request.Request(API_URL, data=json.dumps(body).encode("utf-8"),
@@ -150,8 +150,8 @@ def evaluate(discovery: dict[str, Any], transcript: dict[str, Any], api_key: str
             new_s,new_e=s,e
             validation=[]
             if decision == "adjust":
-                snapped_s = _nearest(float(answer["start"]),excerpt,"start")
-                snapped_e = _nearest(float(answer["end"]),excerpt,"end")
+                snapped_s = _nearest(float(answer["start"]),candidate_words,"start")
+                snapped_e = _nearest(float(answer["end"]),candidate_words,"end")
                 if snapped_s is None or snapped_e is None:
                     decision="review"; validation.append("suggested_boundary_not_near_word_timestamp")
                 else:
