@@ -93,7 +93,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     layout: str = "auto", transcript_path: Path | None = None,
                     caption_style: str = "karaoke", caption_position: str = "bottom",
                     hook_enabled: bool = True, hook_position: str = "top",
-                    hook_duration: float = 3.0) -> dict[str, Any]:
+                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k") -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Handoff manifest not found: {manifest_path}")
     if not source_path.is_file() or source_path.stat().st_size == 0:
@@ -159,8 +159,8 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-ss", f"{start:.3f}", "-i", str(source_path),
                 "-t", f"{duration:.3f}", "-map", "0:v:0", "-map", "0:a?",
-                "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                "-c:v", "libx264", "-preset", video_preset, "-crf", str(video_crf),
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", audio_bitrate,
                 "-movflags", "+faststart", str(segment),
             ])
             if not segment.is_file() or segment.stat().st_size < 20_000:
@@ -215,7 +215,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                         "-vf", f"subtitles=filename={ass_path}:fontsdir=/usr/share/fonts/truetype/dejavu",
                         "-map", "0:v:0", "-map", "0:a?",
                         "-c:v", "libx264", "-preset", "medium", "-crf", "20",
-                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", audio_bitrate,
                         "-movflags", "+faststart", str(captioned_path),
                     ])
                     if not captioned_path.is_file() or captioned_path.stat().st_size < 20_000:
@@ -335,6 +335,9 @@ def main() -> int:
     parser.add_argument("--hook", choices=["on", "off"], default="on")
     parser.add_argument("--hook-position", choices=["top", "bottom"], default="top")
     parser.add_argument("--hook-duration", type=float, choices=[2, 3, 4, 5, 6, 7, 8, 9, 10], default=3)
+    parser.add_argument("--video-crf", type=int, choices=range(16, 29), default=21)
+    parser.add_argument("--video-preset", choices=["medium", "slow"], default="medium")
+    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")
     args = parser.parse_args()
     render_manifest(
         args.manifest, args.source, args.output, args.expected_count,
@@ -342,6 +345,8 @@ def main() -> int:
         caption_style=args.caption_style, caption_position=args.caption_position,
         hook_enabled=args.hook == "on", hook_position=args.hook_position,
         hook_duration=args.hook_duration,
+        video_crf=args.video_crf, video_preset=args.video_preset,
+        audio_bitrate=args.audio_bitrate,
     )
     return 0
 
