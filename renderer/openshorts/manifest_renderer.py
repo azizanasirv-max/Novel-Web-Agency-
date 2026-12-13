@@ -330,6 +330,9 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "editorial_reason": clip.get("editorial_reason", ""),
                 "caption_style": caption_style,
                 "caption_position": caption_position,
+                "source_caption_cleanup": source_caption_cleanup,
+                "source_caption_band_height": source_caption_band_height,
+                "source_caption_band_top": source_caption_band_top,
                 "caption_words": caption_word_count,
                 "hook_enabled": hook_enabled,
                 "hook_position": hook_position if hook_enabled else None,
@@ -355,6 +358,9 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
         "layout": layout,
         "caption_style": caption_style,
         "caption_position": caption_position,
+        "source_caption_cleanup": source_caption_cleanup,
+        "source_caption_band_height": source_caption_band_height,
+        "source_caption_band_top": source_caption_band_top,
         "hook_enabled": hook_enabled,
         "hook_position": hook_position if hook_enabled else None,
         "hook_duration_seconds": hook_duration if hook_enabled else 0,
@@ -386,7 +392,8 @@ def main() -> int:
     parser.add_argument("--hook-duration", type=float, choices=[2, 3, 4, 5, 6, 7, 8, 9, 10], default=3)
     parser.add_argument("--video-crf", type=int, choices=range(16, 29), default=21)
     parser.add_argument("--video-preset", choices=["medium", "slow"], default="medium")
-    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")\n    parser.add_argument("--source-caption-cleanup", choices=["delogo-bottom", "blur-bottom", "none"], default="delogo-bottom", help="Remove baked-in 16:9 captions before reframing; our Whisper captions are added afterward")
+    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")
+    parser.add_argument("--source-caption-cleanup", choices=["delogo-bottom", "blur-bottom", "none"], default="delogo-bottom", help="Remove baked-in 16:9 captions before reframing; our Whisper captions are added afterward")
     parser.add_argument("--source-caption-band-height", type=float, default=0.16, help="Fraction of source-frame height to clean (0.08-0.24)")
     parser.add_argument("--source-caption-band-top", type=float, default=0.78, help="Top of subtitle band as a frame-height fraction (0.65-0.90)")
     args = parser.parse_args()
@@ -398,6 +405,9 @@ def main() -> int:
         hook_duration=args.hook_duration,
         video_crf=args.video_crf, video_preset=args.video_preset,
         audio_bitrate=args.audio_bitrate,
+        source_caption_cleanup=args.source_caption_cleanup,
+        source_caption_band_height=args.source_caption_band_height,
+        source_caption_band_top=args.source_caption_band_top,
     )
     return 0
 
