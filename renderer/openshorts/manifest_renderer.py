@@ -88,12 +88,35 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
     return clips
 
 
+def build_source_caption_filter(mode: str = "blur-bottom", band_height: float = 0.22) -> str | None:
+    """Obscure burned-in 16:9 subtitles before vertical reframing.
+
+    The bottom band is blurred in-place, preserving the rest of the source
+    frame. OpenShorts captions are burned in later from the existing Whisper
+    word timestamps.
+    """
+    if mode == "none":
+        return None
+    if mode != "blur-bottom":
+        raise ValueError("source caption cleanup must be 'none' or 'blur-bottom'")
+    if not 0.10 <= float(band_height) <= 0.35:
+        raise ValueError("source caption band height must be between 0.10 and 0.35")
+    height = float(band_height)
+    y = 1.0 - height
+    return (
+        f"split=2[base][blur];"
+        f"[blur]crop=iw:ih*{height:.4f}:0:ih*{y:.4f},"
+        f"boxblur=20:10[band];"
+        f"[base][band]overlay=0:H-h"
+    )
+
+
 def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     expected_count: int = 5, clip_count: int = 5,
                     layout: str = "auto", transcript_path: Path | None = None,
                     caption_style: str = "karaoke", caption_position: str = "bottom",
                     hook_enabled: bool = True, hook_position: str = "top",
-                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k") -> dict[str, Any]:
+                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k", source_caption_cleanup: str = "blur-bottom", source_caption_band_height: float = 0.22) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Handoff manifest not found: {manifest_path}")
     if not source_path.is_file() or source_path.stat().st_size == 0:
@@ -155,14 +178,20 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
             # Input-side -ss uses FFmpeg accurate seeking while decoding from
             # the preceding keyframe; re-encoding makes the segment boundary
             # exact instead of carrying keyframe-copy timestamp drift.
-            _run([
+            segment_cmd = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
                 "-ss", f"{start:.3f}", "-i", str(source_path),
-                "-t", f"{duration:.3f}", "-map", "0:v:0", "-map", "0:a?",
+                "-t", f"{duration:.3f}",
+            ]
+            if source_caption_filter:
+                segment_cmd.extend(["-vf", source_caption_filter])
+            segment_cmd.extend([
+                "-map", "0:v:0", "-map", "0:a?",
                 "-c:v", "libx264", "-preset", video_preset, "-crf", str(video_crf),
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", audio_bitrate,
                 "-movflags", "+faststart", str(segment),
             ])
+            _run(segment_cmd)
             if not segment.is_file() or segment.stat().st_size < 20_000:
                 raise RuntimeError(f"{clip_id}: FFmpeg did not produce a valid trimmed segment")
 
@@ -337,7 +366,7 @@ def main() -> int:
     parser.add_argument("--hook-duration", type=float, choices=[2, 3, 4, 5, 6, 7, 8, 9, 10], default=3)
     parser.add_argument("--video-crf", type=int, choices=range(16, 29), default=21)
     parser.add_argument("--video-preset", choices=["medium", "slow"], default="medium")
-    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")
+    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")\n    parser.add_argument("--source-caption-cleanup", choices=["blur-bottom", "none"], default="blur-bottom", help="Remove baked-in 16:9 captions before reframing; our Whisper captions are added afterward")\n    parser.add_argument("--source-caption-band-height", type=float, default=0.22, help="Fraction of source-frame height to blur at the bottom (0.10-0.35)")
     args = parser.parse_args()
     render_manifest(
         args.manifest, args.source, args.output, args.expected_count,
