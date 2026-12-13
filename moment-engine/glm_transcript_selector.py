@@ -46,10 +46,10 @@ def words_from(path):
 def analyze(key, policy):
     label, path = policy["label"], policy["path"]
     words = words_from(path)
-    transcript = "\\n".join("{:.3f}|{:.3f}|{}".format(w["start"], w["end"], w["text"]) for w in words)
+    transcript = "\n".join("{:.3f}|{:.3f}|{}".format(w["start"], w["end"], w["text"]) for w in words)
     system = """You are an expert short-form video editor. Select strong, standalone moments from the supplied timestamped transcript. For every clip, start and end on complete spoken sentences or thoughts; never cut a sentence or payoff. Use only supplied word timestamps and do not invent words or times. Prefer distinct, non-overlapping moments. Follow the video-specific selection policy exactly. Return ONLY valid JSON in this shape: {"clips":[{"rank":1,"start":0.0,"end":0.0,"hook":"...","summary":"...","why_strong":"...","opening":"complete","ending":"complete"}]}. The clips array may contain a variable number of clips when the policy says there is no fixed count."""
-    user = ("VIDEO: " + label + "\\nSELECTION POLICY: " + policy["policy"] +
-            "\\nTRANSCRIPT (START|END|WORD):\\n" + transcript)
+    user = ("VIDEO: " + label + "\nSELECTION POLICY: " + policy["policy"] +
+            "\nTRANSCRIPT (START|END|WORD):\n" + transcript)
     payload = {"model": MODEL, "messages": [{"role":"system","content":system},{"role":"user","content":user}],
                "temperature":0.15, "max_tokens":8192, "reasoning_effort":"low",
                "response_format":{"type":"json_object"}}
@@ -60,7 +60,7 @@ def analyze(key, policy):
     choice = (data.get("choices") or [None])[0]
     if not choice or choice.get("finish_reason") != "stop":
         raise ValueError(label + ": GLM response missing or incomplete")
-    raw = re.sub(r"^\\s*```(?:json)?\\s*|\\s*```\\s*$", "", choice["message"]["content"].strip(), flags=re.I)
+    raw = re.sub(r"^\s*```(?:json)?\s*|\s*```\s*$", "", choice["message"]["content"].strip(), flags=re.I)
     clips = json.loads(raw).get("clips")
     if not isinstance(clips, list) or not clips:
         raise ValueError(label + ": GLM returned no clips")
