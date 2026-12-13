@@ -44,17 +44,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test -s incoming/ishowspeed/transcript/transcript.json || {
+          test -s incoming/ishowspeed/whisper-transcript/transcript/transcript.json || {
             echo "::error::Missing or empty IShowSpeed transcript/transcript.json"
             exit 1
           }
-          test -s incoming/entrepreneur-podcast/transcript/transcript.json || {
+          test -s incoming/entrepreneur-podcast/whisper-transcript/transcript/transcript.json || {
             echo "::error::Missing or empty entrepreneur podcast transcript/transcript.json"
             exit 1
           }
           mkdir -p staged/ishowspeed staged/entrepreneur-podcast
-          cp incoming/ishowspeed/transcript/transcript.json staged/ishowspeed/transcript.json
-          cp incoming/entrepreneur-podcast/transcript/transcript.json staged/entrepreneur-podcast/transcript.json
+          cp incoming/ishowspeed/whisper-transcript/transcript/transcript.json staged/ishowspeed/transcript.json
+          cp incoming/entrepreneur-podcast/whisper-transcript/transcript/transcript.json staged/entrepreneur-podcast/transcript.json
           cat > staged/manifest.txt <<'EOF'
           IShowSpeed transcript: source run 48981140702, artifact 16619079542
           Entrepreneur podcast transcript: source run 48981161813, artifact 16620126672
