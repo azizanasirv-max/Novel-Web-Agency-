@@ -386,7 +386,8 @@ def main() -> int:
     parser.add_argument("--hook-duration", type=float, choices=[2, 3, 4, 5, 6, 7, 8, 9, 10], default=3)
     parser.add_argument("--video-crf", type=int, choices=range(16, 29), default=21)
     parser.add_argument("--video-preset", choices=["medium", "slow"], default="medium")
-    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")\n    parser.add_argument("--source-caption-cleanup", choices=["delogo-bottom", "blur-bottom", "none"], default="delogo-bottom", help="Remove baked-in 16:9 captions before reframing; our Whisper captions are added afterward")\n    parser.add_argument("--source-caption-band-height", type=float, default=0.16, help="Fraction of source-frame height to clean (0.08-0.24)")
+    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")\n    parser.add_argument("--source-caption-cleanup", choices=["delogo-bottom", "blur-bottom", "none"], default="delogo-bottom", help="Remove baked-in 16:9 captions before reframing; our Whisper captions are added afterward")
+    parser.add_argument("--source-caption-band-height", type=float, default=0.16, help="Fraction of source-frame height to clean (0.08-0.24)")
     parser.add_argument("--source-caption-band-top", type=float, default=0.78, help="Top of subtitle band as a frame-height fraction (0.65-0.90)")
     args = parser.parse_args()
     render_manifest(
