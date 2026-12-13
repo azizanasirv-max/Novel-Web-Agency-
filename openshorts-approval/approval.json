@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0",
-  "batch_id": "2026-12-12-streaming-podcast-editorial-batch",
+  "batch_id": "2026-12-13-streaming-podcast-editorial-batch",
   "source_count": 2,
   "package_size": 2,
   "require_even_clip_count_per_source": false,
@@ -24,6 +24,6 @@
       "transcript_word_count": 6276
     }
   ],
-  "render_attempt": 2,
-  "render_note": "Retry after correcting source artifact extraction paths in workflow commit dce6b53cabbc5e682d5c4a830385ed368230c74f"
+  "render_attempt": 3,
+  "render_note": "Transcript-reviewed 2+2 handoffs; existing cached MP4 and Whisper artifacts reused; OpenShorts V2 final H.264 delivery encoding set to CRF 21 medium, AAC 128k."
 }
