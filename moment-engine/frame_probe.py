@@ -9,6 +9,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -81,13 +82,26 @@ def ask_kimi(manifest, frame_dir, model, api_key):
     request = urllib.request.Request(API_URL,
         data=json.dumps(payload).encode("utf-8"),
         headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"})
-    try:
-        with urllib.request.urlopen(request, timeout=180) as response:
-            raw = response.read().decode("utf-8")
-            result = json.loads(raw)
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError("Kimi image request rejected: HTTP {}: {}".format(exc.code, detail))
+    retryable = {429, 500, 502, 503, 504}
+    for attempt in range(1, 5):
+        try:
+            with urllib.request.urlopen(request, timeout=180) as response:
+                raw = response.read().decode("utf-8")
+                result = json.loads(raw)
+            break
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            if exc.code not in retryable or attempt == 4:
+                raise RuntimeError("Kimi image request rejected: HTTP {}: {}".format(exc.code, detail))
+            delay = min(45, 5 * (2 ** (attempt - 1)))
+            print("[KIMI] HTTP {}; retry {}/4 in {}s".format(exc.code, attempt + 1, delay), flush=True)
+            time.sleep(delay)
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt == 4:
+                raise RuntimeError("Kimi image request transport failure after 4 attempts: {}".format(exc))
+            delay = min(45, 5 * (2 ** (attempt - 1)))
+            print("[KIMI] Transport error; retry {}/4 in {}s".format(attempt + 1, delay), flush=True)
+            time.sleep(delay)
     choices = result.get("choices") or []
     if not choices or not choices[0].get("message", {}).get("content"):
         raise RuntimeError("Kimi returned no assistant content: " + json.dumps(result)[:1500])
