@@ -162,7 +162,7 @@ jobs:
               --layout auto --transcript inputs/streaming/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
               --video-crf 21 --video-preset medium --audio-bitrate 128k \
-              --source-caption-cleanup delogo-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
+              --source-caption-cleanup blur-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
 
       - name: Render all approved podcast moments (no added music or punch-in)
         run: |
@@ -178,7 +178,7 @@ jobs:
               --layout auto --transcript inputs/podcast/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
               --video-crf 21 --video-preset medium --audio-bitrate 128k \
-              --source-caption-cleanup delogo-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
+              --source-caption-cleanup blur-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
 
       - name: Verify every MP4 and package exact pairs of two clips
         run: |
