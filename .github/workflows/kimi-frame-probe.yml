@@ -1,0 +1,69 @@
+name: Standalone Kimi Frame Extraction Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      source_branch:
+        description: "Branch containing the standalone frame probe component"
+        required: true
+        default: "reframe-v2-integration"
+        type: string
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - moment-engine/frame_probe.py
+      - .github/workflows/kimi-frame-probe.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: kimi-frame-probe
+  cancel-in-progress: false
+
+jobs:
+  frame-probe:
+    name: Extract timestamped frames and test Kimi image input
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out selected branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_branch || 'reframe-v2-integration' }}
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Download small public test video
+        run: |
+          mkdir -p test-input
+          curl --fail --location --retry 3 \
+            https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4 \
+            --output test-input/flower.mp4
+          test -s test-input/flower.mp4
+          ffprobe -v error -show_entries format=duration \
+            -of default=noprint_wrappers=1:nokey=1 test-input/flower.mp4
+
+      - name: Extract frames and submit image batch to Kimi
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL: moonshotai/kimi-k3.1-pro
+        run: |
+          python moment-engine/frame_probe.py \
+            --video test-input/flower.mp4 \
+            --output frame-probe-output \
+            --interval 2 \
+            --max-frames 6
+
+      - name: Publish frame manifest and model response
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kimi-frame-probe-output
+          path: frame-probe-output/
+          if-no-files-found: warn
+          retention-days: 7
