@@ -1,0 +1,90 @@
+name: Stage Existing Whisper Transcript Artifacts
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - .github/workflows/whisper-artifact-inputs.yml
+      - moment-engine/glm_transcript_selector.py
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: whisper-artifact-inputs
+  cancel-in-progress: false
+
+jobs:
+  stage-transcripts:
+    name: Download and stage the two existing transcript artifacts
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Download IShowSpeed transcript artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 48981140702
+          artifact-ids: 16619079542
+          path: incoming/ishowspeed
+
+      - name: Download entrepreneur podcast transcript artifact
+        uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+          run-id: 48981161813
+          artifact-ids: 16620126672
+          path: incoming/entrepreneur-podcast
+
+      - name: Verify expected files and stage without reading transcript contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s incoming/ishowspeed/whisper-transcript/transcript/transcript.json || {
+            echo "::error::Missing or empty IShowSpeed transcript/transcript.json"
+            exit 1
+          }
+          test -s incoming/entrepreneur-podcast/whisper-transcript/transcript/transcript.json || {
+            echo "::error::Missing or empty entrepreneur podcast transcript/transcript.json"
+            exit 1
+          }
+          mkdir -p staged/ishowspeed staged/entrepreneur-podcast
+          cp incoming/ishowspeed/whisper-transcript/transcript/transcript.json staged/ishowspeed/transcript.json
+          cp incoming/entrepreneur-podcast/whisper-transcript/transcript/transcript.json staged/entrepreneur-podcast/transcript.json
+          cat > staged/manifest.txt <<'EOF'
+          IShowSpeed transcript: source run 48981140702, artifact 16619079542
+          Entrepreneur podcast transcript: source run 48981161813, artifact 16620126672
+          Contents copied from transcript/transcript.json; transcript contents were not parsed or analysed.
+          EOF
+          echo "Both requested transcript files were staged successfully."
+
+      - name: Analyze both transcripts with GLM
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL: z-ai/glm-5.3-flash
+        run: |
+          python moment-engine/glm_transcript_selector.py
+
+      - name: Publish GLM clip selections
+        uses: actions/upload-artifact@v4
+        with:
+          name: glm-clip-selections
+          path: analysis/glm-clip-selections.json
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Publish staged transcript inputs
+        uses: actions/upload-artifact@v4
+        with:
+          name: whisper-transcript-inputs
+          path: staged/
+          if-no-files-found: error
+          retention-days: 7
