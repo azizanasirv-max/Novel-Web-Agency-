@@ -89,12 +89,46 @@ def download_saveapi(url, output, key, session):
 
 def download_videodl(url, output, key, session):
     print("[Downloader] SaveAPI failed; trying VideoDL.",flush=True)
-    r=session.post(f"{VIDEODL}/api/start-download",
-        headers={"X-API-Key":key,"Content-Type":"application/json"},
-        json={"url":url,"resolution":"1080","container":"mp4"},timeout=(20,60))
-    data=_json(r,"VideoDL")
-    if r.status_code!=202 or not data.get("worker_id"):
-        raise RuntimeError("VideoDL did not return an accepted worker_id")
+    # The provider can rate-limit the job-creation endpoint itself (HTTP 429),
+    # before a worker_id exists. Retry that request using Retry-After when given,
+    # otherwise bounded exponential backoff. Do not retry permanent 4xx errors.
+    start_url=f"{VIDEODL}/api/start-download"
+    start_headers={"X-API-Key":key,"Content-Type":"application/json"}
+    start_payload={"url":url,"resolution":"1080","container":"mp4"}
+    r=None
+    for attempt in range(1,6):
+        try:
+            r=session.post(start_url,headers=start_headers,json=start_payload,timeout=(20,60))
+        except requests.RequestException as exc:
+            if attempt==5:
+                raise RuntimeError(f"VideoDL start-download network failure after {attempt} attempts ({type(exc).__name__})") from exc
+            delay=min(10*(2**(attempt-1)),90)
+            print(f"[VideoDL] Start request network error; retrying in {delay}s (attempt {attempt}/5).",flush=True)
+            time.sleep(delay)
+            continue
+        if r.status_code==429 or r.status_code in (408,500,502,503,504):
+            if attempt==5:
+                data=_json(r,"VideoDL")
+                raise RuntimeError(f"VideoDL start-download remained unavailable after {attempt} attempts: HTTP {r.status_code}: {data.get('error_label') or data.get('error') or 'rate limited'}")
+            try:
+                body=r.json()
+            except ValueError:
+                body={}
+            raw_delay=r.headers.get("Retry-After") or body.get("retry_after")
+            try:
+                delay=int(raw_delay) if raw_delay is not None else min(10*(2**(attempt-1)),90)
+            except (TypeError,ValueError):
+                delay=min(10*(2**(attempt-1)),90)
+            delay=min(max(delay,5),120)
+            print(f"[VideoDL] Start endpoint HTTP {r.status_code}; retrying in {delay}s (attempt {attempt}/5).",flush=True)
+            time.sleep(delay)
+            continue
+        data=_json(r,"VideoDL")
+        if r.status_code!=202 or not data.get("worker_id"):
+            raise RuntimeError("VideoDL did not return an accepted worker_id")
+        break
+    else:
+        raise RuntimeError("VideoDL start-download retries exhausted")
     worker=data["worker_id"]; deadline=time.monotonic()+45*60
     while time.monotonic()<deadline:
         r=session.get(f"{VIDEODL}/api/download-status",headers={"X-API-Key":key},
