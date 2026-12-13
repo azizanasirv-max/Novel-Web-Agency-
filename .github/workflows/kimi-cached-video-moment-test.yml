@@ -1,0 +1,345 @@
+name: Standalone Kimi Cached-Video Moment Selection Test
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/kimi-cached-video-moment-test.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: kimi-cached-video-moment-test
+  cancel-in-progress: false
+
+jobs:
+  real-video-moment-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Download the existing cached MP4 (no YouTube download)
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: cached-source
+          run-id: 48981140702
+          github-token: \${{ github.token }}
+
+      - name: Download the matching existing Whisper transcript
+        uses: actions/download-artifact@v4
+        with:
+          name: whisper-transcript
+          path: cached-transcript
+          run-id: 48981140702
+          github-token: \${{ github.token }}
+
+      - name: Install FFmpeg and image-sheet dependency
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install --upgrade pip
+          pip install pillow
+
+      - name: Validate cached inputs and run Kimi visual moment selection
+        env:
+          NVIDIA_API_KEY: \${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL: moonshotai/kimi-k3.1-pro
+        run: |
+          set -euo pipefail
+          VIDEO="$(find cached-source -type f -name 'source-video.mp4' -print -quit)"
+          TRANSCRIPT="$(find cached-transcript -type f -name 'transcript.json' -print -quit)"
+          test -n "$VIDEO" && test -s "$VIDEO"
+          test -n "$TRANSCRIPT" && test -s "$TRANSCRIPT"
+          test -n "$NVIDIA_API_KEY"
+          mkdir -p real-video-test
+          export VIDEO TRANSCRIPT
+          python - <<'PY'
+          import base64, json, math, os, subprocess, time, urllib.error, urllib.request
+          from pathlib import Path
+          from PIL import Image, ImageDraw, ImageFont
+
+          video = Path(os.environ["VIDEO"])
+          transcript_path = Path(os.environ["TRANSCRIPT"])
+          out = Path("real-video-test")
+          model = os.environ.get("NVIDIA_MODEL", "moonshotai/kimi-k3.1-pro")
+          api_key = os.environ["NVIDIA_API_KEY"]
+          API = "https://integrate.api.nvidia.com/v1/chat/completions"
+
+          duration = float(subprocess.check_output([
+              "ffprobe", "-v", "error", "-show_entries", "format=duration",
+              "-of", "default=noprint_wrappers=1:nokey=1", str(video)], text=True).strip())
+          transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+          transcript_duration = float(transcript.get("duration_seconds") or 0)
+          if duration <= 0 or transcript_duration <= 0:
+              raise SystemExit("Invalid cached video or transcript duration.")
+          if abs(duration - transcript_duration) > 5:
+              raise SystemExit("Cached MP4 and Whisper transcript durations do not match.")
+          segments = transcript.get("segments") or []
+          if not segments:
+              raise SystemExit("Whisper transcript has no segments.")
+
+          print(f"[INPUT] Cached MP4: {video.name} ({video.stat().st_size} bytes)")
+          print(f"[INPUT] Existing Whisper transcript: {transcript_path.name}")
+          print(f"[INPUT] Video duration: {duration:.3f}s; transcript segments: {len(segments)}")
+          print("[INPUT] No YouTube download and no transcription step will run.")
+
+          # Sample the complete video every 3 seconds. Each 120-second window is
+          # represented by one timestamp-labelled contact sheet for Kimi.
+          frames_dir = out / "frames"
+          frames_dir.mkdir(parents=True, exist_ok=True)
+          subprocess.run([
+              "ffmpeg", "-hide_banner", "-loglevel", "error", "-i", str(video),
+              "-vf", "fps=1/3,scale=256:-2", "-q:v", "5",
+              str(frames_dir / "frame_%05d.jpg"), "-y"
+          ], check=True)
+          frame_paths = sorted(frames_dir.glob("frame_*.jpg"))
+          if not frame_paths:
+              raise SystemExit("FFmpeg extracted no visual frames.")
+          print(f"[FRAMES] Extracted {len(frame_paths)} frames at approximately 3-second intervals.")
+
+          # Frames are indexed from the first source frame at t=0, then every 3s.
+          # Eight 120s windows cover this 14m42s source without retranscoding it.
+          window_seconds = 120.0
+          candidates = []
+          window_reports = []
+          font = ImageFont.load_default()
+
+          def transcript_for_window(start, end):
+              rows = []
+              for seg in segments:
+                  ss, ee = float(seg.get("start", 0)), float(seg.get("end", 0))
+                  if ee >= start - 8 and ss <= end + 8:
+                      rows.append({
+                          "start": round(ss, 2), "end": round(ee, 2),
+                          "text": str(seg.get("text", ""))[:1200]
+                      })
+              return rows
+
+          def make_sheet(items, batch_index):
+              cols, tile_w, tile_h, label_h = 5, 256, 144, 22
+              rows = math.ceil(len(items) / cols)
+              sheet = Image.new("RGB", (cols * tile_w, rows * (tile_h + label_h)), "white")
+              draw = ImageDraw.Draw(sheet)
+              for i, (timestamp, path) in enumerate(items):
+                  im = Image.open(path).convert("RGB")
+                  im.thumbnail((tile_w, tile_h))
+                  x, y = (i % cols) * tile_w, (i // cols) * (tile_h + label_h)
+                  sheet.paste(im, (x, y + label_h))
+                  draw.text((x + 4, y + 4), f"{timestamp:.1f}s", fill="black", font=font)
+              p = out / f"contact-sheet-{batch_index:02d}.jpg"
+              sheet.save(p, quality=88, optimize=True)
+              return p
+
+          def call_kimi(sheet_path, start, end, speech):
+              encoded = base64.b64encode(sheet_path.read_bytes()).decode("ascii")
+              prompt = {
+                  "task": "Editorially identify genuinely strong short-form video moments in this video window.",
+                  "window": {"start_seconds": start, "end_seconds": end},
+                  "transcript_segments": speech,
+                  "visual_sampling": "The attached contact sheet contains timestamp-labelled frames sampled about every 3 seconds. Use the labels to locate visual events. Do not claim to see motion between frames.",
+                  "selection_rules": [
+                      "Prioritize visually compelling, surprising, funny, high-stakes, competitive, emotional, or payoff moments.",
+                      "For racing/action footage, prioritize the complete meaningful action or payoff, not merely speech.",
+                      "Use transcript as context and supporting evidence; do not select a moment solely because the speaker says it is exciting.",
+                      "Return only moments supported by visible frames and/or clearly relevant transcript evidence.",
+                      "Start before the meaningful action or complete thought begins; end after the action/payoff or complete thought finishes.",
+                      "Avoid starting or ending mid-sentence when speech is involved.",
+                      "Timestamps must be source-video seconds and must fall inside this window.",
+                      "Do not invent events that are not visible in the sampled frames.",
+                      "Return up to 5 strongest distinct moments in this window; return an empty array if none are strong."
+                  ],
+                  "required_json": {
+                      "moments": [{
+                          "start_seconds": "number",
+                          "end_seconds": "number",
+                          "visual_evidence": "what the frames visibly support",
+                          "transcript_evidence": "relevant exact transcript phrase or empty string",
+                          "editorial_reason": "why this is a strong clip",
+                          "moment_type": "action|reaction|comedy|story|payoff|other",
+                          "confidence": "0 to 1"
+                      }],
+                      "window_summary": "brief summary of visible evidence",
+                      "limitations": "what cannot be determined from these samples"
+                  }
+              }
+              payload = {
+                  "model": model,
+                  "messages": [
+                      {"role": "system", "content": "You are a careful video editor. Be evidence-led, conservative, and precise with timestamps. Return valid JSON only."},
+                      {"role": "user", "content": [
+                          {"type": "text", "text": json.dumps(prompt, ensure_ascii=False)},
+                          {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + encoded}}
+                      ]}
+                  ],
+                  "temperature": 0.1,
+                  "max_tokens": 2200,
+                  "response_format": {"type": "json_object"}
+              }
+              request = urllib.request.Request(
+                  API, data=json.dumps(payload).encode("utf-8"),
+                  headers={"Authorization": "Bearer " + api_key, "Content-Type": "application/json"})
+              retryable = {429, 500, 502, 503, 504}
+              for attempt in range(1, 6):
+                  try:
+                      with urllib.request.urlopen(request, timeout=240) as response:
+                          result = json.loads(response.read().decode("utf-8"))
+                      break
+                  except urllib.error.HTTPError as exc:
+                      detail = exc.read().decode("utf-8", errors="replace")
+                      if exc.code not in retryable or attempt == 5:
+                          raise RuntimeError(f"Kimi HTTP {exc.code}: {detail[:1200]}")
+                      delay = min(60, 8 * (2 ** (attempt - 1)))
+                      print(f"[KIMI] HTTP {exc.code}; retry {attempt + 1}/5 in {delay}s", flush=True)
+                      time.sleep(delay)
+                  except (urllib.error.URLError, TimeoutError) as exc:
+                      if attempt == 5:
+                          raise RuntimeError(f"Kimi transport failure after 5 attempts: {exc}")
+                      delay = min(60, 8 * (2 ** (attempt - 1)))
+                      print(f"[KIMI] Transport error; retry {attempt + 1}/5 in {delay}s", flush=True)
+                      time.sleep(delay)
+              content = result["choices"][0]["message"]["content"]
+              return json.loads(content), result.get("usage", {})
+
+          for batch_index, window_start in enumerate(range(0, math.ceil(duration), int(window_seconds)), 1):
+              window_end = min(duration, window_start + window_seconds)
+              selected = []
+              for frame_index, frame_path in enumerate(frame_paths):
+                  ts = frame_index * 3.0
+                  if window_start <= ts < window_end:
+                      selected.append((ts, frame_path))
+              if not selected:
+                  continue
+              sheet = make_sheet(selected, batch_index)
+              speech = transcript_for_window(window_start, window_end)
+              print(f"[WINDOW {batch_index}] {window_start:.0f}-{window_end:.0f}s | {len(selected)} frames | {len(speech)} transcript segments", flush=True)
+              analysis, usage = call_kimi(sheet, float(window_start), float(window_end), speech)
+              rows = analysis.get("moments", [])
+              window_reports.append({
+                  "window_start_seconds": window_start,
+                  "window_end_seconds": window_end,
+                  "frame_count": len(selected),
+                  "transcript_segment_count": len(speech),
+                  "analysis": analysis,
+                  "usage": usage
+              })
+              for row in rows:
+                  try:
+                      s = float(row["start_seconds"])
+                      e = float(row["end_seconds"])
+                      confidence = float(row.get("confidence", 0))
+                  except (KeyError, TypeError, ValueError):
+                      continue
+                  if not (math.isfinite(s) and math.isfinite(e) and 0 <= s < e <= duration):
+                      continue
+                  if s < window_start - 3 or e > window_end + 3:
+                      continue
+                  candidates.append({
+                      "start_seconds": round(s, 3),
+                      "end_seconds": round(e, 3),
+                      "duration_seconds": round(e - s, 3),
+                      "visual_evidence": str(row.get("visual_evidence", "")),
+                      "transcript_evidence": str(row.get("transcript_evidence", "")),
+                      "editorial_reason": str(row.get("editorial_reason", "")),
+                      "moment_type": str(row.get("moment_type", "other")),
+                      "confidence": max(0.0, min(1.0, confidence)),
+                      "source_window": [window_start, window_end],
+                      "boundary_validation": "timestamp range valid; word-boundary review pending"
+                  })
+
+          # Validate speech boundaries against the existing word-level Whisper data.
+          words = []
+          for seg in segments:
+              for word in seg.get("words", []) or []:
+                  try:
+                      words.append({
+                          "start": float(word["start"]), "end": float(word["end"]),
+                          "text": str(word.get("text", ""))
+                      })
+                  except (KeyError, TypeError, ValueError):
+                      pass
+          words.sort(key=lambda w: w["start"])
+          for item in candidates:
+              s, e = item["start_seconds"], item["end_seconds"]
+              near_start = [w for w in words if s - 4.0 <= w["start"] <= s + 1.0]
+              near_end = [w for w in words if e - 1.0 <= w["end"] <= e + 4.0]
+              adjustments = {}
+              if item["transcript_evidence"] and near_start:
+                  first = min(near_start, key=lambda w: abs(w["start"] - s))
+                  if first["start"] < s:
+                      adjustments["start_extended_to_word"] = first["start"]
+                      item["start_seconds"] = round(first["start"], 3)
+              if item["transcript_evidence"] and near_end:
+                  last = min(near_end, key=lambda w: abs(w["end"] - e))
+                  if last["end"] > e:
+                      adjustments["end_extended_to_word"] = last["end"]
+                      item["end_seconds"] = round(last["end"], 3)
+              item["duration_seconds"] = round(item["end_seconds"] - item["start_seconds"], 3)
+              item["boundary_adjustments"] = adjustments
+              item["boundary_validation"] = (
+                  "word timestamps checked; nearby speech boundary extended outward where supported"
+                  if item["transcript_evidence"] else
+                  "visual timestamp range validated; no transcript boundary adjustment applicable"
+              )
+
+          # Remove near-duplicate selections while preserving the stronger candidate.
+          candidates.sort(key=lambda x: (x["confidence"], x["duration_seconds"]), reverse=True)
+          deduped = []
+          for item in candidates:
+              duplicate = False
+              for kept in deduped:
+                  inter = max(0.0, min(item["end_seconds"], kept["end_seconds"]) - max(item["start_seconds"], kept["start_seconds"]))
+                  union = max(item["end_seconds"], kept["end_seconds"]) - min(item["start_seconds"], kept["start_seconds"])
+                  if union > 0 and inter / union >= 0.60:
+                      duplicate = True
+                      break
+              if not duplicate:
+                  deduped.append(item)
+          deduped.sort(key=lambda x: x["start_seconds"])
+
+          result = {
+              "schema_version": "1.0",
+              "provider": "NVIDIA NIM",
+              "model": model,
+              "source_video": video.name,
+              "source_duration_seconds": round(duration, 3),
+              "transcript_model": transcript.get("model"),
+              "transcript_word_count": transcript.get("word_count"),
+              "sampling_interval_seconds": 3,
+              "window_seconds": window_seconds,
+              "frames_extracted": len(frame_paths),
+              "windows_analyzed": len(window_reports),
+              "candidate_count_before_deduplication": len(candidates),
+              "selected_moment_count": len(deduped),
+              "selected_moments": deduped,
+              "window_reports": window_reports,
+              "limitations": [
+                  "Kimi saw timestamp-labelled still frames, not continuous video.",
+                  "A fast action occurring entirely between sampled frames may be missed.",
+                  "Transcript word timestamps validate speech boundaries but do not independently prove visual action."
+              ]
+          }
+          (out / "kimi-real-video-moment-analysis.json").write_text(
+              json.dumps(result, indent=2, ensure_ascii=False), encoding="utf-8")
+          (out / "run-summary.txt").write_text(
+              f"duration={duration:.3f}s\nframes={len(frame_paths)}\nwindows={len(window_reports)}\n"
+              f"candidates={len(candidates)}\nselected={len(deduped)}\n", encoding="utf-8")
+          print(f"[RESULT] Kimi analyzed {len(window_reports)} windows and {len(frame_paths)} frames.")
+          print(f"[RESULT] {len(deduped)} distinct timestamp-valid moment candidates selected.")
+          for item in deduped:
+              print(f"[MOMENT] {item['start_seconds']:.2f}-{item['end_seconds']:.2f}s "
+                    f"({item['duration_seconds']:.1f}s) {item['moment_type']} "
+                    f"confidence={item['confidence']:.2f}")
+          PY
+
+      - name: Upload real-video selection and visual evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: kimi-real-video-moment-test
+          path: real-video-test/
+          if-no-files-found: warn
+          retention-days: 14
