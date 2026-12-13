@@ -1,0 +1,67 @@
+name: Standalone Timestamped Frame and Kimi Image Probe
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_ref:
+        description: Branch containing the standalone frame probe component
+        required: true
+        default: reframe-v2-integration
+      video_url:
+        description: Public direct MP4 URL for a small test video
+        required: true
+        default: https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4
+
+permissions:
+  contents: read
+
+concurrency:
+  group: standalone-frame-probe
+  cancel-in-progress: false
+
+jobs:
+  frame-and-image-probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out isolated component branch
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.target_ref }}
+
+      - name: Verify media tools
+        run: |
+          set -euo pipefail
+          ffmpeg -version | head -n 1
+          ffprobe -version | head -n 1
+          python --version
+
+      - name: Download small public test video
+        env:
+          VIDEO_URL: ${{ inputs.video_url }}
+        run: |
+          set -euo pipefail
+          curl --fail --location --silent --show-error "$VIDEO_URL" -o /tmp/frame-probe-input.mp4
+          test -s /tmp/frame-probe-input.mp4
+          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1:nokey=1 /tmp/frame-probe-input.mp4
+
+      - name: Extract timestamped frames and test Kimi image input
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          NVIDIA_MODEL: moonshotai/kimi-k3.1-pro
+        run: |
+          set -euo pipefail
+          python moment-engine/frame_probe.py \
+            --video /tmp/frame-probe-input.mp4 \
+            --output frame-probe-output \
+            --interval 1.5 \
+            --max-frames 4
+
+      - name: Publish extraction manifest and Kimi response
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: standalone-frame-probe
+          path: frame-probe-output/
+          if-no-files-found: warn
+          retention-days: 7
