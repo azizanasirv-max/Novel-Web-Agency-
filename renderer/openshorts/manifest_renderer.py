@@ -88,26 +88,40 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
     return clips
 
 
-def build_source_caption_filter(mode: str = "blur-bottom", band_height: float = 0.22) -> str | None:
-    """Obscure burned-in 16:9 subtitles before vertical reframing.
+def build_source_caption_filter(
+    mode: str = "delogo-bottom",
+    band_height: float = 0.16,
+    band_top: float = 0.78,
+    frame_width: int | None = None,
+    frame_height: int | None = None,
+) -> str | None:
+    """Clean the narrow burned-in subtitle strip before vertical reframing.
 
-    The bottom band is blurred in-place, preserving the rest of the source
-    frame. OpenShorts captions are burned in later from the existing Whisper
-    word timestamps.
+    delogo interpolates the masked rectangle from pixels around its edges.
+    This preserves more of the picture than blurring a large bottom band,
+    although it cannot recover detail that was hidden behind the text.
     """
     if mode == "none":
         return None
-    if mode != "blur-bottom":
-        raise ValueError("source caption cleanup must be 'none' or 'blur-bottom'")
-    if not 0.10 <= float(band_height) <= 0.35:
-        raise ValueError("source caption band height must be between 0.10 and 0.35")
-    height = float(band_height)
-    y = 1.0 - height
+    if mode not in {"delogo-bottom", "blur-bottom"}:
+        raise ValueError("source caption cleanup must be delogo-bottom, blur-bottom, or none")
+    height, top = float(band_height), float(band_top)
+    if not 0.08 <= height <= 0.24:
+        raise ValueError("source caption band height must be between 0.08 and 0.24")
+    if not 0.65 <= top <= 0.90 or top + height > 1.0:
+        raise ValueError("source caption band top must be 0.65-0.90 and band must fit the frame")
+    if not frame_width or not frame_height or frame_width < 2 or frame_height < 2:
+        raise ValueError("frame dimensions are required for source caption cleanup")
+    x, y = 0, max(0, min(frame_height - 2, round(frame_height * top)))
+    w = frame_width - frame_width % 2
+    h = max(2, min(frame_height - y, round(frame_height * height)))
+    h -= h % 2
+    if mode == "delogo-bottom":
+        return f"delogo=x={x}:y={y}:w={w}:h={h}:show=0"
     return (
         f"split=2[base][blur];"
-        f"[blur]crop=iw:ih*{height:.4f}:0:ih*{y:.4f},"
-        f"boxblur=20:10[band];"
-        f"[base][band]overlay=0:H-h"
+        f"[blur]crop=iw:{h}:{x}:{y},boxblur=20:10[band];"
+        f"[base][band]overlay={x}:{y}"
     )
 
 
@@ -116,7 +130,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     layout: str = "auto", transcript_path: Path | None = None,
                     caption_style: str = "karaoke", caption_position: str = "bottom",
                     hook_enabled: bool = True, hook_position: str = "top",
-                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k", source_caption_cleanup: str = "blur-bottom", source_caption_band_height: float = 0.22) -> dict[str, Any]:
+                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k", source_caption_cleanup: str = "delogo-bottom", source_caption_band_height: float = 0.16, source_caption_band_top: float = 0.78) -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Handoff manifest not found: {manifest_path}")
     if not source_path.is_file() or source_path.stat().st_size == 0:
@@ -137,6 +151,12 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
     video_streams = [s for s in source_meta.get("streams", []) if s.get("codec_type") == "video"]
     if not video_streams:
         raise ValueError("Source file has no video stream")
+    source_width = int(video_streams[0].get("width", 0))
+    source_height = int(video_streams[0].get("height", 0))
+    source_caption_filter = build_source_caption_filter(
+        source_caption_cleanup, source_caption_band_height, source_caption_band_top,
+        source_width, source_height,
+    )
     source_duration = float(source_meta.get("format", {}).get("duration", 0))
     source_has_audio = any(s.get("codec_type") == "audio" for s in source_meta.get("streams", []))
     for clip in clips:
@@ -366,7 +386,8 @@ def main() -> int:
     parser.add_argument("--hook-duration", type=float, choices=[2, 3, 4, 5, 6, 7, 8, 9, 10], default=3)
     parser.add_argument("--video-crf", type=int, choices=range(16, 29), default=21)
     parser.add_argument("--video-preset", choices=["medium", "slow"], default="medium")
-    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")\n    parser.add_argument("--source-caption-cleanup", choices=["blur-bottom", "none"], default="blur-bottom", help="Remove baked-in 16:9 captions before reframing; our Whisper captions are added afterward")\n    parser.add_argument("--source-caption-band-height", type=float, default=0.22, help="Fraction of source-frame height to blur at the bottom (0.10-0.35)")
+    parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")\n    parser.add_argument("--source-caption-cleanup", choices=["delogo-bottom", "blur-bottom", "none"], default="delogo-bottom", help="Remove baked-in 16:9 captions before reframing; our Whisper captions are added afterward")\n    parser.add_argument("--source-caption-band-height", type=float, default=0.16, help="Fraction of source-frame height to clean (0.08-0.24)")
+    parser.add_argument("--source-caption-band-top", type=float, default=0.78, help="Top of subtitle band as a frame-height fraction (0.65-0.90)")
     args = parser.parse_args()
     render_manifest(
         args.manifest, args.source, args.output, args.expected_count,
