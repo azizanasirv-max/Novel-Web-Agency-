@@ -7,12 +7,17 @@ on:
       - ".github/workflows/deploy-nvidia-chat.yml"
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
+  pages: write
+  id-token: write
 concurrency:
-  group: nvidia-chat-deploy
+  group: nvidia-chat-pages
   cancel-in-progress: true
 jobs:
-  pages:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -26,11 +31,15 @@ jobs:
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
         run: |
-          node -e 'require("fs").writeFileSync("config.js", "window.NVIDIA_API_KEY = " + JSON.stringify(process.env.NVIDIA_API_KEY) + ";\n")'
-      - name: Publish static app to gh-pages branch
-        uses: peaceiris/actions-gh-pages@v4
+          node -e 'require("fs").writeFileSync("config.js", "window.NVIDIA_API_KEY = " + JSON.stringify(process.env.NVIDIA_API_KEY) + ";\\n")'
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
         with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_branch: gh-pages
-          publish_dir: ./nvidia-chat
-          force_orphan: true
+          enablement: true
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./nvidia-chat
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
