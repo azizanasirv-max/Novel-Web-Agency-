@@ -37,7 +37,8 @@ def extract_frames(video, output_dir, interval, max_frames):
     # Sample at the interval midpoint, then continue at the same cadence.
     timestamps = []
     t = min(interval / 2.0, max(duration / 2.0, 0.05))
-    while t < duration and len(timestamps) < max_frames:
+    safe_end = max(0.0, duration - max(0.25, interval * 0.1))
+    while t < safe_end and len(timestamps) < max_frames:
         timestamps.append(round(t, 3))
         t += interval
     if not timestamps:
@@ -48,7 +49,7 @@ def extract_frames(video, output_dir, interval, max_frames):
         target = output_dir / ("frame_{:03d}_{:010.3f}s.jpg".format(index, timestamp))
         run(["ffmpeg", "-hide_banner", "-loglevel", "error", "-ss", str(timestamp),
              "-i", str(video), "-frames:v", "1", "-vf",
-             "scale='min(1280,iw)':-2", "-q:v", "4", "-y", str(target)])
+             "scale=min(1280\\,iw):-2", "-q:v", "4", "-y", str(target)])
         if not target.is_file() or target.stat().st_size == 0:
             raise RuntimeError("FFmpeg did not produce frame at {:.3f}s".format(timestamp))
         frames.append({"index": index, "timestamp_seconds": timestamp,
