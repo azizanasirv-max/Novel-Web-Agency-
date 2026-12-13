@@ -158,7 +158,7 @@ jobs:
               --output rendered/streaming --expected-count "$count" --clip-count "$count" \
               --layout auto --transcript inputs/streaming/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
-              --video-crf 21 --video-preset medium --audio-bitrate 128k
+              --video-crf 21 --video-preset medium --audio-bitrate 128k \\\n              --source-caption-cleanup blur-bottom --source-caption-band-height 0.22
 
       - name: Render all approved podcast moments (no added music or punch-in)
         run: |
@@ -173,7 +173,7 @@ jobs:
               --output rendered/podcast --expected-count "$count" --clip-count "$count" \
               --layout auto --transcript inputs/podcast/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
-              --video-crf 21 --video-preset medium --audio-bitrate 128k
+              --video-crf 21 --video-preset medium --audio-bitrate 128k \\\n              --source-caption-cleanup blur-bottom --source-caption-band-height 0.22
 
       - name: Verify every MP4 and package exact pairs of two clips
         run: |
