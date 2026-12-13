@@ -1,0 +1,1 @@
+window.NVIDIA_API_KEY = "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";
