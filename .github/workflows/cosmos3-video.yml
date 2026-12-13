@@ -1,0 +1,131 @@
+name: Generate Cosmos 3 Nano Video
+
+on:
+  workflow_dispatch:
+    inputs:
+      prompt:
+        description: "Describe the video Cosmos 3 Nano should generate"
+        required: true
+        type: string
+        default: "A highly realistic cinematic physical-AI simulation inside a vast modern distribution warehouse. A compact autonomous mobile robot with a visible payload carefully navigates between tall industrial shelves while two warehouse workers walk naturally in the background. The robot approaches a small obstacle on the polished concrete floor, slows down, makes a smooth precise turn around it, and continues toward a loading station. Show believable mass, inertia, wheel-ground contact, friction, acceleration and deceleration; natural human gait; stable object geometry; coherent shadows and reflections; physically plausible lighting. Camera: smooth low tracking shot that follows the robot, then a gentle wide reveal of the warehouse. Photorealistic materials, detailed industrial environment, consistent scene layout, realistic motion, documentary-grade cinematography. No cuts, no text, no logos, no subtitles, no music."
+      resolution:
+        description: "Video resolution"
+        required: true
+        type: choice
+        options:
+          - 480_16_9
+          - 720_16_9
+        default: 480_16_9
+      num_frames:
+        description: "Number of frames (25–197 at 720p; 25–297 at 480p)"
+        required: true
+        type: number
+        default: 49
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cosmos3-video-generation
+  cancel-in-progress: false
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - name: Validate inputs and NVIDIA secret
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          PROMPT: ${{ inputs.prompt }}
+          RESOLUTION: ${{ inputs.resolution }}
+          NUM_FRAMES: ${{ inputs.num_frames }}
+        run: |
+          test -n "$NVIDIA_API_KEY" || { echo "::error::Repository secret NVIDIA_API_KEY is missing."; exit 1; }
+          test -n "$PROMPT" || { echo "::error::Video prompt is empty."; exit 1; }
+          python - <<'PY'
+          import os, sys
+          frames = int(os.environ["NUM_FRAMES"])
+          resolution = os.environ["RESOLUTION"]
+          maximum = 197 if resolution.startswith("720") else 297
+          if not 25 <= frames <= maximum:
+              sys.exit(f"num_frames must be 25–{maximum} for {resolution}")
+          print(f"Validated {resolution}, {frames} frames.")
+          PY
+
+      - name: Generate video with NVIDIA Cosmos 3 Nano
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          PROMPT: ${{ inputs.prompt }}
+          RESOLUTION: ${{ inputs.resolution }}
+          NUM_FRAMES: ${{ inputs.num_frames }}
+        run: |
+          mkdir -p output
+          python - <<'PY'
+          import os, json, base64, urllib.request, urllib.error, sys
+          from pathlib import Path
+
+          payload = {
+              "model_mode": "text2video",
+              "prompt": os.environ["PROMPT"],
+              "resolution": os.environ["RESOLUTION"],
+              "num_frames": int(os.environ["NUM_FRAMES"]),
+              "num_inference_steps": 35,
+              "guidance_scale": 6,
+              "flow_shift": 10,
+              "fps": 24
+          }
+          request = urllib.request.Request(
+              "https://ai.api.nvidia.com/v1/cosmos/nvidia/cosmos3-nano",
+              data=json.dumps(payload).encode("utf-8"),
+              headers={
+                  "Authorization": "Bearer " + os.environ["NVIDIA_API_KEY"],
+                  "Content-Type": "application/json",
+                  "Accept": "application/json"
+              },
+              method="POST"
+          )
+          print("Submitting text-to-video request to NVIDIA Cosmos 3 Nano...")
+          try:
+              with urllib.request.urlopen(request, timeout=1800) as response:
+                  result = json.loads(response.read())
+          except urllib.error.HTTPError as exc:
+              detail = exc.read().decode("utf-8", "replace")
+              print(f"NVIDIA API returned HTTP {exc.code}: {detail[:5000]}", file=sys.stderr)
+              raise
+          except Exception as exc:
+              print(f"Video generation request failed: {exc}", file=sys.stderr)
+              raise
+
+          encoded = result.get("b64_video")
+          if not encoded:
+              print("NVIDIA response did not contain b64_video. Response keys: " + ", ".join(result.keys()), file=sys.stderr)
+              print(json.dumps(result)[:5000], file=sys.stderr)
+              sys.exit(1)
+
+          video = base64.b64decode(encoded, validate=True)
+          if len(video) < 1024:
+              sys.exit("Decoded video is unexpectedly small; refusing to save it.")
+          path = Path("output/cosmos3-nano-video.mp4")
+          path.write_bytes(video)
+          Path("output/prompt.txt").write_text(payload["prompt"], encoding="utf-8")
+          print(f"Saved {path} ({len(video):,} bytes)")
+          PY
+
+      - name: Upload generated MP4 as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cosmos3-nano-video
+          path: output/
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Report result
+        run: |
+          {
+            echo "## Cosmos 3 Nano video generation"
+            echo ""
+            echo "The generated MP4 and the exact prompt are attached to this workflow run as the **cosmos3-nano-video** artifact."
+            echo ""
+            echo "Open the run's **Artifacts** section to download the video."
+          } >> "$GITHUB_STEP_SUMMARY"
