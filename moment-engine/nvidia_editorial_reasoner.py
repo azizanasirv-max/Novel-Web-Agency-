@@ -87,7 +87,7 @@ def _request(api_key: str, payload: dict[str, Any], timeout: int = 150) -> tuple
     body = {
         "model": MODEL,
         "messages": [{"role":"system","content":SYSTEM},{"role":"user","content":json.dumps(payload,ensure_ascii=False,separators=(",",":"))}],
-        "temperature": 0.1, "max_tokens": 2048,
+        "temperature": 0.1, "max_tokens": 8192,
         "reasoning_effort": "low",
         "response_format": {"type":"json_object"}
     }
@@ -150,8 +150,8 @@ def evaluate(discovery: dict[str, Any], transcript: dict[str, Any], api_key: str
             new_s,new_e=s,e
             validation=[]
             if decision == "adjust":
-                snapped_s = _nearest(float(answer["start"]),candidate_words,"start")
-                snapped_e = _nearest(float(answer["end"]),candidate_words,"end")
+                snapped_s = _nearest(float(answer["start"]),context_words,"start")
+                snapped_e = _nearest(float(answer["end"]),context_words,"end")
                 if snapped_s is None or snapped_e is None:
                     decision="review"; validation.append("suggested_boundary_not_near_word_timestamp")
                 else:
