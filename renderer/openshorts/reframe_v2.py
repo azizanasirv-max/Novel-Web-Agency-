@@ -712,8 +712,13 @@ def render(input_video, final_output_video, aspect_ratio, content_ranges=None,
     split_scene_of = {}
     # A user-selected whole-clip strategy is an explicit override. Auto
     # mode retains the existing split-scene detector and all its heuristics.
-    detected_splits = {} if (passthrough or force_strategy) else split_layout.detect_split_scenes(
-        input_video, scenes, strategies)
+    # A forced SPLIT render still needs measured left/right geometry. Only skip
+    # detection when the source is already vertical or another forced layout
+    # makes split geometry irrelevant.
+    detected_splits = (
+        {} if (passthrough or (force_strategy and force_strategy != 'SPLIT'))
+        else split_layout.detect_split_scenes(input_video, scenes, strategies)
+    )
     for scene_idx, centres in detected_splits.items():
         strategies[scene_idx] = 'SPLIT'
         start_f = scene_boundaries[scene_idx][0]
