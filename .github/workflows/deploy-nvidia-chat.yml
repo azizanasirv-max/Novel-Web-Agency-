@@ -21,10 +21,11 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
           test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Add CLOUDFLARE_API_TOKEN in repository Actions secrets."; exit 1; }
+      - name: Install Wrangler
+        run: npm install --global wrangler@4
       - name: Deploy existing Worker
-        uses: cloudflare/wrangler-action@v3
-        with:
-          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          accountId: "3a73c7ec4b15102321d47b8d968a9b99"
-          workingDirectory: "nvidia-chat"
-          command: deploy
+        working-directory: nvidia-chat
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: "3a73c7ec4b15102321d47b8d968a9b99"
+        run: wrangler deploy --config wrangler.toml
