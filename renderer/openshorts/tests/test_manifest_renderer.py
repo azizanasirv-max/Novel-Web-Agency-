@@ -108,40 +108,46 @@ class HandoffContractTests(unittest.TestCase):
 
 
 
-class OCRCaptionPositionTests(unittest.TestCase):
-    def test_caption_mask_is_precise_and_empty_by_default(self):
-        from renderer.openshorts.source_caption_cleanup import build_inpaint_mask
-        import numpy as np
-        empty = build_inpaint_mask([], 640, 360)
-        self.assertEqual(int(np.count_nonzero(empty)), 0)
-        mask = build_inpaint_mask([(100, 100, 220, 140)], 640, 360)
-        self.assertGreater(int(np.count_nonzero(mask)), 0)
-        self.assertEqual(int(mask[20, 20]), 0)
+class OCRCaptionPreservationTests(unittest.TestCase):
+    def test_ocr_groups_multiword_caption_lines(self):
+        from renderer.openshorts.source_caption_cleanup import _caption_lines
+        data = {
+            "text": ["Don't", "forget", "this"],
+            "conf": ["90", "88", "92"],
+            "left": [300, 390, 490], "top": [80, 80, 80],
+            "width": [80, 90, 70], "height": [32, 32, 32],
+            "block_num": [1, 1, 1], "par_num": [1, 1, 1],
+            "line_num": [1, 1, 1],
+        }
+        boxes = _caption_lines(data, 1920, 1080)
+        self.assertEqual(len(boxes), 1)
+        self.assertEqual(boxes[0], (300, 80, 560, 112))
 
-    def test_caption_removal_module_has_no_blur_fallback(self):
+    def test_ocr_ignores_single_word_and_low_confidence_text(self):
+        from renderer.openshorts.source_caption_cleanup import _caption_lines
+        data = {
+            "text": ["Title", "noise"], "conf": ["90", "20"],
+            "left": [300, 500], "top": [80, 80],
+            "width": [180, 80], "height": [32, 32],
+            "block_num": [1, 1], "par_num": [1, 1], "line_num": [1, 1],
+        }
+        self.assertEqual(_caption_lines(data, 1920, 1080), [])
+
+    def test_soft_subtitles_are_preserved_and_whisper_suppressed(self):
+        from renderer.openshorts.source_caption_cleanup import inspect_source_captions
+        result = inspect_source_captions(None, soft_subtitle_streams=1)
+        self.assertTrue(result["has_captions"])
+        self.assertEqual(result["caption_type"], "soft_subtitle")
+        self.assertEqual(result["action"], "preserve_original_and_suppress_new_captions")
+
+    def test_caption_inspection_module_never_mutates_source_pixels(self):
         from pathlib import Path
         source = Path("renderer/openshorts/source_caption_cleanup.py").read_text()
-        self.assertIn("propainter-temporal-video-inpainting", source)
-        self.assertIn("No blur or spatial", source)
+        self.assertIn("preserve source captions", source)
         self.assertNotIn("GaussianBlur", source)
+        self.assertNotIn("build_inpaint_mask", source)
+        self.assertNotIn("propainter", source.lower())
 
-    def test_caption_detector_accepts_text_at_upper_position(self):
-        from renderer.openshorts.source_caption_cleanup import caption_boxes_from_ocr
-        data = {"text":["Don't","forget","this"],"conf":["90","88","92"],
-                "left":[300,390,490],"top":[80,80,80],"width":[80,90,70],"height":[32,32,32],
-                "block_num":[1,1,1],"par_num":[1,1,1],"line_num":[1,1,1]}
-        boxes = caption_boxes_from_ocr(data,1920,1080)
-        self.assertEqual(len(boxes),1)
-        self.assertLess(boxes[0][1],150)
-
-    def test_caption_detector_accepts_text_at_middle_position(self):
-        from renderer.openshorts.source_caption_cleanup import caption_boxes_from_ocr
-        data = {"text":["This","is","middle"],"conf":["90","88","92"],
-                "left":[300,390,490],"top":[500,500,500],"width":[80,90,90],"height":[32,32,32],
-                "block_num":[1,1,1],"par_num":[1,1,1],"line_num":[1,1,1]}
-        boxes = caption_boxes_from_ocr(data,1920,1080)
-        self.assertEqual(len(boxes),1)
-        self.assertGreater(boxes[0][1],450)
 
 if __name__ == "__main__":
     unittest.main()
