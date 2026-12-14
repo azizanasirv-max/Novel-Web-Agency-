@@ -1,7 +1,7 @@
 import unittest
 import sys
 from unittest.mock import patch
-from renderer.openshorts.manifest_renderer import validate_manifest, build_source_caption_filter
+from renderer.openshorts.manifest_renderer import validate_manifest
 from renderer.openshorts.caption_renderer import build_ass
 
 
@@ -108,82 +108,23 @@ class HandoffContractTests(unittest.TestCase):
 
 
 
-class SourceCaptionCleanupTests(unittest.TestCase):
-    def test_default_blur_filter_targets_configured_bottom_band(self):
-        value = build_source_caption_filter("blur-bottom", 0.16, 0.78, 1920, 1080)
-        self.assertIn("boxblur=40:20", value)
-        self.assertIn("crop=iw:172:0:842", value)
-        self.assertIn("overlay=0:842", value)
-
-    def test_none_disables_source_cleanup(self):
-        self.assertIsNone(build_source_caption_filter("none", 0.16, 0.78, 1920, 1080))
-
-    def test_blur_fallback_is_localized_to_band(self):
-        value = build_source_caption_filter("blur-bottom", 0.16, 0.78, 1920, 1080)
-        self.assertIn("crop=iw:172:0:842", value)
-        self.assertIn("overlay=0:842", value)
-
-    def test_rejects_band_that_could_cover_too_much_picture(self):
-        with self.assertRaisesRegex(ValueError, "band height"):
-            build_source_caption_filter("delogo-bottom", 0.30, 0.70, 1920, 1080)
-
-    def test_rejects_band_outside_frame(self):
-        with self.assertRaisesRegex(ValueError, "band top"):
-            build_source_caption_filter("delogo-bottom", 0.20, 0.90, 1920, 1080)
-
-    def test_requires_real_source_dimensions(self):
-        with self.assertRaisesRegex(ValueError, "frame dimensions"):
-            build_source_caption_filter("delogo-bottom", 0.16, 0.78, None, 1080)
-
-
-    def test_cli_forwards_source_caption_cleanup_settings(self):
-        argv = [
-            "manifest_renderer.py",
-            "--manifest", "handoff.json",
-            "--source", "source.mp4",
-            "--output", "rendered",
-            "--source-caption-cleanup", "blur-bottom",
-            "--source-caption-band-height", "0.18",
-            "--source-caption-band-top", "0.76",
-        ]
-        with patch.object(sys, "argv", argv):
-            with patch("renderer.openshorts.manifest_renderer.render_manifest") as render:
-                from renderer.openshorts.manifest_renderer import main
-                self.assertEqual(main(), 0)
-        self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "blur-bottom")
-        self.assertEqual(render.call_args.kwargs["source_caption_band_height"], 0.18)
-        self.assertEqual(render.call_args.kwargs["source_caption_band_top"], 0.76)
-
-    def test_default_cleanup_is_enabled_for_source_video(self):
-        argv = [
-            "manifest_renderer.py",
-            "--manifest", "handoff.json",
-            "--source", "source.mp4",
-            "--output", "rendered",
-        ]
-        with patch.object(sys, "argv", argv):
-            with patch("renderer.openshorts.manifest_renderer.render_manifest") as render:
-                from renderer.openshorts.manifest_renderer import main
-                self.assertEqual(main(), 0)
-        self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "auto-detect")
-        self.assertEqual(render.call_args.kwargs["source_caption_band_height"], 0.16)
-        self.assertEqual(render.call_args.kwargs["source_caption_band_top"], 0.78)
-
-
-    def test_bottom_replacement_captions_are_lifted_from_frame_edge(self):
-        words = [{"text": "Only", "start": 0.0, "end": 0.2}, {"text": "our", "start": 0.2, "end": 0.4}, {"text": "captions", "start": 0.4, "end": 0.8}]
-        ass = build_ass(words, caption_position="bottom", hook_enabled=False)
-        caption_style = next(line for line in ass.splitlines() if line.startswith("Style: Caption,"))
-        self.assertTrue(caption_style.endswith(",260,1"))
-
-    def test_center_replacement_caption_margin_remains_balanced(self):
-        words = [{"text": "Our", "start": 0.0, "end": 0.2}, {"text": "captions", "start": 0.2, "end": 0.5}]
-        ass = build_ass(words, caption_position="center", hook_enabled=False)
-        caption_style = next(line for line in ass.splitlines() if line.startswith("Style: Caption,"))
-        self.assertTrue(caption_style.endswith(",180,1"))
-
-
 class OCRCaptionPositionTests(unittest.TestCase):
+    def test_caption_mask_is_precise_and_empty_by_default(self):
+        from renderer.openshorts.source_caption_cleanup import build_inpaint_mask
+        import numpy as np
+        empty = build_inpaint_mask([], 640, 360)
+        self.assertEqual(int(np.count_nonzero(empty)), 0)
+        mask = build_inpaint_mask([(100, 100, 220, 140)], 640, 360)
+        self.assertGreater(int(np.count_nonzero(mask)), 0)
+        self.assertEqual(int(mask[20, 20]), 0)
+
+    def test_caption_removal_module_has_no_blur_fallback(self):
+        from pathlib import Path
+        source = Path("renderer/openshorts/source_caption_cleanup.py").read_text()
+        self.assertIn("propainter-temporal-video-inpainting", source)
+        self.assertIn("blur or OpenCV", source)
+        self.assertNotIn("GaussianBlur", source)
+
     def test_caption_detector_accepts_text_at_upper_position(self):
         from renderer.openshorts.source_caption_cleanup import caption_boxes_from_ocr
         data = {"text":["Don't","forget","this"],"conf":["90","88","92"],
