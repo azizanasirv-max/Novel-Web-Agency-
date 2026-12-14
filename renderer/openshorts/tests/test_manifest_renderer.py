@@ -122,7 +122,7 @@ class OCRCaptionPositionTests(unittest.TestCase):
         from pathlib import Path
         source = Path("renderer/openshorts/source_caption_cleanup.py").read_text()
         self.assertIn("propainter-temporal-video-inpainting", source)
-        self.assertIn("blur or OpenCV", source)
+        self.assertIn("No blur or spatial", source)
         self.assertNotIn("GaussianBlur", source)
 
     def test_caption_detector_accepts_text_at_upper_position(self):
