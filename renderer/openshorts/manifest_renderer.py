@@ -225,14 +225,15 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     )
                 # Keep existing source captions; add Whisper captions only when none exist.
                 effective_caption_style = "none" if caption_detection["has_captions"] else caption_style
+                effective_hook_enabled = hook_enabled and not caption_detection["has_captions"]
                 caption_word_count = 0
-                if effective_caption_style != "none" or hook_enabled:
+                if effective_caption_style != "none" or effective_hook_enabled:
                     ass_path = temp_dir / f"{clip_id}.ass"
                     rendered_word_count = write_clip_ass(
                         transcript_path, clip, ass_path,
                         caption_style=effective_caption_style,
                         caption_position=caption_position,
-                        hook_enabled=hook_enabled,
+                        hook_enabled=effective_hook_enabled,
                         hook_position=hook_position,
                         hook_duration=hook_duration,
                     )
@@ -308,16 +309,15 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "nvidia_editorial_score": clip.get("nvidia_editorial_score"),
                 "transcript": clip.get("transcript", ""),
                 "editorial_reason": clip.get("editorial_reason", ""),
-                "caption_style": caption_style,
+                "caption_style": effective_caption_style,
                 "caption_position": caption_position,
                 "caption_policy": "preserve_original_or_add_whisper",
                 
                 
-                "source_caption_detection": caption_detection,
                 "caption_words": caption_word_count,
-                "hook_enabled": hook_enabled,
-                "hook_position": hook_position if hook_enabled else None,
-                "hook_duration_seconds": hook_duration if hook_enabled else 0,
+                "hook_enabled": effective_hook_enabled,
+                "hook_position": hook_position if effective_hook_enabled else None,
+                "hook_duration_seconds": hook_duration if effective_hook_enabled else 0,
                 "layout": layout,
                 "validation": "passed",
             }
