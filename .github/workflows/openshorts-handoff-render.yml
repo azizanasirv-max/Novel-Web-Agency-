@@ -110,7 +110,7 @@ jobs:
             python renderer/openshorts/manifest_renderer.py --manifest "inputs/$k/openshorts-handoff.json" --source "inputs/$k/source-video.mp4" \
             --output "rendered/$k" --expected-count "$n" --clip-count "$n" --layout auto --transcript "inputs/$k/transcript.json" \
             --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
-            --video-crf 23 --video-preset slow --audio-bitrate 128k --source-caption-cleanup auto-detect
+            --video-crf 23 --video-preset slow --audio-bitrate 128k --source-caption-cleanup propainter
       - name: Upload source render artifact
         if: success()
         uses: actions/upload-artifact@v4
@@ -163,9 +163,9 @@ jobs:
               if not hp.is_file() or not rp.is_file(): raise SystemExit(f"{k}: missing render artifact/handoff")
               h=json.loads(hp.read_text()); r=json.loads(rp.read_text()); n=11 if k=="podcast" else 12
               if r.get("status")!="success" or r.get("rendered_count")!=n or r.get("expected_count")!=n or len(r.get("clips",[]))!=n or len(h.get("clips",[]))!=n: raise SystemExit(f"{k}: render count/status mismatch")
-              if r.get("source_caption_cleanup")!="auto-detect": raise SystemExit(f"{k}: OCR cleanup metadata missing")
+              if r.get("source_caption_cleanup")!="propainter": raise SystemExit(f"{k}: ProPainter cleanup metadata missing")
               for rc in r["clips"]:
-                  if rc.get("source_caption_cleanup")!="auto-detect" or rc.get("caption_style")!="clean" or rc.get("caption_position")!="bottom": raise SystemExit(f"{k}/{rc.get('clip_id')}: caption metadata mismatch")
+                  if rc.get("source_caption_cleanup")!="propainter" or rc.get("source_caption_detection",{}).get("blur_used") is not False or rc.get("caption_style")!="clean" or rc.get("caption_position")!="bottom": raise SystemExit(f"{k}/{rc.get('clip_id')}: caption metadata mismatch")
               for c in h["clips"]:
                   p=Path("rendered")/k/f"{c['clip_id']}.mp4"
                   if not p.is_file() or p.stat().st_size<=20000: raise SystemExit(f"Missing/invalid MP4: {p}")
