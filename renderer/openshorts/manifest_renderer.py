@@ -93,7 +93,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     layout: str = "auto", transcript_path: Path | None = None,
                     caption_style: str = "karaoke", caption_position: str = "bottom",
                     hook_enabled: bool = True, hook_position: str = "top",
-                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k", source_caption_cleanup: str = "propainter") -> dict[str, Any]:
+                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k") -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Handoff manifest not found: {manifest_path}")
     if not source_path.is_file() or source_path.stat().st_size == 0:
@@ -116,10 +116,9 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
         raise ValueError("Source file has no video stream")
     source_width = int(video_streams[0].get("width", 0))
     source_height = int(video_streams[0].get("height", 0))
-    if source_caption_cleanup != "propainter":
-        raise ValueError("Only ProPainter temporal caption removal is supported; blur/delogo/none modes are disabled.")
     source_duration = float(source_meta.get("format", {}).get("duration", 0))
     source_has_audio = any(s.get("codec_type") == "audio" for s in source_meta.get("streams", []))
+    soft_subtitle_streams = sum(1 for s in source_meta.get("streams", []) if s.get("codec_type") == "subtitle")
     for clip in clips:
         if float(clip["source_end_seconds"]) > source_duration + 0.15:
             raise ValueError(
@@ -140,10 +139,10 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
     import reframe_v2
     try:
         from .caption_renderer import write_clip_ass
-        from .source_caption_cleanup import clean_caption_regions
+        from .source_caption_cleanup import inspect_source_captions
     except ImportError:
         from caption_renderer import write_clip_ass
-        from source_caption_cleanup import clean_caption_regions
+        from source_caption_cleanup import inspect_source_captions
 
     with tempfile.TemporaryDirectory(prefix="openshorts_handoff_") as temp:
         temp_dir = Path(temp)
@@ -167,28 +166,40 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "-t", f"{duration:.3f}",
             ]
             segment_cmd.extend([
-                "-map", "0:v:0", "-map", "0:a?",
+                "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?",
                 "-c:v", "libx264", "-preset", video_preset, "-crf", str(video_crf),
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", audio_bitrate,
-                "-movflags", "+faststart", str(segment),
+                "-c:s", "mov_text", "-movflags", "+faststart", str(segment),
             ])
             _run(segment_cmd)
             if not segment.is_file() or segment.stat().st_size < 20_000:
                 raise RuntimeError(f"{clip_id}: FFmpeg did not produce a valid trimmed segment")
 
-            # Caption removal happens on the original horizontal selected segment,
-            # before Reframe V2 receives it. No blur/crop fallback is allowed.
-            detected_video = temp_dir / f"{clip_id}_caption-removed.mp4"
-            caption_detection = clean_caption_regions(segment, detected_video)
-            if not detected_video.is_file() or detected_video.stat().st_size < 20_000:
-                raise RuntimeError(f"{clip_id}: temporal caption removal produced no usable video")
-            detected_video.replace(segment)
+            # Inspect captions without altering source pixels. Hardcoded captions
+            # remain in the image; separate subtitle streams are burned into the segment.
+            caption_detection = inspect_source_captions(
+                segment, soft_subtitle_streams=soft_subtitle_streams
+            )
+            if soft_subtitle_streams:
+                burned = temp_dir / f"{clip_id}_soft-subtitles-burned.mp4"
+                _run([
+                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+                    "-i", str(segment), "-vf",
+                    f"subtitles=filename={segment.as_posix()}:si=0",
+                    "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264",
+                    "-preset", video_preset, "-crf", str(video_crf), "-pix_fmt", "yuv420p",
+                    "-c:a", "aac", "-b:a", audio_bitrate, "-movflags", "+faststart",
+                    str(burned),
+                ])
+                if not burned.is_file() or burned.stat().st_size < 20_000:
+                    raise RuntimeError(f"{clip_id}: soft subtitle burn-in failed")
+                burned.replace(segment)
 
             try:
-                strategy = None if layout == "auto" else layout
+                # Preserve the complete source frame and any original hardcoded captions.
                 reframe_v2.render(
                     str(segment), str(final_path), 9 / 16,
-                    force_strategy=strategy, watermark=False,
+                    force_strategy="FULL_FRAME", watermark=False,
                 )
                 if not final_path.is_file() or final_path.stat().st_size < 20_000:
                     raise RuntimeError("renderer returned without a usable MP4")
@@ -212,20 +223,20 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                         f"render duration {output_duration:.3f}s differs from "
                         f"selected interval {duration:.3f}s"
                     )
-                # Captioning is a separate final pass. Reframe V2's crop,
-                # scene decisions, audio and selected clip boundaries remain untouched.
+                # Keep existing source captions; add Whisper captions only when none exist.
+                effective_caption_style = "none" if caption_detection["has_captions"] else caption_style
                 caption_word_count = 0
-                if caption_style != "none" or hook_enabled:
+                if effective_caption_style != "none" or hook_enabled:
                     ass_path = temp_dir / f"{clip_id}.ass"
                     rendered_word_count = write_clip_ass(
                         transcript_path, clip, ass_path,
-                        caption_style=caption_style,
+                        caption_style=effective_caption_style,
                         caption_position=caption_position,
                         hook_enabled=hook_enabled,
                         hook_position=hook_position,
                         hook_duration=hook_duration,
                     )
-                    caption_word_count = rendered_word_count if caption_style != "none" else 0
+                    caption_word_count = rendered_word_count if effective_caption_style != "none" else 0
                     captioned_path = temp_dir / f"{clip_id}_captioned.mp4"
                     _run([
                         "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
@@ -299,7 +310,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "editorial_reason": clip.get("editorial_reason", ""),
                 "caption_style": caption_style,
                 "caption_position": caption_position,
-                "source_caption_cleanup": source_caption_cleanup,
+                "caption_policy": "preserve_original_or_add_whisper",
                 
                 
                 "source_caption_detection": caption_detection,
@@ -362,7 +373,6 @@ def main() -> int:
     parser.add_argument("--video-crf", type=int, choices=range(16, 29), default=21)
     parser.add_argument("--video-preset", choices=["medium", "slow"], default="medium")
     parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")
-    parser.add_argument("--source-caption-cleanup", choices=["propainter"], default="propainter", help="Remove original captions using ProPainter temporal video inpainting; blur and delogo modes are disabled.")
     args = parser.parse_args()
     render_manifest(
         args.manifest, args.source, args.output, args.expected_count,
@@ -372,7 +382,6 @@ def main() -> int:
         hook_duration=args.hook_duration,
         video_crf=args.video_crf, video_preset=args.video_preset,
         audio_bitrate=args.audio_bitrate,
-        source_caption_cleanup=args.source_caption_cleanup,
     )
     return 0
 
