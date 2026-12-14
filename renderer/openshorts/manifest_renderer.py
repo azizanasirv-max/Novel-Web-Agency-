@@ -262,7 +262,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                         "-i", str(final_path),
                         "-vf", f"subtitles=filename={ass_path}:fontsdir=/usr/share/fonts/truetype/dejavu",
                         "-map", "0:v:0", "-map", "0:a?",
-                        "-c:v", "libx264", "-preset", "medium", "-crf", "20",
+                        "-c:v", "libx264", "-preset", "slow", "-crf", "23",
                 "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", audio_bitrate,
                         "-movflags", "+faststart", str(captioned_path),
                     ])

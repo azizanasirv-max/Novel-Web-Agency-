@@ -1,4 +1,4 @@
-name: OpenShorts V2 — Editorial Batch (2 Clips per ZIP)
+name: OpenShorts V2 â Editorial Batch (2 Clips per ZIP)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - "openshorts-approval/approval.json"
-      - "openshorts-approval/*.json.gz"
+      - "openshorts-approval/*.json"
       - "renderer/openshorts/**"
       - ".github/workflows/openshorts-handoff-render.yml"
 
@@ -27,21 +27,6 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
-
-      - name: Expand compressed handoff manifests
-        run: |
-          set -euo pipefail
-          gzip -dc openshorts-approval/streaming-handoff.json.gz > openshorts-approval/streaming-handoff.json
-          gzip -dc openshorts-approval/podcast-handoff.json.gz > openshorts-approval/podcast-handoff.json
-          python - <<'PY'
-          import json
-          from pathlib import Path
-          for key in ("streaming", "podcast"):
-              data = json.loads((Path("openshorts-approval") / f"{key}-handoff.json").read_text(encoding="utf-8"))
-              if data.get("selected_count") != 12 or len(data.get("clips", [])) != 12:
-                  raise SystemExit(f"{key}: expected exactly 12 approved clips.")
-          print("Expanded and validated both 12-clip handoffs.")
-          PY
 
       - name: Read approved source run IDs and validate batch shape
         id: approval
@@ -130,7 +115,7 @@ jobs:
               handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
               if handoff.get("component") != "moment-engine-to-openshorts-handoff":
                   raise SystemExit(f"{key}: invalid handoff component.")
-              if handoff.get("selected_count") != len(handoff.get("clips", [])) or len(handoff.get("clips", [])) != 12:
+              if handoff.get("selected_count") != len(handoff.get("clips", [])) or len(handoff.get("clips", [])) != (12 if key == "streaming" else 11):
                   raise SystemExit(f"{key}: expected exactly 12 clips and matching selected_count.")
               expected_profile = "action" if key == "streaming" else "podcast"
               if handoff.get("editorial_profile") != expected_profile:
@@ -149,11 +134,11 @@ jobs:
               shutil.copy2(video, root / "source-video.mp4")
               shutil.copy2(transcript, root / "transcript.json")
               shutil.copy2(handoff_path, root / "openshorts-handoff.json")
-              print(f"{key}: PASS — {len(clips)} clips, {len(words)} transcript words, {actual_duration:.2f}s source.")
+              print(f"{key}: PASS â {len(clips)} clips, {len(words)} transcript words, {actual_duration:.2f}s source.")
           total = sum(len(json.loads((Path("inputs") / k / "openshorts-handoff.json").read_text())["clips"]) for k in ("streaming", "podcast"))
-          if total != 24 or total != int(approval.get("total_selected_clip_count", 0)):
-              raise SystemExit(f"Expected exactly 24 approved clips; got {total}.")
-          print("Total approved clips:", total, "| ZIP count:", total // 2)
+          if total != 23 or total != int(approval.get("total_selected_clip_count", 0)):
+              raise SystemExit(f"Expected exactly 23 approved clips; got {total}.")
+          print("Total approved clips:", total, "| ZIP count:", (total + 1) // 2)
           PY
 
       - name: Run OpenShorts renderer unit tests
@@ -194,7 +179,7 @@ jobs:
               --video-crf 21 --video-preset medium --audio-bitrate 128k \
               --source-caption-cleanup blur-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
 
-      - name: Verify every MP4 and package exact pairs of two clips
+      - name: Verify every MP4 and package two clips per ZIP (one final remainder)
         run: |
           set -euo pipefail
           mkdir -p deliveries
@@ -223,12 +208,13 @@ jobs:
                   if not path.is_file() or path.stat().st_size <= 20000:
                       raise SystemExit(f"Missing or invalid MP4: {path}")
                   order.append({"source_key":key,"clip_id":clip["clip_id"],"title":clip["title"],"file":path})
-          if len(order) < 2 or len(order) % 2:
-              raise SystemExit(f"Rendered count cannot be paired into two-clip ZIPs: {len(order)}")
+          if len(order) != 23:
+              raise SystemExit(f"Expected 23 rendered MP4s, got {len(order)}")
           delivery = []
           for index in range(0, len(order), 2):
               pair = order[index:index+2]
-              zip_name = f"clips-{index//2+1:02d}-two-clips.zip"
+              suffix = "two-clips" if len(pair) == 2 else "one-clip"
+              zip_name = f"clips-{index//2+1:02d}-{suffix}.zip"
               zip_path = Path("deliveries") / zip_name
               with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as z:
                   for item in pair:

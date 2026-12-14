@@ -3,34 +3,293 @@
   "component": "moment-engine-to-openshorts-handoff",
   "status": "ready",
   "source_video": "downloads/source-video.mp4",
-  "source_duration_seconds": 881.964,
+  "source_duration_seconds": 1045.813,
   "editorial_profile": "action",
-  "selection_limit": 2,
-  "selected_count": 2,
-  "editorial_authority": "Manual editorial selection from existing Whisper transcript, exact word-level timestamps, and sampled video frames; complete opening and ending required.",
-  "transcription_source": {"provider":"Whisper","artifact_run_id":48981140702,"word_count":263,"language":"en"},
+  "selection_limit": 12,
+  "selected_count": 12,
+  "editorial_authority": "User's explicit editorial selections and exact timestamps. No model-generated substitutions.",
+  "transcription_source": {
+    "provider": "Whisper",
+    "artifact_run_id": 49146030156,
+    "word_timestamps": true,
+    "language": "en"
+  },
   "clips": [
     {
-      "clip_id":"robot_race_hype","rank":1,"source_video":"downloads/source-video.mp4",
-      "source_start_seconds":47.68,"source_end_seconds":60.24,"duration_seconds":12.56,"editorial_profile":"action",
-      "title":"IShowSpeed: It Be Usain Bolt Time",
-      "opening_quote":"It be Usain Bolt time.","ending_quote":"All right, Ted, are y'all ready?",
-      "transcript_excerpt":"It be Usain Bolt time. Oh, my God. Oh, my God. Okay, Ted. All right, Ted, are y'all ready? All right, Ted, are y'all ready?",
-      "editorial_reason":"Compact high-energy setup: Speed reacts to the robot and calls out the race before the event begins. Sampled frames show Speed, the robot and the crowd together.",
-      "final_score":0,
-      "boundary_validation":{"status":"pass","method":"Manual transcript review with exact Whisper word-level timestamp alignment","opening_complete":true,"ending_complete":true,"notes":"Starts and ends on exact Whisper word boundaries. This is a teaser/setup moment, not the race itself."},
-      "render":{"engine":"OpenShorts Reframe V2","aspect_ratio":"9:16","input_is_source_segment":true}
+      "clip_id": "streaming_clip_01",
+      "rank": 1,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 3.1,
+      "source_end_seconds": 24.09,
+      "duration_seconds": 20.99,
+      "editorial_profile": "action",
+      "title": "Series Hook — Trust Chat’s Gut",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
     },
     {
-      "clip_id":"robot_race_victory_celebration","rank":2,"source_video":"downloads/source-video.mp4",
-      "source_start_seconds":717.32,"source_end_seconds":760.05,"duration_seconds":42.73,"editorial_profile":"action",
-      "title":"IShowSpeed Celebrates Beating the Robot",
-      "opening_quote":"Let's go, bro. I won out.","ending_quote":"I appreciate that.",
-      "transcript_excerpt":"Let's go, bro. I won out. See, oh god, I won. Let's get it, bro. I told y'all. I love you bro. I appreciate that.",
-      "editorial_reason":"The transcript contains Speed's victory declaration and thanks to a fan; sampled frames show the medal, Speed celebrating and interacting with the crowd. This is the post-race payoff, not the race footage itself.",
-      "final_score":0,
-      "boundary_validation":{"status":"pass","method":"Manual transcript review with exact Whisper word-level timestamp alignment","opening_complete":true,"ending_complete":true,"notes":"Sparse speech but opening and ending are word-aligned; sampled frames support the post-race celebration context."},
-      "render":{"engine":"OpenShorts Reframe V2","aspect_ratio":"9:16","input_is_source_segment":true}
+      "clip_id": "streaming_clip_02",
+      "rank": 2,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 26.17,
+      "source_end_seconds": 46.85,
+      "duration_seconds": 20.68,
+      "editorial_profile": "action",
+      "title": "Henry Setup — Sketchy Biker Following",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_03",
+      "rank": 3,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 72.63,
+      "source_end_seconds": 127.89,
+      "duration_seconds": 55.26,
+      "editorial_profile": "action",
+      "title": "Henry Escape — Chat Saves Him",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_04",
+      "rank": 4,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 172.48,
+      "source_end_seconds": 214.44,
+      "duration_seconds": 41.96,
+      "editorial_profile": "action",
+      "title": "Almost Burned House Down — Microwave",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_05",
+      "rank": 5,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 214.44,
+      "source_end_seconds": 266.56,
+      "duration_seconds": 52.12,
+      "editorial_profile": "action",
+      "title": "Speed Almost Went to Jail — Pizza",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_06",
+      "rank": 6,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 266.56,
+      "source_end_seconds": 343.63,
+      "duration_seconds": 77.07,
+      "editorial_profile": "action",
+      "title": "Thief Midstream + Hazardous Under Bed",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_07",
+      "rank": 7,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 343.77,
+      "source_end_seconds": 406.29,
+      "duration_seconds": 62.52,
+      "editorial_profile": "action",
+      "title": "Musa Food Truck Thief + Mother Shows Up",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_08",
+      "rank": 8,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 422.71,
+      "source_end_seconds": 486.26,
+      "duration_seconds": 63.55,
+      "editorial_profile": "action",
+      "title": "Chat Saves Career from Ban",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_09",
+      "rank": 9,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 501.2,
+      "source_end_seconds": 556.12,
+      "duration_seconds": 54.92,
+      "editorial_profile": "action",
+      "title": "Ginny Stalker — Police Called",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_10",
+      "rank": 10,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 584.13,
+      "source_end_seconds": 617.53,
+      "duration_seconds": 33.4,
+      "editorial_profile": "action",
+      "title": "Hot Sauce Reaction — Hospital",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_11",
+      "rank": 11,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 893.23,
+      "source_end_seconds": 958.87,
+      "duration_seconds": 65.64,
+      "editorial_profile": "action",
+      "title": "Lacey — Woman with Suitcase at Door",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "streaming_clip_12",
+      "rank": 12,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1016.05,
+      "source_end_seconds": 1036.62,
+      "duration_seconds": 20.57,
+      "editorial_profile": "action",
+      "title": "Forest Streamer — Someone Watching",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
     }
   ]
 }

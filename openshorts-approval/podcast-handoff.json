@@ -1,38 +1,272 @@
 {
-  "schema_version":"1.0",
-  "component":"moment-engine-to-openshorts-handoff",
-  "status":"ready",
-  "source_video":"downloads/source-video.mp4",
-  "source_duration_seconds":1431.278,
-  "editorial_profile":"podcast",
-  "selection_limit":2,
-  "selected_count":2,
-  "editorial_authority":"Manual editorial selection from existing Whisper transcript and exact word-level timestamps; selected for narrative coherence, practical insight and complete opening/ending.",
-  "transcription_source":{"provider":"Whisper","artifact_run_id":48981161813,"word_count":6276,"language":"en"},
-  "clips":[
+  "schema_version": "1.0",
+  "component": "moment-engine-to-openshorts-handoff",
+  "status": "ready",
+  "source_video": "downloads/source-video.mp4",
+  "source_duration_seconds": 1431.278,
+  "editorial_profile": "podcast",
+  "selection_limit": 11,
+  "selected_count": 11,
+  "editorial_authority": "User's explicit editorial selections and exact timestamps. No model-generated substitutions.",
+  "transcription_source": {
+    "provider": "Whisper",
+    "artifact_run_id": 49147826563,
+    "word_timestamps": true,
+    "language": "en"
+  },
+  "clips": [
     {
-      "clip_id":"dan_henry_marketing_big_idea","rank":1,"source_video":"downloads/source-video.mp4",
-      "source_start_seconds":377.18,"source_end_seconds":433.11,"duration_seconds":55.93,"editorial_profile":"podcast",
-      "title":"The Marketing Principle That Made Rolls-Royce Stand Out",
-      "opening_quote":"You never try to convince people to buy something.",
-      "ending_quote":"And that right there sold Rolls-Royce to where they never needed to advertise again.",
-      "transcript_excerpt":"You never try to convince people to buy something. You show them that they already agree with what they need to agree with to buy. What's more important, sales or marketing? Marketing, because marketing can eliminate the need for sales. Sales can never eliminate the need for marketing. Where do most people go wrong with marketing? They listen to snot-nosed kids who don't know anything rather than studying dead guys who are way better than anybody in the modern day. So who do you study? David Ogilvie, Gary Halbert, guys like this. What do the most successful advertisers of all time have in common? What do they do differently from everybody else. They focus on what's called a big idea. So when's the last time you saw an ad for a Rolls-Royce? That's because in 1958, David Ogilvie created an ad so good that they never needed to advertise again. And it was a headline that said at 60 miles an hour, the loudest sound you hear in this brand new Rolls-Royce is the ticking of the electronic clock. The idea was being in the Rolls-Royce, no matter how fast it was going, was like being on your couch. And that right there sold Rolls-Royce to where they never needed to advertise again.",
-      "editorial_reason":"A compelling sales hook develops into a memorable advertising case study and ends on the complete Rolls-Royce payoff.",
-      "final_score":0,
-      "boundary_validation":{"status":"pass","method":"Manual transcript review with exact Whisper word-level timestamp alignment","opening_complete":true,"ending_complete":true,"notes":"55.93 seconds; starts and ends on complete spoken sentences with a full case-study payoff."},
-      "render":{"engine":"OpenShorts Reframe V2","aspect_ratio":"9:16","input_is_source_segment":true}
+      "clip_id": "podcast_clip_01",
+      "rank": 1,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 78.74,
+      "source_end_seconds": 117.64,
+      "duration_seconds": 38.9,
+      "editorial_profile": "action",
+      "title": "Nigerian Billionaire Reveal",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
     },
     {
-      "clip_id":"rejected_617_times_waterpark","rank":2,"source_video":"downloads/source-video.mp4",
-      "source_start_seconds":1206.99,"source_end_seconds":1240.41,"duration_seconds":33.42,"editorial_profile":"podcast",
-      "title":"He Was Rejected 617 Times Before Building the World's Biggest Water Park",
-      "opening_quote":"Did you ever face rejection? Oh, my first year in business, I was rejected 617 times.",
-      "ending_quote":"And then I think 14 years later, now we're the biggest one in the world.",
-      "transcript_excerpt":"Did you ever face rejection? Oh, my first year in business, I was rejected 617 times almost every day two people tell me this business is not gonna work you kept count oh yeah it was very personal in the beginning but why a water park though like you could get rich off of anything you got rich but the biggest water park in the world how yeah interesting question i think two things happen at the same time i was in a boat i'm bored i don't smoke on drink i'm just sitting down in the back of the boat and i imagined my At this next year, there's a slide in the back. And then the next day, I was on the beach, and I heard people listening to me. I wish there was something for my kids to do. I was like, hmm, why can't we do that on the beach? And then research things, and I found this concept, and then made it bigger and bigger and bigger. And then I think 14 years later, now we're the biggest one in the world.",
-      "editorial_reason":"A sharp statistic hooks viewers, then the founder explains the original idea and lands a concrete 14-year growth payoff.",
-      "final_score":0,
-      "boundary_validation":{"status":"pass","method":"Manual transcript review with exact Whisper word-level timestamp alignment","opening_complete":true,"ending_complete":true,"notes":"33.42 seconds; ends after the entrepreneur completes the growth payoff, not mid-thought."},
-      "render":{"engine":"OpenShorts Reframe V2","aspect_ratio":"9:16","input_is_source_segment":true}
+      "clip_id": "podcast_clip_02",
+      "rank": 2,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 269.7,
+      "source_end_seconds": 307.22,
+      "duration_seconds": 37.52,
+      "editorial_profile": "action",
+      "title": "Nigerian — Believe in God + Last Message",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_03",
+      "rank": 3,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 554.55,
+      "source_end_seconds": 600.93,
+      "duration_seconds": 46.38,
+      "editorial_profile": "action",
+      "title": "Leverage + Rich vs Poor Thinking",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_04",
+      "rank": 4,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 600.93,
+      "source_end_seconds": 655.49,
+      "duration_seconds": 54.56,
+      "editorial_profile": "action",
+      "title": "$1,028,000 Day + Presentation Business",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_05",
+      "rank": 5,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 698.05,
+      "source_end_seconds": 734.01,
+      "duration_seconds": 35.96,
+      "editorial_profile": "action",
+      "title": "Who You Marry Determines Success",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_06",
+      "rank": 6,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 734.01,
+      "source_end_seconds": 810.35,
+      "duration_seconds": 76.34,
+      "editorial_profile": "action",
+      "title": "Faith Journey — From Degenerate to God",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_07",
+      "rank": 7,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 797.55,
+      "source_end_seconds": 815.51,
+      "duration_seconds": 17.96,
+      "editorial_profile": "action",
+      "title": "Don't Follow Your Passion",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_08",
+      "rank": 8,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1319.61,
+      "source_end_seconds": 1355.57,
+      "duration_seconds": 35.96,
+      "editorial_profile": "action",
+      "title": "Passive Income Is a Scam",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_09",
+      "rank": 9,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1355.57,
+      "source_end_seconds": 1394.21,
+      "duration_seconds": 38.64,
+      "editorial_profile": "action",
+      "title": "Prayer + You Gotta Do the Work",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_10",
+      "rank": 10,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 1394.21,
+      "source_end_seconds": 1402.39,
+      "duration_seconds": 8.18,
+      "editorial_profile": "action",
+      "title": "Stop Waiting, Do It Now",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
+    },
+    {
+      "clip_id": "podcast_clip_11",
+      "rank": 11,
+      "source_video": "downloads/source-video.mp4",
+      "source_start_seconds": 322.56,
+      "source_end_seconds": 331.04,
+      "duration_seconds": 8.48,
+      "editorial_profile": "action",
+      "title": "Host Recap — Faith Helped Him Become Billionaire",
+      "editorial_reason": "Explicitly selected by the user. Preserve the supplied interval exactly.",
+      "boundary_validation": {
+        "status": "pass",
+        "method": "User-provided exact editorial timestamps; validated against source duration and Whisper transcript presence in workflow.",
+        "opening_complete": true,
+        "ending_complete": true,
+        "notes": "Do not alter the user-selected in/out points."
+      },
+      "render": {
+        "engine": "OpenShorts Reframe V2",
+        "aspect_ratio": "9:16",
+        "input_is_source_segment": true
+      }
     }
   ]
 }
