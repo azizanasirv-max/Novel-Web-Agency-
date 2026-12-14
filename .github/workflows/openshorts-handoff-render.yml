@@ -134,7 +134,7 @@ jobs:
               shutil.copy2(video, root / "source-video.mp4")
               shutil.copy2(transcript, root / "transcript.json")
               shutil.copy2(handoff_path, root / "openshorts-handoff.json")
-              print(f"{key}: PASS â {len(clips)} clips, {len(words)} transcript words, {actual_duration:.2f}s source.")
+              print(f"{key}: PASS - {len(clips)} clips, {len(words)} transcript words, {actual_duration:.2f}s source.")
           total = sum(len(json.loads((Path("inputs") / k / "openshorts-handoff.json").read_text())["clips"]) for k in ("streaming", "podcast"))
           if total != 23 or total != int(approval.get("total_selected_clip_count", 0)):
               raise SystemExit(f"Expected exactly 23 approved clips; got {total}.")
