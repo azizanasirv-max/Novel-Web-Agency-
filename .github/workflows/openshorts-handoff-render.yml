@@ -141,11 +141,14 @@ jobs:
           print("Total approved clips:", total, "| ZIP count:", (total + 1) // 2)
           PY
 
-      - name: Run OpenShorts renderer unit tests
-        run: python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
-
       - name: Build standalone CPU OpenShorts V2 renderer
         run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
+
+      - name: Run OpenShorts renderer unit tests in the production image
+        run: |
+          docker run --rm -v "$PWD/renderer/openshorts/tests:/app/tests:ro" \\
+            openshorts-v2-renderer:ci \\
+            python -m unittest discover -s /app/tests -p 'test_*.py' -v
 
       - name: Render all approved streaming moments (no added music or punch-in)
         run: |
