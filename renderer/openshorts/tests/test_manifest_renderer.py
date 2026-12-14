@@ -165,7 +165,7 @@ class SourceCaptionCleanupTests(unittest.TestCase):
             with patch("renderer.openshorts.manifest_renderer.render_manifest") as render:
                 from renderer.openshorts.manifest_renderer import main
                 self.assertEqual(main(), 0)
-        self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "blur-bottom")
+        self.assertEqual(render.call_args.kwargs["source_caption_cleanup"], "auto-detect")
         self.assertEqual(render.call_args.kwargs["source_caption_band_height"], 0.16)
         self.assertEqual(render.call_args.kwargs["source_caption_band_top"], 0.78)
 

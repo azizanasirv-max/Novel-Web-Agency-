@@ -1,6 +1,6 @@
 name: OpenShorts V2 — 23 User-Selected Clips
 
-on:
+"on":
   workflow_dispatch:
   push:
     branches: [reframe-v2-integration]
