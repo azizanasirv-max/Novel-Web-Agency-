@@ -5,6 +5,7 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - .github/workflows/openshorts-handoff-render.yml
+      - renderer/openshorts/tests/**
 permissions:
   actions: read
   contents: read
