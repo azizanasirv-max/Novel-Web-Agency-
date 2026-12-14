@@ -147,6 +147,12 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
 
     with tempfile.TemporaryDirectory(prefix="openshorts_handoff_") as temp:
         temp_dir = Path(temp)
+        # Remove captions once from the complete original horizontal source,
+        # before any selected moment is trimmed or reframed.
+        cleaned_source = temp_dir / "full_source_caption_removed.mp4"
+        caption_detection = clean_caption_regions(source_path, cleaned_source)
+        if not cleaned_source.is_file() or cleaned_source.stat().st_size < 20_000:
+            raise RuntimeError("Full-source caption removal produced no usable video")
         for clip in clips:
             clip_id = clip["clip_id"]
             start = float(clip["source_start_seconds"])
@@ -163,7 +169,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
             # exact instead of carrying keyframe-copy timestamp drift.
             segment_cmd = [
                 "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                "-ss", f"{start:.3f}", "-i", str(source_path),
+                "-ss", f"{start:.3f}", "-i", str(cleaned_source),
                 "-t", f"{duration:.3f}",
             ]
             segment_cmd.extend([
@@ -175,10 +181,6 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
             _run(segment_cmd)
             if not segment.is_file() or segment.stat().st_size < 20_000:
                 raise RuntimeError(f"{clip_id}: FFmpeg did not produce a valid trimmed segment")
-
-            detected_video = temp_dir / f"{clip_id}_caption-removed.mp4"
-            caption_detection = clean_caption_regions(segment, detected_video)
-            detected_video.replace(segment)
 
             try:
                 strategy = None if layout == "auto" else layout
