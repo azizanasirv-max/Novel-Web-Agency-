@@ -6,6 +6,7 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - "openshorts-approval/approval.json"
+      - "openshorts-approval/*.json.gz"
       - "renderer/openshorts/**"
       - ".github/workflows/openshorts-handoff-render.yml"
 
@@ -26,6 +27,21 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+
+      - name: Expand compressed handoff manifests
+        run: |
+          set -euo pipefail
+          gzip -dc openshorts-approval/streaming-handoff.json.gz > openshorts-approval/streaming-handoff.json
+          gzip -dc openshorts-approval/podcast-handoff.json.gz > openshorts-approval/podcast-handoff.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          for key in ("streaming", "podcast"):
+              data = json.loads((Path("openshorts-approval") / f"{key}-handoff.json").read_text(encoding="utf-8"))
+              if data.get("selected_count") != 12 or len(data.get("clips", [])) != 12:
+                  raise SystemExit(f"{key}: expected exactly 12 approved clips.")
+          print("Expanded and validated both 12-clip handoffs.")
+          PY
 
       - name: Read approved source run IDs and validate batch shape
         id: approval
@@ -114,14 +130,12 @@ jobs:
               handoff = json.loads(handoff_path.read_text(encoding="utf-8"))
               if handoff.get("component") != "moment-engine-to-openshorts-handoff":
                   raise SystemExit(f"{key}: invalid handoff component.")
-              if handoff.get("selected_count") != len(handoff.get("clips", [])) or not handoff.get("clips"):
-                  raise SystemExit(f"{key}: selected_count does not match non-empty clips list.")
+              if handoff.get("selected_count") != len(handoff.get("clips", [])) or len(handoff.get("clips", [])) != 12:
+                  raise SystemExit(f"{key}: expected exactly 12 clips and matching selected_count.")
               expected_profile = "action" if key == "streaming" else "podcast"
               if handoff.get("editorial_profile") != expected_profile:
                   raise SystemExit(f"{key}: expected editorial_profile={expected_profile}.")
               clips = validate_manifest(handoff, expected_count=len(handoff["clips"]))
-              if key == "podcast" and len(clips) != 2:
-                  raise SystemExit("Podcast handoff must contain exactly two clips.")
               words = load_whisper_words(transcript)
               if len(words) < 20:
                   raise SystemExit(f"{key}: transcript is unexpectedly short.")
@@ -137,8 +151,8 @@ jobs:
               shutil.copy2(handoff_path, root / "openshorts-handoff.json")
               print(f"{key}: PASS — {len(clips)} clips, {len(words)} transcript words, {actual_duration:.2f}s source.")
           total = sum(len(json.loads((Path("inputs") / k / "openshorts-handoff.json").read_text())["clips"]) for k in ("streaming", "podcast"))
-          if total < 2 or total % 2:
-              raise SystemExit(f"Total selected clips must form exact two-clip ZIPs; got {total}.")
+          if total != 24 or total != int(approval.get("total_selected_clip_count", 0)):
+              raise SystemExit(f"Expected exactly 24 approved clips; got {total}.")
           print("Total approved clips:", total, "| ZIP count:", total // 2)
           PY
 
@@ -188,7 +202,7 @@ jobs:
           import json, zipfile
           from pathlib import Path
           order = []
-          # Pair the two podcast selections together, then pair the two streaming moments together.
+          # Pair all approved podcast and streaming clips in the declared delivery order.
           for key in ("podcast", "streaming"):
               handoff = json.loads((Path("inputs") / key / "openshorts-handoff.json").read_text(encoding="utf-8"))
               results = json.loads((Path("rendered") / key / "render-results.json").read_text(encoding="utf-8"))

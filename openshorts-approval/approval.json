@@ -1,29 +1,14 @@
 {
-  "schema_version": "1.0",
-  "batch_id": "2026-12-13-streaming-podcast-editorial-batch",
-  "source_count": 2,
-  "package_size": 2,
-  "require_even_clip_count_per_source": false,
-  "sources": [
-    {
-      "source_key": "streaming",
-      "source_name": "Jynxzi — robot race stream",
-      "source_url": "https://youtu.be/K1U1ATUIqtA",
-      "source_video_id": "K1U1ATUIqtA",
-      "source_whisper_run_id": 48981140702,
-      "source_duration_seconds": 881.964,
-      "transcript_word_count": 263
-    },
-    {
-      "source_key": "podcast",
-      "source_name": "Podcast — Dubai entrepreneur interviews about faith and business",
-      "source_url": "https://youtu.be/6nNTw8kUz4s",
-      "source_video_id": "6nNTw8kUz4s",
-      "source_whisper_run_id": 48981161813,
-      "source_duration_seconds": 1431.278,
-      "transcript_word_count": 6276
-    }
+  "schema_version":"1.0",
+  "batch_id":"2026-12-14-noctymedia-school-of-hard-knocks-24-clip-batch",
+  "source_count":2,
+  "package_size":2,
+  "require_even_clip_count_per_source":false,
+  "total_selected_clip_count":24,
+  "sources":[
+    {"source_key":"streaming","source_name":"NoctyMedia — 15 Times Chat WARNED Streamers","source_url":"https://www.youtube.com/watch?v=9OdHivIj2gM","source_video_id":"9OdHivIj2gM","source_whisper_run_id":49146030156,"source_duration_seconds":1045.813,"transcript_word_count":2205},
+    {"source_key":"podcast","source_name":"School of Hard Knocks — Asking Dubai Billionaires If They Believe in God!","source_url":"https://youtu.be/6nNTw8kUz4s","source_video_id":"6nNTw8kUz4s","source_whisper_run_id":49147826563,"source_duration_seconds":1431.278,"transcript_word_count":6214}
   ],
-  "render_attempt": 3,
-  "render_note": "Transcript-reviewed 2+2 handoffs; existing cached MP4 and Whisper artifacts reused; OpenShorts V2 final H.264 delivery encoding set to CRF 21 medium, AAC 128k."
+  "render_attempt":1,
+  "render_note":"24 transcript-reviewed selections: 12 NoctyMedia streaming moments and 12 School of Hard Knocks podcast moments. Reuse the existing cached source MP4s and Whisper transcripts from the verified source runs. Complete spoken openings and endings checked against exact word-level timestamps. No added music. Deliver as 12 ZIPs with exactly two MP4 clips per ZIP."
 }
