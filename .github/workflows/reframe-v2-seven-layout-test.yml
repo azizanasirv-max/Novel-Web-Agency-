@@ -4,6 +4,7 @@ on:
     branches: [reframe-v2-integration]
     paths:
       - .github/workflows/reframe-v2-seven-layout-test.yml
+      - .github/workflows/openshorts-handoff-render.yml
       - tests/reframe_v2_seven_layouts.py
       - renderer/openshorts/**
   workflow_dispatch:
