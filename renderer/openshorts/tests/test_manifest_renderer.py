@@ -182,5 +182,25 @@ class SourceCaptionCleanupTests(unittest.TestCase):
         caption_style = next(line for line in ass.splitlines() if line.startswith("Style: Caption,"))
         self.assertTrue(caption_style.endswith(",180,1"))
 
+
+class OCRCaptionPositionTests(unittest.TestCase):
+    def test_caption_detector_accepts_text_at_upper_position(self):
+        from renderer.openshorts.source_caption_cleanup import caption_boxes_from_ocr
+        data = {"text":["Don't","forget","this"],"conf":["90","88","92"],
+                "left":[300,390,490],"top":[80,80,80],"width":[80,90,70],"height":[32,32,32],
+                "block_num":[1,1,1],"par_num":[1,1,1],"line_num":[1,1,1]}
+        boxes = caption_boxes_from_ocr(data,1920,1080)
+        self.assertEqual(len(boxes),1)
+        self.assertLess(boxes[0][1],150)
+
+    def test_caption_detector_accepts_text_at_middle_position(self):
+        from renderer.openshorts.source_caption_cleanup import caption_boxes_from_ocr
+        data = {"text":["This","is","middle"],"conf":["90","88","92"],
+                "left":[300,390,490],"top":[500,500,500],"width":[80,90,90],"height":[32,32,32],
+                "block_num":[1,1,1],"par_num":[1,1,1],"line_num":[1,1,1]}
+        boxes = caption_boxes_from_ocr(data,1920,1080)
+        self.assertEqual(len(boxes),1)
+        self.assertGreater(boxes[0][1],450)
+
 if __name__ == "__main__":
     unittest.main()

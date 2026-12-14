@@ -1,4 +1,4 @@
-name: OpenShorts V2 â Editorial Batch (2 Clips per ZIP)
+name: OpenShorts V2 — 23 User-Selected Clips
 
 on:
   workflow_dispatch:
@@ -161,7 +161,7 @@ jobs:
               --layout auto --transcript inputs/streaming/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
               --video-crf 23 --video-preset slow --audio-bitrate 128k \
-              --source-caption-cleanup blur-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
+              --source-caption-cleanup auto-detect
 
       - name: Render all approved podcast moments (no added music or punch-in)
         run: |
@@ -177,7 +177,7 @@ jobs:
               --layout auto --transcript inputs/podcast/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
               --video-crf 23 --video-preset slow --audio-bitrate 128k \
-              --source-caption-cleanup blur-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
+              --source-caption-cleanup auto-detect
 
       - name: Verify every MP4 and package two clips per ZIP (one final remainder)
         run: |
@@ -194,13 +194,13 @@ jobs:
               expected = len(handoff["clips"])
               if results.get("status") != "success" or results.get("rendered_count") != expected or results.get("expected_count") != expected:
                   raise SystemExit(f"{key}: render result count/status mismatch.")
-              if results.get("source_caption_cleanup") != "blur-bottom":
-                  raise SystemExit(f"{key}: universal strong lower-band blur was not applied before reframing.")
+              if results.get("source_caption_cleanup") != "auto-detect":
+                  raise SystemExit(f"{key}: full-frame OCR caption cleanup was not enabled before reframing.")
               if len(results.get("clips", [])) != expected:
                   raise SystemExit(f"{key}: render-results clip list count mismatch.")
               for rendered_clip in results["clips"]:
-                  if rendered_clip.get("source_caption_cleanup") != "blur-bottom":
-                      raise SystemExit(f"{key}/{rendered_clip.get('clip_id')}: missing universal blur metadata.")
+                  if rendered_clip.get("source_caption_cleanup") != "auto-detect":
+                      raise SystemExit(f"{key}/{rendered_clip.get('clip_id')}: missing full-frame OCR cleanup metadata.")
                   if rendered_clip.get("caption_style") != "clean" or rendered_clip.get("caption_position") != "bottom":
                       raise SystemExit(f"{key}/{rendered_clip.get('clip_id')}: replacement captions are not configured.")
               for clip in handoff["clips"]:
