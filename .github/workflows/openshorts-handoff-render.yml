@@ -116,7 +116,7 @@ jobs:
               if handoff.get("component") != "moment-engine-to-openshorts-handoff":
                   raise SystemExit(f"{key}: invalid handoff component.")
               if handoff.get("selected_count") != len(handoff.get("clips", [])) or len(handoff.get("clips", [])) != (12 if key == "streaming" else 11):
-                  raise SystemExit(f"{key}: expected exactly 12 clips and matching selected_count.")
+                  raise SystemExit(f"{key}: selected_count does not match required source count.")
               expected_profile = "action" if key == "streaming" else "podcast"
               if handoff.get("editorial_profile") != expected_profile:
                   raise SystemExit(f"{key}: expected editorial_profile={expected_profile}.")
@@ -160,7 +160,7 @@ jobs:
               --output rendered/streaming --expected-count "$count" --clip-count "$count" \
               --layout auto --transcript inputs/streaming/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
-              --video-crf 21 --video-preset medium --audio-bitrate 128k \
+              --video-crf 23 --video-preset slow --audio-bitrate 128k \
               --source-caption-cleanup blur-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
 
       - name: Render all approved podcast moments (no added music or punch-in)
@@ -176,7 +176,7 @@ jobs:
               --output rendered/podcast --expected-count "$count" --clip-count "$count" \
               --layout auto --transcript inputs/podcast/transcript.json \
               --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
-              --video-crf 21 --video-preset medium --audio-bitrate 128k \
+              --video-crf 23 --video-preset slow --audio-bitrate 128k \
               --source-caption-cleanup blur-bottom --source-caption-band-height 0.16 --source-caption-band-top 0.78
 
       - name: Verify every MP4 and package two clips per ZIP (one final remainder)
@@ -220,14 +220,14 @@ jobs:
                   for item in pair:
                       z.write(item["file"], arcname=f"{item['source_key']}_{item['clip_id']}.mp4")
               with zipfile.ZipFile(zip_path) as z:
-                  if len(z.namelist()) != 2 or sum(n.lower().endswith(".mp4") for n in z.namelist()) != 2:
-                      raise SystemExit(f"{zip_name}: archive must contain exactly two MP4 clips and nothing else.")
+                  if len(z.namelist()) != len(pair) or sum(n.lower().endswith(".mp4") for n in z.namelist()) != len(pair):
+                      raise SystemExit(f"{zip_name}: archive must contain exactly the expected number of MP4 clips and nothing else.")
                   if z.testzip():
                       raise SystemExit(f"{zip_name}: ZIP integrity check failed.")
               delivery.append({"zip":zip_name,"clips":[{"source":x["source_key"],"clip_id":x["clip_id"],"title":x["title"]} for x in pair]})
               print(zip_name, "contains exactly:", [x["clip_id"] for x in pair])
           Path("deliveries/delivery-manifest.json").write_text(json.dumps({"clip_count":len(order),"zip_count":len(delivery),"clips_per_zip":2,"packages":delivery},indent=2)+"\n",encoding="utf-8")
-          print(f"PASS: {len(order)} MP4s packaged into {len(delivery)} ZIP files, exactly 2 clips per ZIP.")
+          print(f"PASS: {len(order)} MP4s packaged into {len(delivery)} ZIP files, two clips per ZIP except a possible final single-clip remainder.")
           PY
 
       - name: Upload paired two-clip ZIP packages and render metadata
