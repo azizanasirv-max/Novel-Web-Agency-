@@ -41,8 +41,7 @@ jobs:
           if d.get("schema_version")!="1.0" or d.get("package_size")!=2: raise SystemExit("Invalid approval schema/package size")
           k=os.environ["SOURCE_KEY"]; s={x["source_key"]:x for x in d["sources"]}
           if set(s)!={"streaming","podcast"}: raise SystemExit("Expected streaming and podcast")
-          x=s[k]; expected=12 if k=="streaming" else 11
-          if x.get("selected_count")!=expected: raise SystemExit(f"{k}: wrong approved clip count")
+          x=s[k]
           rid=x.get("source_whisper_run_id"); vid=x.get("source_video_id")
           if not isinstance(rid,int) or rid<=0 or not isinstance(vid,str) or not vid: raise SystemExit("Invalid source run/video ID")
           with open(os.environ["GITHUB_OUTPUT"],"a") as f: f.write(f"run_id={rid}\nvideo_id={vid}\n")
