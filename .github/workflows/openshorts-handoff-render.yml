@@ -1,13 +1,6 @@
 name: OpenShorts V2 - 23 User Selected Clips
 on:
   workflow_dispatch: {}
-  push:
-    branches: [reframe-v2-integration]
-    paths:
-      - "openshorts-approval/approval.json"
-      - "openshorts-approval/*.json"
-      - "renderer/openshorts/**"
-      - ".github/workflows/openshorts-handoff-render.yml"
 permissions:
   actions: read
   contents: read
@@ -17,7 +10,7 @@ concurrency:
 jobs:
   render:
     name: Render ${{ matrix.source }} clips
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, linux, x64, gpu]
     timeout-minutes: 120
     strategy:
       fail-fast: false
@@ -28,6 +21,11 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.sha }}
+      - name: Verify GPU runner before downloading source artifacts
+        run: |
+          set -euo pipefail
+          command -v nvidia-smi
+          nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
       - name: Validate approval and get source run ID
         id: approval
         env:
@@ -97,7 +95,7 @@ jobs:
       - name: Build renderer
         run: docker build --pull -t openshorts-v2-renderer:ci renderer/openshorts
       - name: Run renderer unit tests
-        run: docker run --rm -e PYTHONPATH=/workspace -v "$PWD:/workspace" -w /workspace openshorts-v2-renderer:ci python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
+        run: docker run --rm --gpus all -e PYTHONPATH=/workspace -v "$PWD:/workspace" -w /workspace openshorts-v2-renderer:ci python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
       - name: Render selected clips
         env:
           SOURCE_KEY: ${{ matrix.source }}
@@ -106,7 +104,7 @@ jobs:
           k="$SOURCE_KEY"
           n="$(python -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["clips"]))' "inputs/$k/openshorts-handoff.json")"
           mkdir -p "rendered/$k"
-          docker run --rm -e SCENE_ENGINE=pyscenedetect -e DETECT_STRIDE=4 -v "$PWD:/work" -w /work openshorts-v2-renderer:ci \
+          docker run --rm --gpus all -e SCENE_ENGINE=pyscenedetect -e DETECT_STRIDE=4 -v "$PWD:/work" -w /work openshorts-v2-renderer:ci \
             python renderer/openshorts/manifest_renderer.py --manifest "inputs/$k/openshorts-handoff.json" --source "inputs/$k/source-video.mp4" \
             --output "rendered/$k" --expected-count "$n" --clip-count "$n" --layout auto --transcript "inputs/$k/transcript.json" \
             --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
