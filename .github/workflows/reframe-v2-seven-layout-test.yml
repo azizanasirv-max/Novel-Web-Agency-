@@ -15,6 +15,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
+      - name: Validate production workflow with actionlint
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/main/scripts/download-actionlint.bash | bash
+          ./actionlint .github/workflows/openshorts-handoff-render.yml
       - name: Build standalone CPU renderer image with FFmpeg
         run: |
           docker build -f renderer/openshorts/Dockerfile -t openshorts-reframe-standalone:cpu renderer/openshorts
