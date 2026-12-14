@@ -1,4 +1,4 @@
-name: Deploy NVIDIA Chat Studio (temporary public-key test)
+name: Deploy NVIDIA Chat Worker
 on:
   push:
     branches: [main]
@@ -8,38 +8,23 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
 concurrency:
-  group: nvidia-chat-pages
+  group: nvidia-chat-worker
   cancel-in-progress: true
 jobs:
   deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check NVIDIA key
+      - name: Verify deployment credentials
         env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
-          test -n "$NVIDIA_API_KEY" || (echo "Missing repository secret NVIDIA_API_KEY" && exit 1)
-      - name: Create temporary public browser config
-        working-directory: nvidia-chat
-        env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-        run: |
-          node -e 'require("fs").writeFileSync("config.js", "window.NVIDIA_API_KEY = " + JSON.stringify(process.env.NVIDIA_API_KEY) + ";\\n")'
-      - name: Configure GitHub Pages
-        uses: actions/configure-pages@v5
+          test -n "$CLOUDFLARE_API_TOKEN" || { echo "::error::Add CLOUDFLARE_API_TOKEN in repository Actions secrets."; exit 1; }
+      - name: Deploy existing Worker
+        uses: cloudflare/wrangler-action@v3
         with:
-          enablement: true
-      - name: Upload Pages artifact
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: ./nvidia-chat
-      - name: Deploy to GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4
+          apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          accountId: "3a73c7ec4b15102321d47b8d968a9b99"
+          workingDirectory: "nvidia-chat"
+          command: deploy
