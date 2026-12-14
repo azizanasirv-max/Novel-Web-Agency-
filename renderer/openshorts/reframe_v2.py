@@ -716,7 +716,7 @@ def render(input_video, final_output_video, aspect_ratio, content_ranges=None,
     # detection when the source is already vertical or another forced layout
     # makes split geometry irrelevant.
     detected_splits = (
-        {} if (passthrough or (force_strategy and force_strategy != 'SPLIT'))
+        {} if (passthrough or (force_strategy and force_strategy not in ('SPLIT', 'ALTERNATE')))
         else split_layout.detect_split_scenes(input_video, scenes, strategies)
     )
     for scene_idx, centres in detected_splits.items():
