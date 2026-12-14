@@ -88,48 +88,12 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
     return clips
 
 
-def build_source_caption_filter(
-    mode: str = "blur-bottom",
-    band_height: float = 0.16,
-    band_top: float = 0.78,
-    frame_width: int | None = None,
-    frame_height: int | None = None,
-) -> str | None:
-    """Clean the narrow burned-in subtitle strip before vertical reframing.
-
-    blur-bottom applies a strong localized blur to the lower subtitle band on every
-    source video. It does not depend on source identity or a per-video setting.
-    """
-    if mode == "none":
-        return None
-    if mode not in {"delogo-bottom", "blur-bottom"}:
-        raise ValueError("source caption cleanup must be delogo-bottom, blur-bottom, or none")
-    height, top = float(band_height), float(band_top)
-    if not 0.08 <= height <= 0.24:
-        raise ValueError("source caption band height must be between 0.08 and 0.24")
-    if not 0.65 <= top <= 0.90 or top + height > 1.0:
-        raise ValueError("source caption band top must be 0.65-0.90 and band must fit the frame")
-    if not frame_width or not frame_height or frame_width < 2 or frame_height < 2:
-        raise ValueError("frame dimensions are required for source caption cleanup")
-    x, y = 0, max(0, min(frame_height - 2, round(frame_height * top)))
-    w = frame_width - frame_width % 2
-    h = max(2, min(frame_height - y, round(frame_height * height)))
-    h -= h % 2
-    if mode == "delogo-bottom":
-        return f"delogo=x={x}:y={y}:w={w}:h={h}:show=0"
-    return (
-        f"split=2[base][blur];"
-        f"[blur]crop=iw:{h}:{x}:{y},boxblur=40:20[band];"
-        f"[base][band]overlay={x}:{y}"
-    )
-
-
 def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     expected_count: int = 5, clip_count: int = 5,
                     layout: str = "auto", transcript_path: Path | None = None,
                     caption_style: str = "karaoke", caption_position: str = "bottom",
                     hook_enabled: bool = True, hook_position: str = "top",
-                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k", source_caption_cleanup: str = "auto-detect", source_caption_band_height: float = 0.16, source_caption_band_top: float = 0.78) -> dict[str, Any]:
+                    hook_duration: float = 3.0, video_crf: int = 21, video_preset: str = "medium", audio_bitrate: str = "128k", source_caption_cleanup: str = "propainter") -> dict[str, Any]:
     if not manifest_path.is_file():
         raise FileNotFoundError(f"Handoff manifest not found: {manifest_path}")
     if not source_path.is_file() or source_path.stat().st_size == 0:
@@ -152,10 +116,8 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
         raise ValueError("Source file has no video stream")
     source_width = int(video_streams[0].get("width", 0))
     source_height = int(video_streams[0].get("height", 0))
-    source_caption_filter = None if source_caption_cleanup == "auto-detect" else build_source_caption_filter(
-        source_caption_cleanup, source_caption_band_height, source_caption_band_top,
-        source_width, source_height,
-    )
+    if source_caption_cleanup != "propainter":
+        raise ValueError("Only ProPainter temporal caption removal is supported; blur/delogo/none modes are disabled.")
     source_duration = float(source_meta.get("format", {}).get("duration", 0))
     source_has_audio = any(s.get("codec_type") == "audio" for s in source_meta.get("streams", []))
     for clip in clips:
@@ -204,8 +166,6 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "-ss", f"{start:.3f}", "-i", str(source_path),
                 "-t", f"{duration:.3f}",
             ]
-            if source_caption_filter:
-                segment_cmd.extend(["-vf", source_caption_filter])
             segment_cmd.extend([
                 "-map", "0:v:0", "-map", "0:a?",
                 "-c:v", "libx264", "-preset", video_preset, "-crf", str(video_crf),
@@ -216,22 +176,9 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
             if not segment.is_file() or segment.stat().st_size < 20_000:
                 raise RuntimeError(f"{clip_id}: FFmpeg did not produce a valid trimmed segment")
 
-            caption_detection = {"detector": "disabled", "caption_line_detections": 0}
-            if source_caption_cleanup == "auto-detect":
-                detected_video = temp_dir / f"{clip_id}_ocr_cleaned.mp4"
-                cleaned_segment = temp_dir / f"{clip_id}_cleaned_muxed.mp4"
-                caption_detection = clean_caption_regions(segment, detected_video)
-                _run([
-                    "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
-                    "-i", str(detected_video), "-i", str(segment),
-                    "-map", "0:v:0", "-map", "1:a?",
-                    "-c:v", "libx264", "-preset", video_preset, "-crf", str(video_crf),
-                    "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", audio_bitrate,
-                    "-movflags", "+faststart", str(cleaned_segment),
-                ])
-                if not cleaned_segment.is_file() or cleaned_segment.stat().st_size < 20_000:
-                    raise RuntimeError(f"{clip_id}: OCR cleanup produced no usable H.264 segment")
-                cleaned_segment.replace(segment)
+            detected_video = temp_dir / f"{clip_id}_caption-removed.mp4"
+            caption_detection = clean_caption_regions(segment, detected_video)
+            detected_video.replace(segment)
 
             try:
                 strategy = None if layout == "auto" else layout
@@ -349,8 +296,8 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "caption_style": caption_style,
                 "caption_position": caption_position,
                 "source_caption_cleanup": source_caption_cleanup,
-                "source_caption_band_height": source_caption_band_height,
-                "source_caption_band_top": source_caption_band_top,
+                
+                
                 "source_caption_detection": caption_detection,
                 "caption_words": caption_word_count,
                 "hook_enabled": hook_enabled,
@@ -413,9 +360,7 @@ def main() -> int:
     parser.add_argument("--video-crf", type=int, choices=range(16, 29), default=21)
     parser.add_argument("--video-preset", choices=["medium", "slow"], default="medium")
     parser.add_argument("--audio-bitrate", choices=["96k", "128k", "160k"], default="128k")
-    parser.add_argument("--source-caption-cleanup", choices=["auto-detect", "delogo-bottom", "blur-bottom", "none"], default="auto-detect", help="Detect and blur source subtitle text wherever it appears; Whisper captions are added afterward")
-    parser.add_argument("--source-caption-band-height", type=float, default=0.16, help="Fraction of source-frame height to clean (0.08-0.24)")
-    parser.add_argument("--source-caption-band-top", type=float, default=0.78, help="Top of subtitle band as a frame-height fraction (0.65-0.90)")
+    parser.add_argument("--source-caption-cleanup", choices=["propainter"], default="propainter", help="Remove original captions using ProPainter temporal video inpainting; blur and delogo modes are disabled.")
     args = parser.parse_args()
     render_manifest(
         args.manifest, args.source, args.output, args.expected_count,
@@ -426,8 +371,6 @@ def main() -> int:
         video_crf=args.video_crf, video_preset=args.video_preset,
         audio_bitrate=args.audio_bitrate,
         source_caption_cleanup=args.source_caption_cleanup,
-        source_caption_band_height=args.source_caption_band_height,
-        source_caption_band_top=args.source_caption_band_top,
     )
     return 0
 
