@@ -1,7 +1,7 @@
-name: OpenShorts V2 — 23 User-Selected Clips
+name: OpenShorts V2 - 23 User Selected Clips
 
-"on":
-  workflow_dispatch:
+on:
+  workflow_dispatch: {}
   push:
     branches: [reframe-v2-integration]
     paths:
