@@ -1,0 +1,124 @@
+name: OpenShorts V2 - Podcast Single Clip Validation
+on:
+  push:
+    branches: [reframe-v2-integration]
+    paths:
+      - .github/workflows/openshorts-podcast-sample.yml
+permissions:
+  actions: read
+  contents: read
+concurrency:
+  group: openshorts-v2-podcast-single-sample
+  cancel-in-progress: false
+jobs:
+  podcast-sample:
+    name: Render podcast_clip_06 only
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+      - name: Read approved podcast source run
+        id: approval
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, os
+          from pathlib import Path
+          d=json.loads(Path("openshorts-approval/approval.json").read_text())
+          x=next(x for x in d["sources"] if x["source_key"]=="podcast")
+          if x["source_video_id"]!="6nNTw8kUz4s": raise SystemExit("Unexpected podcast source video")
+          with open(os.environ["GITHUB_OUTPUT"],"a") as f:
+              f.write(f"run_id={x['source_whisper_run_id']}\n")
+              f.write(f"video_id={x['source_video_id']}\n")
+          PY
+      - name: Download cached podcast MP4
+        uses: actions/download-artifact@v4
+        with:
+          name: source-video-cache
+          path: inputs/podcast/cache
+          run-id: ${{ steps.approval.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Download podcast Whisper transcript
+        uses: actions/download-artifact@v4
+        with:
+          name: whisper-transcript
+          path: inputs/podcast/transcript-artifact
+          run-id: ${{ steps.approval.outputs.run_id }}
+          github-token: ${{ github.token }}
+      - name: Prepare and validate exactly podcast_clip_06
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json, shutil
+          from pathlib import Path
+          from renderer.openshorts.manifest_renderer import validate_manifest
+          from renderer.openshorts.caption_renderer import load_whisper_words
+          root=Path("inputs/podcast")
+          source=root/"cache/source-video.mp4"
+          cache=root/"cache/source-cache-manifest.json"
+          transcript=root/"transcript-artifact/transcript/transcript.json"
+          approval=json.loads(Path("openshorts-approval/approval.json").read_text())
+          meta=next(x for x in approval["sources"] if x["source_key"]=="podcast")
+          for p in (source,cache,transcript):
+              if not p.is_file() or p.stat().st_size==0: raise SystemExit(f"Missing input: {p}")
+          cm=json.loads(cache.read_text())
+          if cm.get("video_id")!=meta["source_video_id"]: raise SystemExit("Cached podcast video ID mismatch")
+          if abs(float(cm.get("duration_seconds",0))-float(meta["source_duration_seconds"]))>2: raise SystemExit("Cached podcast duration mismatch")
+          handoff=json.loads(Path("openshorts-approval/podcast-handoff.json").read_text())
+          clips=validate_manifest(handoff,expected_count=11)
+          selected=next((dict(c) for c in clips if c.get("clip_id")=="podcast_clip_06"),None)
+          if selected is None: raise SystemExit("Selected podcast clip not found")
+          if selected.get("title")!="Faith Journey — From Degenerate to God": raise SystemExit("Podcast clip title mismatch")
+          selected["rank"]=1
+          test=dict(handoff)
+          test["clips"]=[selected]
+          test["selected_count"]=1
+          test["selection_limit"]=1
+          validate_manifest(test,expected_count=1)
+          words=load_whisper_words(transcript)
+          if len(words)<20: raise SystemExit("Podcast transcript unexpectedly short")
+          a,b=float(selected["source_start_seconds"]),float(selected["source_end_seconds"])
+          if not any(w["end"]>a and w["start"]<b for w in words): raise SystemExit("Selected podcast clip has no transcript overlap")
+          shutil.copy2(source,root/"source-video.mp4")
+          shutil.copy2(transcript,root/"transcript.json")
+          (root/"sample-handoff.json").write_text(json.dumps(test,indent=2)+"\n")
+          print(f"PASS: {selected['clip_id']} — {selected['title']} ({b-a:.2f}s); one podcast clip only")
+          PY
+      - name: Build CPU renderer
+        run: docker build --pull -t openshorts-v2-podcast-sample renderer/openshorts
+      - name: Run renderer unit tests
+        run: docker run --rm -e PYTHONPATH=/workspace -v "$PWD:/workspace" -w /workspace openshorts-v2-podcast-sample python -m unittest discover -s renderer/openshorts/tests -p 'test_*.py' -v
+      - name: Render only podcast_clip_06
+        run: |
+          set -euo pipefail
+          mkdir -p rendered/podcast
+          docker run --rm -e SCENE_ENGINE=pyscenedetect -e DETECT_STRIDE=4 -v "$PWD:/work" -w /work openshorts-v2-podcast-sample \
+            python renderer/openshorts/manifest_renderer.py --manifest inputs/podcast/sample-handoff.json --source inputs/podcast/source-video.mp4 \
+            --output rendered/podcast --expected-count 1 --clip-count 1 --layout auto --transcript inputs/podcast/transcript.json \
+            --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
+            --video-crf 23 --video-preset slow --audio-bitrate 128k
+          test -s rendered/podcast/podcast_clip_06.mp4
+          ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 rendered/podcast/podcast_clip_06.mp4 | grep -qx '1080x1920'
+      - name: Upload podcast one-clip result
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshorts-sample-podcast-clip-06
+          path: |
+            rendered/podcast/podcast_clip_06.mp4
+            rendered/podcast/render-results.json
+            inputs/podcast/sample-handoff.json
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload podcast sample diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openshorts-sample-podcast-clip-06-diagnostics
+          path: |
+            inputs/podcast/
+            rendered/podcast/
+          if-no-files-found: ignore
+          retention-days: 7
