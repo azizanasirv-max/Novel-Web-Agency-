@@ -7,12 +7,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 WORKDIR /app
 COPY requirements-cpu.txt .
 RUN python -m pip install --upgrade pip && pip install -r requirements-cpu.txt
-# ProPainter temporal video-inpainting backend (GPU runtime required).
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
-RUN git clone --depth 1 https://github.com/sczhou/ProPainter.git /opt/ProPainter
-RUN python -m pip install --no-cache-dir torch==2.1.2 torchvision==0.16.2 --index-url https://download.pytorch.org/whl/cu121
-RUN python -m pip install --no-cache-dir addict einops imageio imageio-ffmpeg scipy scikit-image timm pyyaml av
 COPY . .
 RUN ffmpeg -hide_banner -filters 2>&1 | grep -q 'subtitles.*Render text subtitles' \
     && fc-match 'DejaVu Sans' | grep -q 'DejaVu Sans'
-CMD ["python","-c","import reframe_v2; import caption_renderer; print('standalone renderer and ASS captions OK')"]
+CMD ["python","-c","import reframe_v2; import caption_renderer; import source_caption_cleanup; print('CPU renderer and caption inspection OK')"]
