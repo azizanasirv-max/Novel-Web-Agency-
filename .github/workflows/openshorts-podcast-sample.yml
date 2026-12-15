@@ -87,6 +87,12 @@ jobs:
           (root/"sample-handoff.json").write_text(json.dumps(test,indent=2)+"\n")
           print(f"PASS: {selected['clip_id']} — {selected['title']} ({b-a:.2f}s); one podcast clip only")
           PY
+      - name: Install FFmpeg tools for host-side verification
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          ffprobe -version | head -n 1
       - name: Build CPU renderer
         run: docker build --pull -t openshorts-v2-podcast-sample renderer/openshorts
       - name: Run renderer unit tests
@@ -101,7 +107,24 @@ jobs:
             --caption-style clean --caption-position bottom --hook on --hook-position top --hook-duration 3 \
             --video-crf 23 --video-preset slow --audio-bitrate 128k
           test -s rendered/podcast/podcast_clip_06.mp4
-          ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=s=x:p=0 rendered/podcast/podcast_clip_06.mp4 | grep -qx '1080x1920'
+          test "$(stat -c %s rendered/podcast/podcast_clip_06.mp4)" -gt 100000
+          ffprobe -v error -show_streams -show_format -of json rendered/podcast/podcast_clip_06.mp4 > rendered/podcast/ffprobe-validation.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("rendered/podcast/podcast_clip_06.mp4")
+          data=json.loads(Path("rendered/podcast/ffprobe-validation.json").read_text())
+          videos=[s for s in data.get("streams",[]) if s.get("codec_type")=="video"]
+          if len(videos)!=1: raise SystemExit(f"Expected exactly one video stream, found {len(videos)}")
+          v=videos[0]
+          if (int(v.get("width",0)),int(v.get("height",0)))!=(1080,1920): raise SystemExit("Output is not 1080x1920 portrait")
+          if v.get("codec_name")!="h264": raise SystemExit(f"Expected H.264 video, got {v.get('codec_name')}")
+          duration=float(data.get("format",{}).get("duration",0))
+          if duration<=0: raise SystemExit("Output duration is missing or zero")
+          if not any(s.get("codec_type")=="audio" for s in data.get("streams",[])):
+              raise SystemExit("Rendered clip has no audio stream")
+          print(f"PASS: {p.name}; H.264 1080x1920; {duration:.2f}s; {p.stat().st_size:,} bytes; audio present")
+          PY
       - name: Upload podcast one-clip result
         if: success()
         uses: actions/upload-artifact@v4
@@ -119,7 +142,7 @@ jobs:
         with:
           name: openshorts-sample-podcast-clip-06-diagnostics
           path: |
-            inputs/podcast/
+            inputs/podcast/sample-handoff.json
             rendered/podcast/
           if-no-files-found: ignore
           retention-days: 7
