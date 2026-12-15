@@ -1,0 +1,90 @@
+name: Double Coverage — Brez Scales Download + Transcript
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - ".github/workflows/double-coverage-brez-transcript.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: double-coverage-brez-transcript
+  cancel-in-progress: false
+
+jobs:
+  download-and-transcribe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install FFmpeg and download tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ffmpeg
+          python -m pip install --upgrade pip
+          pip install yt-dlp
+      - name: Download the full approved campaign episode
+        run: |
+          set -euo pipefail
+          mkdir -p output
+          yt-dlp \
+            --no-playlist \
+            --format "bv*[height<=1080]+ba/b[height<=1080]" \
+            --merge-output-format mp4 \
+            --write-info-json \
+            --output "output/source-video.%(ext)s" \
+            "https://www.youtube.com/watch?v=BcrjhdSUv4Y"
+          test -s output/source-video.mp4
+          ffprobe -v error -show_entries format=duration,size -of json output/source-video.mp4 | tee output/source-probe.json
+      - name: Extract audio for transcription
+        run: |
+          set -euo pipefail
+          ffmpeg -hide_banner -loglevel error -y \
+            -i output/source-video.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le \
+            output/transcription-audio.wav
+          test -s output/transcription-audio.wav
+      - name: Install local Whisper transcription dependencies
+        run: |
+          set -euo pipefail
+          pip install -r moment-engine/requirements-transcription.txt
+      - name: Transcribe with faster-whisper small on CPU
+        run: |
+          set -euo pipefail
+          python moment-engine/transcribe.py \
+            --audio output/transcription-audio.wav \
+            --output output/transcript.json \
+            --model small --cpu-threads 2 --beam-size 5
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          d=json.loads(Path("output/transcript.json").read_text(encoding="utf-8"))
+          assert d["word_count"] > 100, f"Transcript too short: {d['word_count']} words"
+          assert d["segment_count"] > 0, "No transcript segments"
+          print("TRANSCRIPTION PASS")
+          print("Language:", d.get("language"))
+          print("Duration:", d.get("duration_seconds"))
+          print("Segments:", d["segment_count"])
+          print("Words:", d["word_count"])
+          print("Mean word probability:", d.get("mean_word_probability"))
+          PY
+      - name: Upload source video and transcript
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: double-coverage-brez-source-and-transcript
+          path: |
+            output/source-video.mp4
+            output/source-video.info.json
+            output/source-probe.json
+            output/transcript.json
+            output/transcription-audio.wav
+          if-no-files-found: warn
+          retention-days: 14
