@@ -124,7 +124,11 @@ def restore_source_caption_band(source_segment: Path, reframed_video: Path,
     if not restored.is_file() or restored.stat().st_size < 20_000:
         raise RuntimeError("Restoring original caption band produced no usable MP4")
     _run(["ffmpeg", "-v", "error", "-i", str(restored), "-f", "null", "-"])
-    restored.replace(reframed_video)
+    # /tmp and the workspace can be separate mounts in Docker/GitHub Actions.
+    # Path.replace() calls rename(2), which fails with EXDEV across mounts.
+    import shutil
+    shutil.copy2(restored, reframed_video)
+    restored.unlink()
 
 
 def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
