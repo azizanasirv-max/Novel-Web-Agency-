@@ -89,15 +89,15 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
 
 
 def restore_source_caption_band(source_segment: Path, reframed_video: Path,
-                              temp_dir: Path, *, band_fraction: float = 0.34) -> None:
+                              temp_dir: Path, *, band_fraction: float = 0.27) -> None:
     """Restore the original full-width lower caption band after portrait cropping.
 
     The speaker/action remains actively reframed in the main 9:16 image. A
-    narrow strip from the original source bottom is scaled to output width and
+    27% strip from the original source bottom is scaled to output width and
     composited at the bottom so burned-in subtitles are not cropped away.
     """
-    if not 0.28 <= band_fraction <= 0.35:
-        raise ValueError("caption band fraction must be between 0.28 and 0.35")
+    if not 0.25 <= band_fraction <= 0.30:
+        raise ValueError("caption band fraction must be between 0.25 and 0.30")
     source_meta = probe(source_segment)
     source_video = next(
         (s for s in source_meta.get("streams", []) if s.get("codec_type") == "video"), None
