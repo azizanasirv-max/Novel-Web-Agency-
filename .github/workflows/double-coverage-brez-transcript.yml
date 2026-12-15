@@ -18,30 +18,34 @@ concurrency:
 jobs:
   download-and-transcribe:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: reframe-v2-integration
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-      - name: Install FFmpeg and download tools
+          cache: pip
+          cache-dependency-path: moment-engine/requirements-transcription.txt
+      - name: Install FFmpeg and existing downloader/transcription dependencies
         run: |
           set -euo pipefail
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ffmpeg
           python -m pip install --upgrade pip
-          pip install yt-dlp
-      - name: Download the full approved campaign episode
+          pip install -r moment-engine/requirements-transcription.txt
+          pip install requests
+      - name: Download with the repository's existing YouTube downloader
+        env:
+          SAVE_API_KEY: ${{ secrets.SAVE_API_KEY }}
+          VIDEODL_API_KEY: ${{ secrets.VIDEODL_API_KEY }}
         run: |
           set -euo pipefail
           mkdir -p output
-          yt-dlp \
-            --no-playlist \
-            --format "bv*[height<=1080]+ba/b[height<=1080]" \
-            --merge-output-format mp4 \
-            --write-info-json \
-            --output "output/source-video.%(ext)s" \
-            "https://www.youtube.com/watch?v=BcrjhdSUv4Y"
+          python moment-engine/download_source.py \
+            --url "https://www.youtube.com/watch?v=BcrjhdSUv4Y" \
+            --output output/source-video.mp4
           test -s output/source-video.mp4
           ffprobe -v error -show_entries format=duration,size -of json output/source-video.mp4 | tee output/source-probe.json
       - name: Extract audio for transcription
@@ -51,10 +55,6 @@ jobs:
             -i output/source-video.mp4 -vn -ac 1 -ar 16000 -c:a pcm_s16le \
             output/transcription-audio.wav
           test -s output/transcription-audio.wav
-      - name: Install local Whisper transcription dependencies
-        run: |
-          set -euo pipefail
-          pip install -r moment-engine/requirements-transcription.txt
       - name: Transcribe with faster-whisper small on CPU
         run: |
           set -euo pipefail
@@ -82,7 +82,6 @@ jobs:
           name: double-coverage-brez-source-and-transcript
           path: |
             output/source-video.mp4
-            output/source-video.info.json
             output/source-probe.json
             output/transcript.json
             output/transcription-audio.wav
