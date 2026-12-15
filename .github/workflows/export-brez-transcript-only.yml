@@ -1,0 +1,52 @@
+name: Export Brez transcript only
+
+on:
+  push:
+    branches:
+      - reframe-v2-integration
+    paths:
+      - ".github/workflows/export-brez-transcript-only.yml"
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  export-transcript:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the successful run's existing artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: double-coverage-brez-source-and-transcript
+          run-id: 49591536004
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: prior-artifact
+      - name: Locate transcript only
+        id: transcript
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="$(find prior-artifact -type f -name transcript.json -print -quit)"
+          test -n "$file"
+          mkdir -p transcript-only
+          cp "$file" transcript-only/transcript.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("transcript-only/transcript.json")
+          d=json.loads(p.read_text(encoding="utf-8"))
+          assert d.get("segments"), "Transcript has no segments"
+          print("Transcript-only export ready")
+          print("Words:", d.get("word_count"))
+          print("Segments:", d.get("segment_count"))
+          print("Language:", d.get("language"))
+          PY
+      - name: Upload small transcript-only artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: double-coverage-brez-transcript-only
+          path: transcript-only/transcript.json
+          if-no-files-found: error
+          retention-days: 14
