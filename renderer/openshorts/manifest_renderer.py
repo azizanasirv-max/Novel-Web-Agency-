@@ -197,9 +197,12 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
 
             try:
                 # Preserve the complete source frame and any original hardcoded captions.
+                # Let Reframe V2 classify each scene and run its active camera
+                # tracker. FULL_FRAME is a passthrough/letterbox mode, not a
+                # reframing mode, and must never be forced for this pipeline.
                 reframe_v2.render(
                     str(segment), str(final_path), 9 / 16,
-                    force_strategy="FULL_FRAME", watermark=False,
+                    watermark=False,
                 )
                 if not final_path.is_file() or final_path.stat().st_size < 20_000:
                     raise RuntimeError("renderer returned without a usable MP4")
