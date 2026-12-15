@@ -88,6 +88,45 @@ def validate_manifest(manifest: dict[str, Any], expected_count: int = 5) -> list
     return clips
 
 
+def restore_source_caption_band(source_segment: Path, reframed_video: Path,
+                              temp_dir: Path, *, band_fraction: float = 0.22) -> None:
+    """Restore the original full-width lower caption band after portrait cropping.
+
+    The speaker/action remains actively reframed in the main 9:16 image. A
+    narrow strip from the original source bottom is scaled to output width and
+    composited at the bottom so burned-in subtitles are not cropped away.
+    """
+    if not 0.12 <= band_fraction <= 0.35:
+        raise ValueError("caption band fraction must be between 0.12 and 0.35")
+    source_meta = probe(source_segment)
+    source_video = next(
+        (s for s in source_meta.get("streams", []) if s.get("codec_type") == "video"), None
+    )
+    if not source_video:
+        raise RuntimeError("Cannot restore captions: source segment has no video stream")
+    source_height = int(source_video.get("height", 0))
+    if source_height < 2:
+        raise RuntimeError("Cannot restore captions: invalid source height")
+    band_height = max(2, int(source_height * band_fraction))
+    band_height -= band_height % 2
+    restored = temp_dir / (reframed_video.stem + "_caption-band.mp4")
+    _run([
+        "ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+        "-i", str(reframed_video), "-i", str(source_segment),
+        "-filter_complex",
+        f"[1:v]crop=iw:{band_height}:0:ih-{band_height},scale=1080:-2[captionband];"
+        "[0:v][captionband]overlay=x=0:y=H-h:shortest=1:format=auto[v]",
+        "-map", "[v]", "-map", "0:a?",
+        "-c:v", "libx264", "-preset", "slow", "-crf", "23",
+        "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
+        "-movflags", "+faststart", str(restored),
+    ])
+    if not restored.is_file() or restored.stat().st_size < 20_000:
+        raise RuntimeError("Restoring original caption band produced no usable MP4")
+    _run(["ffmpeg", "-v", "error", "-i", str(restored), "-f", "null", "-"])
+    restored.replace(reframed_video)
+
+
 def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     expected_count: int = 5, clip_count: int = 5,
                     layout: str = "auto", transcript_path: Path | None = None,
@@ -204,6 +243,9 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                     str(segment), str(final_path), 9 / 16,
                     watermark=False,
                 )
+                if caption_detection["has_captions"]:
+                    restore_source_caption_band(segment, final_path, temp_dir)
+                    print(f"[OpenShorts adapter] Restored original lower caption band for {clip_id}", flush=True)
                 if not final_path.is_file() or final_path.stat().st_size < 20_000:
                     raise RuntimeError("renderer returned without a usable MP4")
                 meta = probe(final_path)
