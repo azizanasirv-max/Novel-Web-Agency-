@@ -1,5 +1,5 @@
 name: OpenShorts V2 - Podcast Single Clip Validation
-# Single-clip QA: automatic scene tracking with original source caption-band preservation.
+# Single-clip QA: automatic scene tracking with original source caption-band preservation; cross-device file copy fixed.
 on:
   push:
     branches: [reframe-v2-integration]
