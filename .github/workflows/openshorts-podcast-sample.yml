@@ -1,4 +1,5 @@
 name: OpenShorts V2 - Podcast Single Clip Validation
+# Single-clip QA: automatic scene tracking plus larger Whisper captions.
 on:
   push:
     branches: [reframe-v2-integration]
