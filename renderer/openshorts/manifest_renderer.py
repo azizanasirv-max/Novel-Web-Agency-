@@ -226,9 +226,11 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                         f"render duration {output_duration:.3f}s differs from "
                         f"selected interval {duration:.3f}s"
                     )
-                # Keep existing source captions; add Whisper captions only when none exist.
-                effective_caption_style = "none" if caption_detection["has_captions"] else caption_style
-                effective_hook_enabled = hook_enabled and not caption_detection["has_captions"]
+                # Always burn the supplied word-timed Whisper captions and hook.
+                # OCR can detect existing subtitles, but must not silently disable
+                # the requested styled captions; the original pixels remain intact.
+                effective_caption_style = caption_style
+                effective_hook_enabled = hook_enabled
                 caption_word_count = 0
                 if effective_caption_style != "none" or effective_hook_enabled:
                     ass_path = temp_dir / f"{clip_id}.ass"
@@ -314,7 +316,7 @@ def render_manifest(manifest_path: Path, source_path: Path, output_dir: Path,
                 "editorial_reason": clip.get("editorial_reason", ""),
                 "caption_style": effective_caption_style,
                 "caption_position": caption_position,
-                "caption_policy": "preserve_original_or_add_whisper",
+                "caption_policy": "preserve_source_and_always_add_whisper",
                 
                 
                 "caption_words": caption_word_count,
