@@ -6,6 +6,8 @@ on:
     paths:
       - .github/workflows/openshorts-podcast-sample.yml
       - renderer/openshorts/tests/**
+      - renderer/openshorts/manifest_renderer.py
+      - renderer/openshorts/reframe_v2.py
 permissions:
   actions: read
   contents: read
