@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="720" height="1280" viewBox="0 0 720 1280">
+<defs>
+ <radialGradient id="bg"><stop stop-color="#39200e"/><stop offset=".55" stop-color="#100b09"/><stop offset="1" stop-color="#030303"/></radialGradient>
+ <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#fff0b0"/><stop offset=".3" stop-color="#c28b38"/><stop offset=".6" stop-color="#fff0b0"/><stop offset="1" stop-color="#8c571c"/></linearGradient>
+ <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f8d78a" stop-opacity=".72"/><stop offset=".25" stop-color="#6e3713" stop-opacity=".85"/><stop offset=".55" stop-color="#120b07" stop-opacity=".94"/><stop offset="1" stop-color="#d59b48" stop-opacity=".8"/></linearGradient>
+ <filter id="glow"><feGaussianBlur stdDeviation="26"/></filter>
+ <filter id="shadow"><feGaussianBlur stdDeviation="14"/></filter>
+</defs>
+<rect width="720" height="1280" fill="url(#bg)"/>
+<ellipse cx="360" cy="710" rx="260" ry="390" fill="#b76d22" opacity=".18" filter="url(#glow)"/>
+<path d="M0 0 L220 0 L0 520Z" fill="#e0a34d" opacity=".14" filter="url(#glow)"/>
+<g opacity=".5" fill="none" stroke="#c48c42"><path d="M0 1030 Q180 970 360 1030 T720 1020" stroke-width="2"/><path d="M0 1080 Q180 1020 360 1080 T720 1070" opacity=".4"/></g>
+<g transform="translate(360 620)">
+ <ellipse cx="0" cy="330" rx="210" ry="36" fill="#d99845" opacity=".26" filter="url(#shadow)"/>
+ <path d="M-104 -90 L-104 -176 Q-104 -194 -84 -194 L84 -194 Q104 -194 104 -176 L104 -90 L142 -46 L142 260 Q142 300 102 300 L-102 300 Q-142 300 -142 260 L-142 -46Z" fill="url(#glass)" stroke="url(#gold)" stroke-width="7"/>
+ <path d="M-104 -90 L104 -90 L142 -46 L142 260 Q142 300 102 300 L-102 300 Q-142 300 -142 260 L-142 -46Z" fill="none" stroke="#f6d38a" stroke-opacity=".45" stroke-width="3"/>
+ <path d="M-82 -176 L-82 -270 Q-82 -284 -68 -284 L68 -284 Q82 -284 82 -270 L82 -176Z" fill="url(#gold)" stroke="#f5d995" stroke-width="4"/>
+ <rect x="-92" y="-318" width="184" height="48" rx="12" fill="url(#gold)" stroke="#f6e3ad" stroke-width="4"/>
+ <path d="M-115 -25 L-115 220" stroke="#fff2c8" stroke-width="8" opacity=".28"/>
+ <path d="M118 -10 L118 236" stroke="#fff2c8" stroke-width="5" opacity=".18"/>
+ <rect x="-111" y="22" width="222" height="130" rx="4" fill="#0b0806" opacity=".72" stroke="url(#gold)" stroke-width="2"/>
+ <text x="0" y="77" text-anchor="middle" fill="url(#gold)" font-family="Georgia,serif" font-size="40" letter-spacing="6">NOIRÉ</text>
+ <text x="0" y="112" text-anchor="middle" fill="#e6c98b" font-family="Arial,sans-serif" font-size="12" letter-spacing="4">EAU DE PARFUM</text>
+</g>
+<g fill="#dca85b" opacity=".55"><circle cx="90" cy="430" r="3"/><circle cx="620" cy="510" r="4"/><circle cx="130" cy="850" r="2"/><circle cx="580" cy="910" r="3"/><circle cx="220" cy="300" r="2"/><circle cx="510" cy="250" r="2"/></g>
+<text x="360" y="130" text-anchor="middle" fill="url(#gold)" font-family="Georgia,serif" font-size="68" letter-spacing="12">NOIRÉ</text>
+<text x="360" y="180" text-anchor="middle" fill="#e4c78c" font-family="Arial,sans-serif" font-size="17" letter-spacing="8">EAU DE PARFUM</text>
+<text x="360" y="1040" text-anchor="middle" fill="#f1d69a" font-family="Georgia,serif" font-size="36" letter-spacing="3">MORE THAN A FRAGRANCE.</text>
+<text x="360" y="1090" text-anchor="middle" fill="#f1d69a" font-family="Georgia,serif" font-size="36" letter-spacing="3">A STATEMENT.</text>
+<path d="M180 1140 H540" stroke="url(#gold)" stroke-width="2"/>
+<text x="360" y="1195" text-anchor="middle" fill="url(#gold)" font-family="Arial,sans-serif" font-size="20" letter-spacing="6">DISCOVER NOIRÉ</text>
+</svg>
