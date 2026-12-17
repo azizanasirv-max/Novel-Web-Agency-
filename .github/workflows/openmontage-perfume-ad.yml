@@ -1,5 +1,10 @@
 name: OpenMontage perfume social ad
 on:
+  push:
+    branches: [Clipping]
+    paths:
+      - '.github/workflows/openmontage-perfume-ad.yml'
+      - 'openmontage-integration/**'
   workflow_dispatch:
     inputs:
       brand:
