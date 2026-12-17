@@ -1,32 +1,28 @@
-name: Generate Cosmos 3 Nano Video
+name: Cosmos 3 Nano - Luxury Ad Test
 
 on:
   workflow_dispatch:
     inputs:
       prompt:
-        description: "Describe the video Cosmos 3 Nano should generate"
+        description: "Advertising prompt (leave the default for the NOIRÉ perfume test)"
         required: true
         type: string
-        default: "A highly realistic cinematic physical-AI simulation inside a vast modern distribution warehouse. A compact autonomous mobile robot with a visible payload carefully navigates between tall industrial shelves while two warehouse workers walk naturally in the background. The robot approaches a small obstacle on the polished concrete floor, slows down, makes a smooth precise turn around it, and continues toward a loading station. Show believable mass, inertia, wheel-ground contact, friction, acceleration and deceleration; natural human gait; stable object geometry; coherent shadows and reflections; physically plausible lighting. Camera: smooth low tracking shot that follows the robot, then a gentle wide reveal of the warehouse. Photorealistic materials, detailed industrial environment, consistent scene layout, realistic motion, documentary-grade cinematography. No cuts, no text, no logos, no subtitles, no music."
-      resolution:
-        description: "Video resolution"
-        required: true
-        type: choice
-        options:
-          - 480_16_9
-          - 720_16_9
-        default: 480_16_9
+        default: "Create a premium, photorealistic luxury perfume commercial in one continuous shot. Hero product: one elegant, heavy, crystal-clear rectangular glass perfume bottle filled with deep amber fragrance, thick transparent glass base, precise beveled edges, a polished cylindrical brushed-gold cap, and a minimal matte-black label with absolutely no readable text or invented lettering. Keep the bottle's shape, proportions, cap and label perfectly stable and unchanged throughout. Set: a sophisticated black obsidian studio with a subtle monumental curved gold architectural arch in the distant background, a glossy black stone pedestal, faint controlled golden atmospheric haze and a few delicate floating dust particles. Lighting: rich warm-gold back rim light tracing the glass edges, a soft neutral frontal fill revealing the amber liquid, realistic caustics and physically accurate glass refraction, restrained highlights, deep blacks without crushed product detail. Camera: vertical 9:16 luxury beauty-ad composition, low three-quarter front-right angle, 85mm commercial product lens, very slow precise motorized dolly-in toward the bottle, no handheld shake, no orbit, no cuts. The bottle remains stationary and tack-sharp while only the camera and subtle atmosphere move. Sophisticated high-end fragrance campaign, premium editorial color grade, realistic materials, elegant restraint, cinematic depth. No people, no hands, no extra bottles, no liquid splashes, no morphing, no geometry changes, no captions, no subtitles, no logos, no watermark, no music."
       num_frames:
-        description: "Number of frames (25–197 at 720p; 25–297 at 480p)"
+        description: "Video duration at 24 FPS (121 frames is about 5 seconds)"
         required: true
         type: number
-        default: 49
+        default: 121
+
+  push:
+    paths:
+      - ".github/workflows/cosmos3-video.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: cosmos3-video-generation
+  group: cosmos3-nano-ad-test
   cancel-in-progress: false
 
 jobs:
@@ -34,47 +30,47 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
-      - name: Validate inputs and NVIDIA secret
+      - name: Validate secret and request
         env:
           NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
           PROMPT: ${{ inputs.prompt }}
-          RESOLUTION: ${{ inputs.resolution }}
-          NUM_FRAMES: ${{ inputs.num_frames }}
-        run: |
-          test -n "$NVIDIA_API_KEY" || { echo "::error::Repository secret NVIDIA_API_KEY is missing."; exit 1; }
-          test -n "$PROMPT" || { echo "::error::Video prompt is empty."; exit 1; }
-          python - <<'PY'
-          import os, sys
-          frames = int(os.environ["NUM_FRAMES"])
-          resolution = os.environ["RESOLUTION"]
-          maximum = 197 if resolution.startswith("720") else 297
-          if not 25 <= frames <= maximum:
-              sys.exit(f"num_frames must be 25–{maximum} for {resolution}")
-          print(f"Validated {resolution}, {frames} frames.")
-          PY
-
-      - name: Generate video with NVIDIA Cosmos 3 Nano
-        env:
-          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
-          PROMPT: ${{ inputs.prompt }}
-          RESOLUTION: ${{ inputs.resolution }}
           NUM_FRAMES: ${{ inputs.num_frames }}
         run: |
           mkdir -p output
+          test -n "$NVIDIA_API_KEY" || { echo "::error::Repository secret NVIDIA_API_KEY is missing."; exit 1; }
+          test -n "$PROMPT" || { echo "::error::Advertising prompt is empty."; exit 1; }
+          python - <<'PY'
+          import os, sys
+          frames = int(os.environ.get("NUM_FRAMES") or "121")
+          if not 25 <= frames <= 297:
+              sys.exit("num_frames must be between 25 and 297 for the selected 480p vertical test.")
+          print(f"Validated NVIDIA_API_KEY presence, 480_9_16, {frames} frames at 24 FPS.")
+          PY
+
+      - name: Generate vertical advertisement with Cosmos 3 Nano
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          PROMPT: ${{ inputs.prompt }}
+          NUM_FRAMES: ${{ inputs.num_frames }}
+        run: |
           python - <<'PY'
           import os, json, base64, urllib.request, urllib.error, sys
           from pathlib import Path
 
+          output = Path("output")
+          prompt = os.environ.get("PROMPT") or "NOIRÉ luxury perfume commercial: a crystal-clear rectangular glass bottle with amber fragrance and a brushed-gold cap, on a black obsidian pedestal in a dark studio with elegant warm-gold rim lighting. One continuous slow motorized dolly-in, stable bottle geometry, realistic glass refraction, premium photorealistic product cinematography, vertical 9:16, no text, no logos, no watermark."
           payload = {
               "model_mode": "text2video",
-              "prompt": os.environ["PROMPT"],
-              "resolution": os.environ["RESOLUTION"],
-              "num_frames": int(os.environ["NUM_FRAMES"]),
+              "prompt": prompt,
+              "resolution": "480_9_16",
+              "num_frames": int(os.environ.get("NUM_FRAMES") or "121"),
               "num_inference_steps": 35,
-              "guidance_scale": 6,
-              "flow_shift": 10,
+              "guidance_scale": 6.0,
+              "flow_shift": 10.0,
               "fps": 24
           }
+          (output / "prompt.txt").write_text(prompt, encoding="utf-8")
+          (output / "request.json").write_text(json.dumps({k:v for k,v in payload.items() if k != "prompt"} | {"prompt": prompt}), encoding="utf-8")
           request = urllib.request.Request(
               "https://ai.api.nvidia.com/v1/cosmos/nvidia/cosmos3-nano",
               data=json.dumps(payload).encode("utf-8"),
@@ -85,47 +81,86 @@ jobs:
               },
               method="POST"
           )
-          print("Submitting text-to-video request to NVIDIA Cosmos 3 Nano...")
+          print("Submitting one vertical text-to-video advertising request to NVIDIA Cosmos 3 Nano.")
           try:
               with urllib.request.urlopen(request, timeout=1800) as response:
-                  result = json.loads(response.read())
+                  raw = response.read()
+                  result = json.loads(raw)
+                  (output / "api-response-summary.json").write_text(
+                      json.dumps({"http_status": response.status, "response_keys": list(result.keys()), "response_bytes": len(raw)}, indent=2),
+                      encoding="utf-8"
+                  )
           except urllib.error.HTTPError as exc:
               detail = exc.read().decode("utf-8", "replace")
-              print(f"NVIDIA API returned HTTP {exc.code}: {detail[:5000]}", file=sys.stderr)
+              (output / "api-error.txt").write_text(
+                  f"HTTP {exc.code} {exc.reason}\\n\\n{detail[:12000]}",
+                  encoding="utf-8"
+              )
+              print(f"NVIDIA API returned HTTP {exc.code}. Response details were saved as an artifact; the API key was not printed.", file=sys.stderr)
+              print(detail[:3000], file=sys.stderr)
               raise
           except Exception as exc:
-              print(f"Video generation request failed: {exc}", file=sys.stderr)
+              (output / "api-error.txt").write_text(f"{type(exc).__name__}: {exc}", encoding="utf-8")
+              print(f"Generation request failed: {type(exc).__name__}: {exc}", file=sys.stderr)
               raise
 
           encoded = result.get("b64_video")
           if not encoded:
-              print("NVIDIA response did not contain b64_video. Response keys: " + ", ".join(result.keys()), file=sys.stderr)
-              print(json.dumps(result)[:5000], file=sys.stderr)
-              sys.exit(1)
+              (output / "api-response.json").write_text(json.dumps(result, indent=2)[:20000], encoding="utf-8")
+              sys.exit("NVIDIA returned HTTP success but no b64_video field. The response summary is included in the artifact.")
 
-          video = base64.b64decode(encoded, validate=True)
-          if len(video) < 1024:
-              sys.exit("Decoded video is unexpectedly small; refusing to save it.")
-          path = Path("output/cosmos3-nano-video.mp4")
-          path.write_bytes(video)
-          Path("output/prompt.txt").write_text(payload["prompt"], encoding="utf-8")
-          print(f"Saved {path} ({len(video):,} bytes)")
+          try:
+              video = base64.b64decode(encoded, validate=True)
+          except Exception as exc:
+              sys.exit(f"NVIDIA returned b64_video but it was not valid base64: {exc}")
+
+          if len(video) < 10000:
+              sys.exit(f"Decoded MP4 is suspiciously small ({len(video)} bytes); refusing to mark it usable.")
+
+          video_path = output / "cosmos3-nano-noire-perfume-ad.mp4"
+          video_path.write_bytes(video)
+          print(f"Decoded MP4: {video_path} ({len(video):,} bytes)")
           PY
 
-      - name: Upload generated MP4 as workflow artifact
+      - name: Validate generated MP4
+        if: success()
+        run: |
+          if ! command -v ffprobe >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
+          ffprobe -v error -show_entries format=duration,size:stream=codec_name,width,height -of json output/cosmos3-nano-noire-perfume-ad.mp4 > output/video-probe.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path("output/video-probe.json").read_text())
+          streams = data.get("streams", [])
+          duration = float(data.get("format", {}).get("duration", 0))
+          if not streams or duration <= 1:
+              raise SystemExit("MP4 validation failed: no video stream or duration <= 1 second.")
+          print(f"Usable video stream detected: duration={duration:.2f}s, stream={streams[0]}")
+          PY
+
+      - name: Upload video and diagnostics as workflow artifact
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: cosmos3-nano-video
+          name: cosmos3-nano-ad-test
           path: output/
-          if-no-files-found: error
+          if-no-files-found: warn
           retention-days: 30
 
-      - name: Report result
+      - name: Write run summary
+        if: always()
         run: |
           {
-            echo "## Cosmos 3 Nano video generation"
+            echo "## NVIDIA Cosmos 3 Nano — luxury ad test"
             echo ""
-            echo "The generated MP4 and the exact prompt are attached to this workflow run as the **cosmos3-nano-video** artifact."
-            echo ""
-            echo "Open the run's **Artifacts** section to download the video."
+            if [ -f output/cosmos3-nano-noire-perfume-ad.mp4 ]; then
+              echo "MP4 was generated and saved. Check the artifact **cosmos3-nano-ad-test** for the video, prompt and validation report."
+            elif [ -f output/api-error.txt ]; then
+              echo "The NVIDIA API request failed. Download **cosmos3-nano-ad-test** to inspect the saved error response."
+            else
+              echo "No MP4 was produced. Check the job logs and the **cosmos3-nano-ad-test** artifact."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
