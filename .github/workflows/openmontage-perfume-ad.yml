@@ -1,0 +1,79 @@
+name: OpenMontage perfume social ad
+on:
+  workflow_dispatch:
+    inputs:
+      brand:
+        description: Brand name
+        required: true
+        default: NOIRÉ
+        type: string
+      tagline:
+        description: Campaign tagline
+        required: true
+        default: A presence that lingers.
+        type: string
+      stock_query:
+        description: First stock footage search
+        required: true
+        default: luxury perfume bottle cinematic
+        type: string
+      detail_query:
+        description: Second stock footage search
+        required: true
+        default: perfume spray macro mist
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: openmontage-perfume-ad-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  render-ad:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install FFmpeg and Python dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+          python -m pip install requests
+      - name: Fetch pinned OpenMontage source
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/OpenMontageInc/OpenMontage.git openmontage
+          git -C openmontage fetch --depth 1 origin ee02317c6c3e8eb63239dabbe304fecdfeed8987
+          git -C openmontage checkout --detach ee02317c6c3e8eb63239dabbe304fecdfeed8987
+      - name: Download licensed stock footage
+        env:
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          STOCK_QUERY: ${{ inputs.stock_query }}
+          DETAIL_QUERY: ${{ inputs.detail_query }}
+        run: python openmontage-integration/download_stock.py
+      - name: Install custom perfume composition
+        run: python openmontage-integration/prepare.py
+      - name: Install Remotion dependencies and browser
+        working-directory: openmontage/remotion-composer
+        run: |
+          npm ci
+          npx remotion browser ensure
+      - name: Render 20-second vertical ad
+        working-directory: openmontage/remotion-composer
+        run: npx remotion render src/index.tsx NoirePerfumeAd out/noire-perfume-social-ad.mp4 --codec h264
+      - name: Validate MP4 output
+        working-directory: openmontage/remotion-composer
+        run: |
+          test -s out/noire-perfume-social-ad.mp4
+          ffprobe -v error -show_entries format=duration,size -show_entries stream=width,height -of json out/noire-perfume-social-ad.mp4
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: noire-perfume-social-ad
+          path: openmontage/remotion-composer/out/noire-perfume-social-ad.mp4
+          if-no-files-found: warn
+          retention-days: 7
