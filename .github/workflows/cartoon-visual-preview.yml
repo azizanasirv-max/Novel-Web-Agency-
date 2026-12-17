@@ -38,9 +38,11 @@ jobs:
       - name: Render visual-only animation on Ubuntu CPU
         run: |
           mkdir -p output/frames
-          "$HOME/blender/blender" --background --factory-startup --python scripts/cartoon_visual_preview.py 2>&1 | tee output/blender-visual.log
+          set -euo pipefail
+          "$HOME/blender/blender" --background --factory-startup --python-exit-code 1 --python scripts/cartoon_visual_preview.py 2>&1 | tee output/blender-visual.log
       - name: Encode silent MP4
         run: |
+          set -euo pipefail
           test "$(find output/frames -maxdepth 1 -name 'frame_*.png' | wc -l)" -eq "$TEST_FRAMES"
           ffmpeg -y -framerate 24 -start_number 1 -i output/frames/frame_%04d.png -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -movflags +faststart output/cartoon-visual-preview.mp4
           test -s output/cartoon-visual-preview.mp4
