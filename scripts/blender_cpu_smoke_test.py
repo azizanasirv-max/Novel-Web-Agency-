@@ -68,6 +68,7 @@ scene.frame_set(1)
 print("BLENDER_VERSION",bpy.app.version_string,flush=True)
 print("CYCLES_DEVICE",scene.cycles.device,flush=True)
 bpy.ops.render.render(animation=True)
-if not os.path.isfile(out) or os.path.getsize(out)<10000:
-    raise RuntimeError("MP4 missing or unexpectedly small")
-print("SMOKE_TEST_OK",os.path.getsize(out),flush=True)
+rendered=sorted(f for f in os.listdir(frames_dir) if f.endswith(".png"))
+if len(rendered) != scene.frame_end-scene.frame_start+1:
+    raise RuntimeError(f"Expected {scene.frame_end-scene.frame_start+1} PNG frames, found {len(rendered)}")
+print("PNG_RENDER_OK",len(rendered),flush=True)
