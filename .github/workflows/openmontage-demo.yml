@@ -1,0 +1,92 @@
+name: OpenMontage demo render
+
+on:
+  workflow_dispatch:
+    inputs:
+      demo:
+        description: "Zero-key OpenMontage demo composition"
+        required: true
+        type: choice
+        default: animated-reel-20s
+        options:
+          - animated-reel-20s
+          - focusflow-pitch
+          - world-in-numbers
+  push:
+    branches:
+      - Clipping
+    paths:
+      - ".github/workflows/openmontage-demo.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: openmontage-demo-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  render-demo:
+    name: Render OpenMontage demo
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout agency repository
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.23.4"
+          cache: npm
+          cache-dependency-path: openmontage/remotion-composer/package-lock.json
+
+      - name: Install FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg
+
+      - name: Fetch pinned OpenMontage source
+        env:
+          OPENMONTAGE_COMMIT: ee02317c6c3e8eb63239dabbe304fecdfeed8987
+        run: |
+          git clone --filter=blob:none --no-checkout https://github.com/OpenMontageInc/OpenMontage.git openmontage
+          git -C openmontage fetch --depth 1 origin "$OPENMONTAGE_COMMIT"
+          git -C openmontage checkout --detach "$OPENMONTAGE_COMMIT"
+          echo "OpenMontage commit: $(git -C openmontage rev-parse HEAD)"
+
+      - name: Install Remotion renderer dependencies
+        working-directory: openmontage/remotion-composer
+        run: npm ci
+
+      - name: Ensure Remotion browser
+        working-directory: openmontage/remotion-composer
+        run: npx remotion browser ensure
+
+      - name: Render selected zero-key demo
+        working-directory: openmontage
+        env:
+          DEMO_NAME: ${{ inputs.demo || 'animated-reel-20s' }}
+        run: |
+          python render_demo.py --list
+          python render_demo.py "$DEMO_NAME"
+
+      - name: Validate MP4 output
+        working-directory: openmontage
+        run: |
+          test -s "projects/demos/renders/${{ inputs.demo || 'animated-reel-20s' }}.mp4"
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1             "projects/demos/renders/${{ inputs.demo || 'animated-reel-20s' }}.mp4"
+
+      - name: Upload rendered MP4
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: openmontage-${{ inputs.demo || 'animated-reel-20s' }}-mp4
+          path: openmontage/projects/demos/renders/*.mp4
+          if-no-files-found: warn
+          retention-days: 7
