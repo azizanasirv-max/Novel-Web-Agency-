@@ -3,7 +3,7 @@ from mathutils import Vector
 OUT=os.environ.get("FRAME_DIR","output/frames"); FRAMES=int(os.environ.get("TEST_FRAMES","120"))
 W=int(os.environ.get("WIDTH","480")); H=int(os.environ.get("HEIGHT","854")); os.makedirs(OUT,exist_ok=True)
 bpy.ops.object.select_all(action="SELECT"); bpy.ops.object.delete(use_global=False)
-sc=bpy.context.scene; sc.render.engine="BLENDER_EEVEE_NEXT"; sc.render.resolution_x=W; sc.render.resolution_y=H
+sc=bpy.context.scene; sc.render.engine="BLENDER_EEVEE"; sc.render.resolution_x=W; sc.render.resolution_y=H
 sc.render.resolution_percentage=100; sc.render.fps=24; sc.frame_start=1; sc.frame_end=FRAMES
 sc.render.image_settings.file_format="PNG"; sc.render.image_settings.color_mode="RGB"; sc.render.filepath=os.path.join(OUT,"frame_")
 sc.view_settings.view_transform="AgX"; sc.world=bpy.data.worlds.new("twilight"); sc.world.use_nodes=True
