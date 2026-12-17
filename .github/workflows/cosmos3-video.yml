@@ -38,7 +38,9 @@ jobs:
         run: |
           mkdir -p output
           test -n "$NVIDIA_API_KEY" || { echo "::error::Repository secret NVIDIA_API_KEY is missing."; exit 1; }
-          test -n "$PROMPT" || { echo "::error::Advertising prompt is empty."; exit 1; }
+          if [ -z "$PROMPT" ]; then
+            echo "No manual prompt input on push event; the built-in NOIRÉ perfume prompt will be used."
+          fi
           python - <<'PY'
           import os, sys
           frames = int(os.environ.get("NUM_FRAMES") or "121")
