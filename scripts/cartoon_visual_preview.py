@@ -73,9 +73,5 @@ def area(n,loc,power,color,size,target):
  o.rotation_euler=(Vector(target)-o.location).to_track_quat("-Z","Y").to_euler()
 area("warm key",(-3,-4,6),950,(1,.63,.39),4,(0,0,1)); area("cool rim",(4,2,4),650,(.32,.48,1),3,(0,0,1))
 bpy.ops.object.light_add(type="POINT",location=(2.9,.6,1.8)); bpy.context.object.data.energy=90; bpy.context.object.data.color=(1,.32,.08); bpy.context.object.data.shadow_soft_size=.5
-for ob in sc.objects:
- if ob.animation_data and ob.animation_data.action:
-  for fc in ob.animation_data.action.fcurves:
-   for kp in fc.keyframe_points: kp.interpolation="BEZIER"
 sc.frame_set(1); print("VISUAL_ONLY_SCENE_READY",len(sc.objects),"objects",flush=True)
 bpy.ops.render.render(animation=True)
