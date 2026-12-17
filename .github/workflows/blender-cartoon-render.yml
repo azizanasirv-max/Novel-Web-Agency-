@@ -1,0 +1,71 @@
+name: Blender 5.3 Cartoon Render
+
+on:
+  push:
+    branches: [cartoon-render]
+    paths:
+      - ".github/workflows/blender-cartoon-render.yml"
+      - "scripts/blender_cpu_smoke_test.py"
+  workflow_dispatch:
+    inputs:
+      frames:
+        description: "Smoke-test frames (24 = 1 second at 24 fps)"
+        required: true
+        default: "48"
+      samples:
+        description: "Cycles CPU samples"
+        required: true
+        default: "8"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: blender-cartoon-render-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      TEST_FRAMES: ${{ github.event.inputs.frames || '48' }}
+      CYCLES_SAMPLES: ${{ github.event.inputs.samples || '8' }}
+      OUTPUT_MP4: output/cartoon-cpu-smoke-test.mp4
+    steps:
+      - name: Checkout test branch
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg curl xz-utils
+          mkdir -p "$HOME/blender"
+      - name: Install Blender 5.3.0
+        run: |
+          curl -fL --retry 3             https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz             -o /tmp/blender.tar.xz
+          tar -xJf /tmp/blender.tar.xz -C "$HOME/blender" --strip-components=1
+          "$HOME/blender/blender" --version
+          "$HOME/blender/blender" --background --factory-startup --python-expr             "import bpy; assert bpy.app.version[:2] == (5,3), bpy.app.version_string; print('BLENDER_53_OK')"
+
+      - name: Render animated cartoon smoke test on CPU
+        run: |
+          mkdir -p output
+          "$HOME/blender/blender" --background --factory-startup             --python scripts/blender_cpu_smoke_test.py             2>&1 | tee output/blender-render.log
+
+      - name: Verify MP4
+        run: |
+          test -s output/cartoon-cpu-smoke-test.mp4
+          ffprobe -v error -show_entries format=duration,size             -of default=noprint_wrappers=1 output/cartoon-cpu-smoke-test.mp4
+          ffmpeg -v error -i output/cartoon-cpu-smoke-test.mp4 -f null -
+
+      - name: Upload MP4 and render log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: blender-5.3-cartoon-cpu-smoke-test
+          path: |
+            output/cartoon-cpu-smoke-test.mp4
+            output/blender-render.log
+          if-no-files-found: warn
+          retention-days: 14
