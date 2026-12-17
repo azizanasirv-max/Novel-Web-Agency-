@@ -11,10 +11,11 @@ scene.cycles.use_denoising=True
 scene.render.resolution_x=480; scene.render.resolution_y=854
 scene.render.resolution_percentage=100; scene.render.fps=24
 scene.frame_start=1; scene.frame_end=int(os.environ.get("TEST_FRAMES","48"))
-scene.render.image_settings.file_format="FFMPEG"
-scene.render.ffmpeg.format="MPEG4"; scene.render.ffmpeg.codec="H264"
-scene.render.ffmpeg.constant_rate_factor="MEDIUM"
-scene.render.filepath=out
+scene.render.image_settings.file_format="PNG"
+scene.render.image_settings.color_mode="RGB"
+frames_dir=os.path.join(os.path.dirname(out),"frames")
+os.makedirs(frames_dir,exist_ok=True)
+scene.render.filepath=os.path.join(frames_dir,"frame_")
 scene.world.color=(0.025,0.035,0.07)
 
 def material(name,color):
