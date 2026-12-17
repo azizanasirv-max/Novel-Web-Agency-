@@ -40,24 +40,29 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg curl xz-utils
-          mkdir -p "$HOME/blender"
+          mkdir -p "$HOME/blender" output/frames
+
       - name: Install Blender 5.3.0
         run: |
-          curl -fL --retry 3             https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz             -o /tmp/blender.tar.xz
+          curl -fL --retry 3 https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz -o /tmp/blender.tar.xz
           tar -xJf /tmp/blender.tar.xz -C "$HOME/blender" --strip-components=1
           "$HOME/blender/blender" --version
-          "$HOME/blender/blender" --background --factory-startup --python-expr             "import bpy; assert bpy.app.version[:2] == (5,3), bpy.app.version_string; print('BLENDER_53_OK')"
+          "$HOME/blender/blender" --background --factory-startup --python-expr "import bpy; assert bpy.app.version[:2] == (5,3), bpy.app.version_string; print('BLENDER_53_OK')"
 
-      - name: Render animated cartoon smoke test on CPU
+      - name: Render animated cartoon frames on CPU
         run: |
-          mkdir -p output
-          "$HOME/blender/blender" --background --factory-startup             --python scripts/blender_cpu_smoke_test.py             2>&1 | tee output/blender-render.log
+          "$HOME/blender/blender" --background --factory-startup --python scripts/blender_cpu_smoke_test.py 2>&1 | tee output/blender-render.log
+
+      - name: Encode PNG frames into MP4
+        run: |
+          test "$(find output/frames -maxdepth 1 -name 'frame_*.png' | wc -l)" -eq "$TEST_FRAMES"
+          ffmpeg -y -framerate 24 -start_number 1 -i output/frames/frame_%04d.png -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -movflags +faststart "$OUTPUT_MP4"
 
       - name: Verify MP4
         run: |
-          test -s output/cartoon-cpu-smoke-test.mp4
-          ffprobe -v error -show_entries format=duration,size             -of default=noprint_wrappers=1 output/cartoon-cpu-smoke-test.mp4
-          ffmpeg -v error -i output/cartoon-cpu-smoke-test.mp4 -f null -
+          test -s "$OUTPUT_MP4"
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 "$OUTPUT_MP4"
+          ffmpeg -v error -i "$OUTPUT_MP4" -f null -
 
       - name: Upload MP4 and render log
         if: always()
