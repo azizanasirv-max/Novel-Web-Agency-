@@ -31,7 +31,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ffmpeg curl xz-utils
-          curl -fL --retry 3 https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          set -euo pipefail
+          curl -fL --retry 5 --retry-all-errors https://mirror.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz -o /tmp/blender.tar.xz
           mkdir -p "$HOME/blender"
           tar -xJf /tmp/blender.tar.xz -C "$HOME/blender" --strip-components=1
           "$HOME/blender/blender" --version
