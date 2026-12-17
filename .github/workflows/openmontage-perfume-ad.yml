@@ -49,9 +49,9 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/OpenMontageInc/OpenMontage.git openmontage
           git -C openmontage fetch --depth 1 origin ee02317c6c3e8eb63239dabbe304fecdfeed8987
           git -C openmontage checkout --detach ee02317c6c3e8eb63239dabbe304fecdfeed8987
-      - name: Download licensed stock footage
+      - name: Download licensed Pixabay stock footage
         env:
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           STOCK_QUERY: ${{ inputs.stock_query }}
           DETAIL_QUERY: ${{ inputs.detail_query }}
         run: python openmontage-integration/download_stock.py
