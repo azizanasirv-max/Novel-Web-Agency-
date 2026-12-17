@@ -35,6 +35,8 @@ jobs:
           mkdir -p "$HOME/blender"
           tar -xJf /tmp/blender.tar.xz -C "$HOME/blender" --strip-components=1
           "$HOME/blender/blender" --version
+      - name: Confirm checked-out source revision
+        run: git rev-parse HEAD
       - name: Render visual-only animation on Ubuntu CPU
         run: |
           mkdir -p output/frames
