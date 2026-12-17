@@ -1,0 +1,50 @@
+name: Cartoon Shorts - Fetch CC0 Assets
+on:
+  push:
+    branches: [cartoon-render]
+    paths:
+      - "scripts/fetch_cartoon_assets.py"
+      - ".github/workflows/cartoon-assets-bootstrap.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: cartoon-assets-bootstrap
+  cancel-in-progress: false
+jobs:
+  fetch-assets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: cartoon-render
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Download Poly Haven CC0 textures, HDRIs and props + Quaternius cow
+        run: python scripts/fetch_cartoon_assets.py --assets-dir cartoon-assets
+      - name: Verify required assets
+        run: |
+          python - <<'PY'
+          import json, pathlib
+          root = pathlib.Path("cartoon-assets")
+          manifest = json.loads((root / "cartoon-assets-manifest.json").read_text())
+          required = [
+            "dl_hdri/kloofendal_48d_partly_cloudy_puresky_4k.hdr",
+            "dl_hdri/kloppenheim_07_puresky_4k.hdr",
+            "dl_hdri/qwantani_mid_morning_puresky_2k.hdr",
+            "dl_cow/quaternius_cow.glb",
+            "stone_01/Diffuse.jpg",
+          ]
+          missing = [p for p in required if not (root / p).is_file()]
+          if missing: raise SystemExit("Missing: " + ", ".join(missing))
+          if manifest["errors"]: raise SystemExit("Asset manifest contains errors")
+          print(f"Verified {len(manifest['assets'])} files ({manifest['total_bytes']/1e6:.1f} MB)")
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cartoon-shorts-cc0-assets
+          path: cartoon-assets/
+          if-no-files-found: error
+          retention-days: 30
