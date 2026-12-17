@@ -1,0 +1,59 @@
+name: Cartoon Shorts Kit - Ubuntu Visual Preview
+on:
+  workflow_dispatch:
+    inputs:
+      frames:
+        description: "Preview length in frames (24 fps)"
+        required: true
+        default: "120"
+  push:
+    branches: [cartoon-render]
+    paths:
+      - "scripts/cartoon_visual_preview.py"
+      - ".github/workflows/cartoon-visual-preview.yml"
+permissions:
+  contents: read
+concurrency:
+  group: cartoon-visual-preview-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  render:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      TEST_FRAMES: ${{ github.event.inputs.frames || '120' }}
+      WIDTH: "480"
+      HEIGHT: "854"
+      FRAME_DIR: output/frames
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Blender 5.3 and FFmpeg
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg curl xz-utils
+          curl -fL --retry 3 https://download.blender.org/release/Blender5.3/blender-5.3.0-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          mkdir -p "$HOME/blender"
+          tar -xJf /tmp/blender.tar.xz -C "$HOME/blender" --strip-components=1
+          "$HOME/blender/blender" --version
+      - name: Render visual-only animation on Ubuntu CPU
+        run: |
+          mkdir -p output/frames
+          "$HOME/blender/blender" --background --factory-startup --python scripts/cartoon_visual_preview.py 2>&1 | tee output/blender-visual.log
+      - name: Encode silent MP4
+        run: |
+          test "$(find output/frames -maxdepth 1 -name 'frame_*.png' | wc -l)" -eq "$TEST_FRAMES"
+          ffmpeg -y -framerate 24 -start_number 1 -i output/frames/frame_%04d.png -c:v libx264 -preset veryfast -crf 20 -pix_fmt yuv420p -movflags +faststart output/cartoon-visual-preview.mp4
+          test -s output/cartoon-visual-preview.mp4
+          ffprobe -v error -show_entries format=duration,size -of default=noprint_wrappers=1 output/cartoon-visual-preview.mp4
+          ffmpeg -v error -i output/cartoon-visual-preview.mp4 -f null -
+      - name: Upload MP4, frames and log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cartoon-visual-preview-no-audio
+          path: |
+            output/cartoon-visual-preview.mp4
+            output/frames/
+            output/blender-visual.log
+          if-no-files-found: warn
+          retention-days: 14
