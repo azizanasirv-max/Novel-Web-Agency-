@@ -1,0 +1,60 @@
+name: NVIDIA Magpie TTS access check
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - ".github/workflows/nvidia-magpie-access-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  check-nvidia-tts:
+    name: Check NVIDIA Magpie TTS API access
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Check whether NVIDIA_API_KEY secret is configured
+        id: secret
+        shell: bash
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          if [[ -z "$NVIDIA_API_KEY" ]]; then
+            echo "::error::GitHub Actions secret NVIDIA_API_KEY is missing or empty."
+            echo "Add it under Settings > Secrets and variables > Actions."
+            exit 1
+          fi
+          echo "NVIDIA_API_KEY secret is present (value is never printed)."
+
+      - name: Test Magpie TTS endpoint and list available voices
+        shell: bash
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+        run: |
+          set -euo pipefail
+          URL="https://877104f7-e885-42b9-8de8-f6e4c6303969.invocation.api.nvcf.nvidia.com/v1/audio/list_voices"
+          BODY="$(mktemp)"
+          trap 'rm -f "$BODY"' EXIT
+
+          STATUS="$(curl --silent --show-error --location             --connect-timeout 10 --max-time 75             --output "$BODY" --write-out "%{http_code}"             --header "Authorization: Bearer $NVIDIA_API_KEY"             --header "Accept: application/json"             "$URL" || true)"
+
+          echo "NVIDIA endpoint HTTP status: ${STATUS:-no-response}"
+          if [[ "$STATUS" != "200" ]]; then
+            echo "::error::Magpie TTS endpoint did not authorize this key or is unavailable."
+            case "$STATUS" in
+              401|403) echo "Likely cause: key rejected, endpoint access not enabled, or model entitlement missing." ;;
+              404) echo "Likely cause: NVIDIA function endpoint/ID is no longer active." ;;
+              429) echo "Likely cause: rate limit or quota." ;;
+              000|"") echo "Likely cause: network, DNS, or endpoint timeout." ;;
+              *) echo "Check the short response below for the NVIDIA error." ;;
+            esac
+            head -c 1200 "$BODY" || true
+            exit 1
+          fi
+
+          echo "SUCCESS: NVIDIA Magpie TTS endpoint accepted the key."
+          echo "Available voice response (first 5000 characters):"
+          head -c 5000 "$BODY"
+          echo
